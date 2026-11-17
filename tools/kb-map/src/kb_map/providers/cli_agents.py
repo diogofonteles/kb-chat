@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from . import ProviderError, Reply, Request
+from . import ProviderError, Reply, Request, usage_limit_in
 
 TIMEOUT_S = 900
 
@@ -22,6 +22,13 @@ def _prompt(request: Request) -> str:
     return (
         f"{request.system}\n\nDo not use any tool. Read the input and answer.\n\n{request.prompt()}"
     )
+
+
+def _raise_limit(output: str) -> None:
+    """A failed run that reports the subscription's usage limit pauses instead (KBC-143)."""
+    limit = usage_limit_in(output)
+    if limit is not None:
+        raise limit
 
 
 class ClaudeCliProvider:
@@ -49,12 +56,14 @@ class ClaudeCliProvider:
             except (FileNotFoundError, subprocess.TimeoutExpired) as err:
                 raise ProviderError(f"claude could not run: {err}") from None
         if done.returncode != 0:
+            _raise_limit(done.stdout + "\n" + done.stderr)
             raise ProviderError(f"claude exited {done.returncode}: {done.stderr.strip()[:200]}")
         try:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError:
             raise ProviderError("claude did not answer its JSON envelope") from None
         if answer.get("is_error"):
+            _raise_limit(str(answer.get("result", "")))
             raise ProviderError(f"claude failed: {str(answer.get('result', ''))[:200]}")
         return Reply(
             text=str(answer.get("result", "")),
@@ -98,6 +107,7 @@ class CodexCliProvider:
             except (FileNotFoundError, subprocess.TimeoutExpired) as err:
                 raise ProviderError(f"codex could not run: {err}") from None
             if done.returncode != 0:
+                _raise_limit(done.stdout + "\n" + done.stderr)
                 raise ProviderError(f"codex exited {done.returncode}: {done.stderr.strip()[:200]}")
             text = last.read_text(encoding="utf-8") if last.exists() else done.stdout
         return Reply(text=text, usd=0.0, model=self.model or "codex")

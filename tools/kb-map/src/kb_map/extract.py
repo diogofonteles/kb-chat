@@ -13,7 +13,7 @@ from typing import Any
 from .authorship import default_speaker, group_of
 from .convert.converters import GENERATED_HEADING
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request
+from .providers import Ledger, ProviderError, Request, UsageLimit
 from .splitter import Block, Window, blocks_of, windows_of
 from .textutil import one_line
 from .vault import Document, Topic
@@ -209,14 +209,23 @@ def extract_document(
         return DocOutcome(doc_id, "unchanged")
     blocks = blocks_of(doc.body)
     sections: list[dict[str, Any]] = []
+    partial = _Partial(layout, doc)
     for window in windows_of(blocks):
+        done = partial.window(window)
+        if done is not None:
+            sections.extend(done)
+            continue
         problem = ""
         for _attempt in range(ATTEMPTS):
             request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window))
             try:
-                sections.extend(validate_window(window, ledger.ask_json(request), doc))
+                found = validate_window(window, ledger.ask_json(request), doc)
+                sections.extend(found)
+                partial.save(window, found)
                 problem = ""
                 break
+            except UsageLimit:
+                raise
             except (InvalidSections, ProviderError) as err:
                 problem = str(err)
         if problem:
@@ -239,4 +248,33 @@ def extract_document(
             "sections": _decorate(sections, blocks),
         },
     )
+    partial.clear()
     return DocOutcome(doc_id, "written" if blocks else "empty")
+
+
+class _Partial:
+    """The windows of a long source already validated, kept until the source is written
+    (KBC-143 BR-4): a run stopped by the budget or a usage limit in the middle of a book
+    resumes at the next window instead of paying for the done ones again. Keyed by the body
+    hash and the extractor version, so a changed source starts over."""
+
+    def __init__(self, layout: MapLayout, doc: Document) -> None:
+        self._path = layout.partial_file(doc.id)
+        self._stamp = {"body_sha256": doc.body_sha256, "extractor_version": EXTRACTOR_VERSION}
+        data = read_json(self._path) or {}
+        same = all(data.get(key) == value for key, value in self._stamp.items())
+        self._windows: dict[str, list[dict[str, Any]]] = data.get("windows", {}) if same else {}
+
+    @staticmethod
+    def _key(window: Window) -> str:
+        return f"{window.u16_start}-{window.u16_end}"
+
+    def window(self, window: Window) -> list[dict[str, Any]] | None:
+        return self._windows.get(self._key(window))
+
+    def save(self, window: Window, sections: list[dict[str, Any]]) -> None:
+        self._windows[self._key(window)] = sections
+        write_json(self._path, {**self._stamp, "windows": self._windows})
+
+    def clear(self) -> None:
+        self._path.unlink(missing_ok=True)

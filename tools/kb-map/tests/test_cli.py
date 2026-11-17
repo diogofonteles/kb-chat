@@ -30,6 +30,7 @@ def test_every_subcommand_is_registered_by_discovery():
     sub = argparse.ArgumentParser().add_subparsers()
     assert register_all(sub) == [
         "add",
+        "backfill",
         "check",
         "convert",
         "dossier",

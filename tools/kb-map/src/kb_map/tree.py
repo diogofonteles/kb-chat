@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request
+from .providers import Ledger, ProviderError, Request, UsageLimit
 from .sectionsdb import SectionRef, load_sections
 from .textutil import contains_folded, fold, slugify
 from .vault import Topic, split_frontmatter
@@ -321,8 +321,12 @@ class TreeBuilder:
         min_size: int = MIN_SIZE,
         max_size: int = MAX_SIZE,
         seed: int = 0,
+        checkpoint_every: int = 0,
     ) -> None:
         self.topic = topic
+        # Saves the tree every n batches of the first placement, so a long build stopped by a
+        # usage limit resumes with what it placed (KBC-143 BR-4); 0 saves only at the end.
+        self.checkpoint_every = checkpoint_every
         self.layout = MapLayout(topic)
         self.ledger = ledger
         self.queue = queue
@@ -346,7 +350,9 @@ class TreeBuilder:
         self._clean_assignments()
         pending = [key for key in self.sections if key not in self.tree.assignments]
         self.report.assigned_now = len(pending)
-        self._assign(pending, [node.id for node in self.tree.nodes.values()], fallback=None)
+        self._assign(
+            pending, [node.id for node in self.tree.nodes.values()], fallback=None, checkpoint=True
+        )
         self._refine_all()
         self._enforce_min_size()
         apply_owner_edits(self.tree, self.edits)
@@ -393,7 +399,9 @@ class TreeBuilder:
             for node in (self.tree.nodes[i] for i in node_ids)
         ]
 
-    def _assign(self, keys: list[str], candidates: list[str], fallback: str | None) -> None:
+    def _assign(
+        self, keys: list[str], candidates: list[str], fallback: str | None, checkpoint: bool = False
+    ) -> None:
         """Places sections among `candidates`; what fits none goes to review on the closest
         candidate (or `fallback`), with a proposal in the queue."""
         if not keys or not candidates:
@@ -401,7 +409,9 @@ class TreeBuilder:
                 self._unplaced(key, fallback, None)
             return
         allowed = set(candidates)
-        for start in range(0, len(keys), ASSIGN_BATCH):
+        for number, start in enumerate(range(0, len(keys), ASSIGN_BATCH), start=1):
+            if checkpoint and self.checkpoint_every and number % self.checkpoint_every == 0:
+                self.tree.save(self.layout)
             batch = keys[start : start + ASSIGN_BATCH]
             answers = self._ask_assign(batch, candidates)
             for key in batch:
@@ -429,6 +439,8 @@ class TreeBuilder:
                 reply = self.ledger.ask_json(
                     Request("assign", SYSTEM, ASSIGN_INSTRUCTIONS, payload, max_tokens=6000)
                 )
+            except UsageLimit:
+                raise
             except ProviderError:
                 continue
             for item in reply.get("assignments") or []:
@@ -503,6 +515,8 @@ class TreeBuilder:
             reply = self.ledger.ask_json(
                 Request("refine", SYSTEM, REFINE_INSTRUCTIONS, payload, max_tokens=12000)
             )
+        except UsageLimit:
+            raise
         except ProviderError:
             return
         groups = [g for g in reply.get("children") or [] if isinstance(g, dict) and g.get("name")]
