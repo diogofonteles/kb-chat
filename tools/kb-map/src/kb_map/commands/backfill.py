@@ -55,6 +55,9 @@ def register(sub) -> None:
     parser.add_argument(
         "--max-pauses", type=int, default=48, help="usage-limit pauses before the run gives up"
     )
+    parser.add_argument(
+        "--workers", type=int, default=1, help="sources cut at once (the model calls in flight)"
+    )
     parser.set_defaults(run=run)
 
 
@@ -94,7 +97,7 @@ def run(args: argparse.Namespace) -> int:
         return 1
     ledger = _ledger(args, ctx.vault)
     try:
-        return Backfill(ctx.topic, ledger, max_pauses=args.max_pauses).run(
+        return Backfill(ctx.topic, ledger, max_pauses=args.max_pauses, workers=args.workers).run(
             pilot=args.pilot,
             subject=args.pilot_subject,
             pilot_docs=args.pilot_docs,

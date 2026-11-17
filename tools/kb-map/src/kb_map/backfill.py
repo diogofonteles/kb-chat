@@ -16,6 +16,7 @@
 
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,7 +28,7 @@ from .index_md import write_index
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
 from .lock import map_lock
 from .log import append_log
-from .providers import Ledger, Reply, Request, UsageLimit
+from .providers import BudgetExceeded, Ledger, Reply, Request, UsageLimit
 from .sectionsdb import load_document_sections, load_sections
 from .status import MapStatus
 from .textutil import fold
@@ -144,7 +145,9 @@ class Backfill:
         sleep: Sleep = time.sleep,
         say: Say = print,
         max_pauses: int = MAX_PAUSES,
+        workers: int = 1,
     ) -> None:
+        self.workers = max(1, workers)
         self.topic = topic
         self.layout = MapLayout(topic)
         self.ledger = ledger
@@ -213,18 +216,57 @@ class Backfill:
 
     def _sections(self, docs: list[str]) -> None:
         total = len(docs)
-        for number, doc in enumerate(docs, start=1):
-            if self.state.data["docs"].get(doc, {}).get("state") == "done" and is_mapped(
-                self.layout, self.topic, doc
-            ):
-                continue
+        todo = [
+            (number, doc)
+            for number, doc in enumerate(docs, start=1)
+            if not (
+                self.state.data["docs"].get(doc, {}).get("state") == "done"
+                and is_mapped(self.layout, self.topic, doc)
+            )
+        ]
+        if self.workers > 1:
+            for start in range(0, len(todo), self.workers):
+                wave = todo[start : start + self.workers]
+                self._retrying("sections", lambda wave=wave: self._wave(wave, total))
+            return
+        for number, doc in todo:
             begun = time.monotonic()
             outcome = self._retrying("sections", lambda doc=doc: self._extract(doc))
-            state = {"written": "done", "unchanged": "done"}.get(outcome.state, outcome.state)
-            self.state.record_doc(doc, state, time.monotonic() - begun)
-            self.state.save()
-            detail = f" ({outcome.detail})" if outcome.detail else ""
-            self.say(f"[{number}/{total}] {outcome.state:9} {doc}{detail}")
+            self._record(number, total, doc, outcome, time.monotonic() - begun)
+
+    def _record(self, number: int, total: int, doc: str, outcome, seconds: float) -> None:
+        state = {"written": "done", "unchanged": "done"}.get(outcome.state, outcome.state)
+        self.state.record_doc(doc, state, seconds)
+        self.state.save()
+        detail = f" ({outcome.detail})" if outcome.detail else ""
+        self.say(f"[{number}/{total}] {outcome.state:9} {doc}{detail}")
+
+    def _wave(self, wave: list[tuple[int, str]], total: int) -> None:
+        """Up to `workers` sources cut at once (the model calls are what takes the time), under
+        one hold of the map lock; the transcriber's update can run between waves (NFR-1). A
+        usage limit or the budget in one source stops the wave after the others are kept."""
+
+        def cut(doc: str):
+            begun = time.monotonic()
+            return extract_document(self.topic, self.ledger, self.queue, doc), begun
+
+        stop: BaseException | None = None
+        with map_lock(self.topic, LOCK_WAIT_S):
+            try:
+                with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                    futures = {pool.submit(cut, doc): (number, doc) for number, doc in wave}
+                    for future in as_completed(futures):
+                        number, doc = futures[future]
+                        try:
+                            outcome, begun = future.result()
+                        except (UsageLimit, BudgetExceeded) as err:
+                            stop = stop or err
+                            continue
+                        self._record(number, total, doc, outcome, time.monotonic() - begun)
+            finally:
+                self.queue.save()
+        if stop is not None:
+            raise stop
 
     def _extract(self, doc: str):
         with map_lock(self.topic, LOCK_WAIT_S):

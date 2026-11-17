@@ -7,6 +7,7 @@ step asks for JSON and validates it itself, so a provider never has to understan
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -125,6 +126,9 @@ class Ledger:
     # Every call that failed ("<task>: <reason>"), so a step that swallows a ProviderError
     # (the tree retries, the dossier queues) can still be told it ran without the model.
     failures: list[str] = field(default_factory=list)
+    # Workers share one ledger (`backfill --workers`): the check and the charge are atomic, the
+    # call itself is not, so n calls in flight may pass the ceiling by at most n calls.
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def _projected(self, chars: int) -> float:
         if self.prompt_chars == 0:
@@ -133,25 +137,29 @@ class Ledger:
 
     def ask_json(self, request: Request) -> dict[str, Any]:
         prompt_chars = len(request.prompt())
-        if self.max_usd is not None:
-            if self.spent_usd >= self.max_usd:
-                raise BudgetExceeded(self._message())
-            if self.spent_usd + self._projected(prompt_chars) > self.max_usd:
-                raise BudgetExceeded(self._message())
+        with self._lock:
+            if self.max_usd is not None:
+                if self.spent_usd >= self.max_usd:
+                    raise BudgetExceeded(self._message())
+                if self.spent_usd + self._projected(prompt_chars) > self.max_usd:
+                    raise BudgetExceeded(self._message())
         try:
             reply = self.provider.ask(request)
         except ProviderError as err:
-            self.failures.append(f"{request.task}: {err}")
+            with self._lock:
+                self.failures.append(f"{request.task}: {err}")
             raise
-        self.calls += 1
-        self.prompt_chars += prompt_chars
-        self.spent_usd += max(reply.usd, 0.0)
-        if reply.model:
-            self.models.add(reply.model)
+        with self._lock:
+            self.calls += 1
+            self.prompt_chars += prompt_chars
+            self.spent_usd += max(reply.usd, 0.0)
+            if reply.model:
+                self.models.add(reply.model)
         try:
             return parse_json_object(reply.text)
         except ProviderError as err:
-            self.failures.append(f"{request.task}: {err}")
+            with self._lock:
+                self.failures.append(f"{request.task}: {err}")
             raise
 
     def _message(self) -> str:

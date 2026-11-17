@@ -15,7 +15,7 @@ sends it to production, and only after `kb-map check` passes.
 | Reconvert (KBC-148) | `kb-map reconvert <topic> [--from <dir>] [--dry-run] [--limit n] [--retry]`   | the body and provenance keys of plain-text sources                                                                                         |
 | Update (KBC-142) | `kb-map update <topic> [--doc <path>]... [--prune] [--json]` | the sources' sections, the touched nodes' dossiers and pages, entities, `index.md`, `map/status.json` |
 | Add a text (KBC-142) | `kb-map add <topic> <file> --sync-host <user@host>` | runs `kb ingest file`, `classify`, `link`, the update, `kb index`, `sync-vault.sh` |
-| Backfill (KBC-143) | `kb-map backfill <topic> --pilot [--pilot-subject <concept>]`, `--status`, `--approve-pilot`, then `kb-map backfill <topic>` | everything above, `map/backfill.json`, `map/pilot-report.md` |
+| Backfill (KBC-143) | `kb-map backfill <topic> --pilot [--pilot-subject <concept>] [--pilot-doc <path>]... [--workers n]`, `--status`, `--approve-pilot`, then `kb-map backfill <topic>` | everything above, `map/backfill.json`, `map/pilot-report.md` |
 | Check | `kb-map check <topic>` | nothing (exit 1 lists each problem) |
 | Owned paths | `kb-map paths <topic>` | nothing (what the sync holds back on a failed check) |
 

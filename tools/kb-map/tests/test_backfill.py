@@ -297,3 +297,29 @@ def test_the_owners_sources_come_first_in_the_pilot_and_the_subject_fills_the_re
         "raw/articles/aula-00.md",
         "raw/articles/aula-02.md",
     ]
+
+
+def test_workers_cut_several_sources_at_once_and_a_limit_repeats_nothing(vault):
+    topic = _collection(vault, 20)
+    _approve(topic)
+    provider = LimitOnce(Model(), at=9)
+    slept: list[float] = []
+
+    code = Backfill(
+        topic, Ledger(provider), sleep=slept.append, say=lambda _l: None, workers=4
+    ).run(pilot=False, subject=None)
+
+    assert code == 0
+    assert slept == [180]
+    asked = provider.docs_asked()
+    assert len(asked) == len(set(asked)) == 20  # the wave's other sources were kept
+    state = read_json(MapLayout(topic).backfill_file)
+    assert len(state["docs"]) == 20
+    assert all(d["state"] == "done" for d in state["docs"].values())
+    assert run_check_ok(topic)
+
+
+def run_check_ok(topic) -> bool:
+    from kb_map.check import run_check
+
+    return run_check(topic) == []
