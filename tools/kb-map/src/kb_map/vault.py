@@ -93,17 +93,22 @@ class Topic:
         raw = self.dir / "raw"
         if not raw.is_dir():
             return []
-        ids = []
-        for path in raw.rglob("*.md"):
-            relative = path.relative_to(self.dir)
-            if (
-                EXCLUDED_SEGMENT in relative.parts
-                or ORIGINALS_SEGMENT in relative.parts
-                or path.is_symlink()
-            ):
-                continue
-            ids.append(relative.as_posix())
-        return sorted(ids)
+        return sorted(
+            path.relative_to(self.dir).as_posix()
+            for path in raw.rglob("*.md")
+            if self._is_source(path)
+        )
+
+    def _is_source(self, path: Path) -> bool:
+        """A Markdown file under `raw/`, outside quarantine and the kept originals."""
+        relative = path.relative_to(self.dir)
+        return (
+            relative.parts[:1] == ("raw",)
+            and path.suffix == ".md"
+            and EXCLUDED_SEGMENT not in relative.parts
+            and ORIGINALS_SEGMENT not in relative.parts
+            and not path.is_symlink()
+        )
 
     def was_taken_out(self, doc_id: str) -> bool:
         """A person took it out of the collection in the app (KBC-187): it is in kb's quarantine
@@ -155,7 +160,8 @@ class Topic:
         if not resolved.is_relative_to(self.dir.resolve()) or not resolved.is_file():
             raise VaultError(f"{given} is not a document of the topic {self.slug}")
         doc_id = resolved.relative_to(self.dir.resolve()).as_posix()
-        if doc_id not in self.documents():
+        # The same rule as documents(), without walking raw/ once per --doc.
+        if not self._is_source(self.dir / doc_id):
             raise VaultError(f"{given} is not a source under {self.slug}/raw/")
         return doc_id
 
