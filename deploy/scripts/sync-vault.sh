@@ -15,7 +15,9 @@
 #   --dry-run          list the changes, send nothing
 # The collection map (ADR 0039, KBC-141 FR-3): every topic with a map/ folder runs
 # `kb-map check` first; when it fails, the paths kb-map owns in that topic (`kb-map paths`) are
-# held back, so production keeps its previous map, and the rest of the vault is sent.
+# held back, so production keeps its previous map, and the rest of the vault is sent. Before the
+# check, a real run takes deleted sources out of the map (`kb-map update --prune`, no model call,
+# KBC-142 BR-4), so a deletion leaves every dossier in the same sync; --dry-run only checks.
 # KB_MAP overrides the kb-map command (default: uv run --project tools/kb-map kb-map).
 # Safeguards: the source must be a kb vault with at least one topic; deletions on the VM are
 # capped; the vault is written under the VM's deploy lock (deploy.sh's), so never during a
@@ -47,7 +49,7 @@ while [ $# -gt 0 ]; do
     --with-models) WITH_MODELS=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --hot) HOT=1; shift ;;
-    -h | --help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,25p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -104,6 +106,12 @@ for topic_dir in "$VAULT"/*/; do
   topic="$(basename "$topic_dir")"
   case "$topic" in _* | .*) continue ;; esac
   [ -f "$topic_dir/topic.yaml" ] && [ -d "$topic_dir/map" ] || continue
+  if [ "$DRY_RUN" -eq 0 ]; then
+    if ! prune="$("${KB_MAP_CMD[@]}" --vault "$VAULT" update "$topic" --prune 2>&1)"; then
+      echo "sync-vault: kb-map update --prune failed for $topic (the check decides what is sent):" >&2
+      tail -n 5 <<<"$prune" | sed 's/^/  /' >&2
+    fi
+  fi
   if check="$("${KB_MAP_CMD[@]}" --vault "$VAULT" check "$topic" 2>&1)"; then
     echo "sync-vault: kb-map check $topic: ok"
     continue

@@ -205,10 +205,13 @@ def publisher_of(args: argparse.Namespace, vault: str | None, env: dict | None =
     """Publishing is on by default (KBC-114 BR-7): a vault and kb on PATH are enough, with no
     mark on this Mac; `--no-kb-publish` keeps it out. The API still gives kb-publish jobs only
     to a transcriber marked "Publica no acervo", which a new pairing is by default."""
-    from .kb_publish import KbPublisher, kb_or_none
+    from .kb_publish import KbPublisher, kb_map_or_none, kb_or_none
 
     kb = None if args.no_kb_publish else kb_or_none(vault, env)
-    return KbPublisher(kb.vault, kb) if kb else None
+    if kb is None:
+        return None
+    # KBC-142: the collection map follows every publication when kb-map is on this Mac.
+    return KbPublisher(kb.vault, kb, map=kb_map_or_none(kb.vault, env))
 
 
 def docs_of(publisher, env: dict | None = None):

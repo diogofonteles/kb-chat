@@ -173,7 +173,16 @@ export function headerLines(
       ? `Entidades do kb: ${oneLine(entry.entities.slice(0, 12).join(', '))}`
       : '',
     facetsLine(entry),
+    mapLine(entry),
   ].filter(Boolean);
+}
+
+/** KBC-142 FR-3: whether the collection map already covers the source. */
+function mapLine(entry: CatalogEntry): string {
+  if (entry.mapState === 'mapped') return 'Mapa do acervo: mapeado';
+  if (entry.mapState === 'pending')
+    return 'Mapa do acervo: pendente (ainda fora dos dossiês; leia o texto)';
+  return '';
 }
 
 function windowIntro(window: BodyWindow, around: string | undefined): string {

@@ -520,6 +520,31 @@ describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
     expect(log).not.toContain('--exclude=/hermetismo/');
   });
 
+  it('KBC-142 BR-4: a real sync takes deleted sources out of the map before the check; a dry run does not', async () => {
+    const real = await aMacWithMap('ok');
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm'],
+      env: real.env,
+    });
+
+    expect(done.code, done.output).toBe(0);
+    const mapCalls = (await calls(real.log))
+      .split('\n')
+      .filter((line) => line.startsWith('kb-map'))
+      .map((line) => line.replace(/--vault \S+ /, ''));
+    expect(mapCalls).toEqual([
+      'kb-map update hermetismo --prune',
+      'kb-map check hermetismo',
+    ]);
+
+    const dry = await aMacWithMap('ok');
+    await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm', '--dry-run'],
+      env: dry.env,
+    });
+    expect(await calls(dry.log)).not.toContain(' update ');
+  });
+
   it('a topic without a map never runs kb-map', async () => {
     const mac = await aMac();
     const done = await run(join(SCRIPTS, 'sync-vault.sh'), {

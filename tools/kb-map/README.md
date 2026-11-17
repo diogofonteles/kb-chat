@@ -1,7 +1,7 @@
 # kb-map
 
-The collection map over a kb vault ([ADR 0039](../../docs/adr/0039-collection-map.md); KBC-139,
-KBC-140 and KBC-141). It compiles the wiki the LLM Wiki pattern describes on top of kb's raw
+The collection map over a kb vault ([ADR 0039](../../docs/adr/0039-collection-map.md); KBC-139
+to KBC-142). It compiles the wiki the LLM Wiki pattern describes on top of kb's raw
 sources, on the owner's Mac. The API never writes it (Q7). `deploy/scripts/sync-vault.sh`
 sends it to production, and only after `kb-map check` passes.
 
@@ -13,10 +13,19 @@ sends it to production, and only after `kb-map check` passes.
 | Dossiers (KBC-141)  | `kb-map dossier <topic> [--node <id>]`                                        | `map/dossiers/*.json`, `wiki/concepts` (stubs only), `wiki/subjects`, `wiki/entities`, `map/entities.json`, `map/affects.json`, `index.md` |
 | Convert (KBC-148)   | `kb-map convert <topic> <file\|url>... [--json]`                              | `raw/_originals/<sha256>.<ext>`, the document through `kb ingest file`, provenance keys                                                    |
 | Reconvert (KBC-148) | `kb-map reconvert <topic> [--from <dir>] [--dry-run] [--limit n] [--retry]`   | the body and provenance keys of plain-text sources                                                                                         |
+| Update (KBC-142) | `kb-map update <topic> [--doc <path>]... [--prune] [--json]` | the sources' sections, the touched nodes' dossiers and pages, entities, `index.md`, `map/status.json` |
+| Add a text (KBC-142) | `kb-map add <topic> <file> --sync-host <user@host>` | runs `kb ingest file`, `classify`, `link`, the update, `kb index`, `sync-vault.sh` |
 | Check               | `kb-map check <topic>`                                                        | nothing (exit 1 lists each problem)                                                                                                        |
 | Owned paths         | `kb-map paths <topic>`                                                        | nothing (what the sync holds back on a failed check)                                                                                       |
 
-Every step that changes the map appends an entry to `<topic>/log.md` in kb's format.
+Every step that changes the map appends an entry to `<topic>/log.md` in kb's format, and every
+step that writes it holds `<vault>/.kb-map.<topic>.lock`.
+
+A source the update cannot map (the model down, the budget, the map busy) is left out of the tree
+and the dossiers and listed as pending in `map/status.json`; the check accepts it and the next
+update tries it again. The transcriber's kb-publish job runs the update for every published track
+(after `kb link`, before the last `kb index`); the API reads `map/status.json` to tell the
+research agent which sources are mapped.
 
 ```bash
 uv sync --project tools/kb-map

@@ -7,6 +7,7 @@ step asks for JSON and validates it itself, so a provider never has to understan
 
 import json
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -51,6 +52,60 @@ class BudgetExceeded(Exception):
     """The run reached `--max-usd`: the step stops cleanly and keeps what it saved."""
 
 
+class UsageLimit(ProviderError):
+    """A subscription CLI hit its usage window (KBC-143 FR-1): wait and ask again.
+
+    The steps retry or queue a ProviderError, but they let this one through untouched, so it
+    reaches the caller: the backfill pauses, an update leaves the source pending.
+    `resume_after_s` is when the CLI said the window opens again, if it said.
+    """
+
+    def __init__(self, message: str, resume_after_s: float | None = None) -> None:
+        super().__init__(message)
+        self.resume_after_s = resume_after_s
+
+
+# What Claude Code and Codex print when the subscription's window is used up (seen in their
+# output: "Claude AI usage limit reached|1763290800", "5-hour limit reached ∙ resets 3pm",
+# "You've hit your usage limit ... try again in 2 hours", `usage_limit_reached`).
+_LIMIT = re.compile(
+    r"usage[ _]limit|limit reached|hit your (?:usage )?limit|rate[ _]limit|quota|too many requests",
+    re.IGNORECASE,
+)
+_RESET_EPOCH = re.compile(r"\|(\d{10})\b")
+_RESET_IN = re.compile(
+    r"(?:try again|resets?) in (\d+)\s*(second|minute|min|hour|h)", re.IGNORECASE
+)
+_RESET_AT = re.compile(r"resets? (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)", re.IGNORECASE)
+
+
+def usage_limit_in(text: str, now: float | None = None) -> UsageLimit | None:
+    """The usage limit a CLI's output reports, with when it opens again; None if none."""
+    if not _LIMIT.search(text):
+        return None
+    now = time.time() if now is None else now
+    message = " ".join(text.split())[:200]
+    epoch = _RESET_EPOCH.search(text)
+    if epoch:
+        return UsageLimit(message, max(0.0, int(epoch.group(1)) - now))
+    within = _RESET_IN.search(text)
+    if within:
+        unit = within.group(2).lower()
+        seconds = {"second": 1, "minute": 60, "min": 60, "hour": 3600, "h": 3600}[unit]
+        return UsageLimit(message, int(within.group(1)) * seconds)
+    at = _RESET_AT.search(text)
+    if at:
+        hour = int(at.group(1)) % 12 + (12 if at.group(3).lower() == "pm" else 0)
+        local = time.localtime(now)
+        target = time.mktime(
+            (local.tm_year, local.tm_mon, local.tm_mday, hour, int(at.group(2) or 0), 0, 0, 0, -1)
+        )
+        if target <= now:
+            target += 24 * 3600
+        return UsageLimit(message, target - now)
+    return UsageLimit(message, None)
+
+
 @dataclass
 class Ledger:
     """Hard budget for one run. `max_usd=None` means no ceiling.
@@ -67,6 +122,9 @@ class Ledger:
     calls: int = 0
     prompt_chars: int = 0
     models: set[str] = field(default_factory=set)
+    # Every call that failed ("<task>: <reason>"), so a step that swallows a ProviderError
+    # (the tree retries, the dossier queues) can still be told it ran without the model.
+    failures: list[str] = field(default_factory=list)
 
     def _projected(self, chars: int) -> float:
         if self.prompt_chars == 0:
@@ -80,13 +138,21 @@ class Ledger:
                 raise BudgetExceeded(self._message())
             if self.spent_usd + self._projected(prompt_chars) > self.max_usd:
                 raise BudgetExceeded(self._message())
-        reply = self.provider.ask(request)
+        try:
+            reply = self.provider.ask(request)
+        except ProviderError as err:
+            self.failures.append(f"{request.task}: {err}")
+            raise
         self.calls += 1
         self.prompt_chars += prompt_chars
         self.spent_usd += max(reply.usd, 0.0)
         if reply.model:
             self.models.add(reply.model)
-        return parse_json_object(reply.text)
+        try:
+            return parse_json_object(reply.text)
+        except ProviderError as err:
+            self.failures.append(f"{request.task}: {err}")
+            raise
 
     def _message(self) -> str:
         return (

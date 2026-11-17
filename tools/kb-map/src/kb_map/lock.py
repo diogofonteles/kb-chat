@@ -1,0 +1,42 @@
+"""One writer of a topic's map at a time: the transcriber's update, a backfill, the owner.
+
+The lock file sits at the vault root (`.kb-map.<topic>.lock`), which the sync never sends.
+A writer that cannot get it within `wait_s` gets `MapBusy`; the update then leaves its sources
+pending for the next run instead of holding up the transcriber (KBC-143 NFR-1).
+"""
+
+import fcntl
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+from .vault import Topic, VaultError
+
+POLL_S = 0.5
+
+
+class MapBusy(VaultError):
+    """Another kb-map run is writing this topic's map."""
+
+
+@contextmanager
+def map_lock(
+    topic: Topic, wait_s: float, sleep: Callable[[float], None] = time.sleep
+) -> Iterator[None]:
+    path = topic.vault / f".kb-map.{topic.slug}.lock"
+    with open(path, "a+") as handle:
+        deadline = time.monotonic() + max(0.0, wait_s)
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise MapBusy(
+                        f"another kb-map run is writing the map of {topic.slug}; try again"
+                    ) from None
+                sleep(POLL_S)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)

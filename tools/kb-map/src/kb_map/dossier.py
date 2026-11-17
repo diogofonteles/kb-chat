@@ -10,12 +10,13 @@ statement is filed under the group of the sections it cites, and one that mixes 
 is dropped (comparisons go to agreements and divergences).
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
 from .authorship import GROUP_LABELS, MAIN_GROUP, OTHERS_GROUP
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request
+from .providers import Ledger, ProviderError, Request, UsageLimit
 from .sectionsdb import SectionRef, load_document_sections, load_sections
 from .titles import page_titles
 from .tree import Tree
@@ -140,6 +141,8 @@ class DossierBuilder:
         for _attempt in range(2):
             try:
                 return self.ledger.ask_json(Request(task, SYSTEM, instructions, payload, 16000))
+            except UsageLimit:
+                raise
             except ProviderError as err:
                 problem = str(err)
         raise DossierIncomplete(f"the model failed twice: {problem}")
@@ -347,13 +350,18 @@ def compile_dossiers(
     queue: ReviewQueue,
     only: str | None = None,
     force: bool = False,
+    *,
+    nodes: Collection[str] | None = None,
 ) -> DossierReport:
+    """Compiles each node's dossier and article; `only` or `nodes` limit it to some nodes
+    (the update recompiles only the nodes it touched, KBC-142 BR-2)."""
     tree = Tree.load(layout)
     refs = load_sections(layout)
     titles = page_titles(layout, tree)
     builder = DossierBuilder(layout, ledger, refs)
     report = DossierReport()
-    targets = [only] if only else [node.id for node in tree.ordered()]
+    ordered = [n.id for n in tree.ordered() if nodes is None or n.id in nodes]
+    targets = [only] if only else ordered
     for node_id in targets:
         if node_id not in tree.nodes:
             raise KeyError(node_id)

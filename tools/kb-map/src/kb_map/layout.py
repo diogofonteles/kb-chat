@@ -2,6 +2,10 @@
 
 <topic>/map/                      machine layer, written only by kb-map, read-only for kb
   sections/<doc id>.json          sections of one source (KBC-139)
+  partial/<doc id>.json           validated windows of a source still being cut
+  status.json                     per source: mapped (body hash) or pending, read by the API
+  backfill.json                   the backfill's progress, pauses and spend (KBC-143)
+  pilot-report.md                 the pilot's report for the owner (KBC-143 FR-3)
   tree.json                       subject tree and section assignments (KBC-140)
   owner-edits.json                the owner's fixed corrections (KBC-140 BR-3)
   tree-review.md                  the owner's readable review of the tree
@@ -43,6 +47,22 @@ class MapLayout:
 
     def sections_file(self, doc_id: str) -> Path:
         return self.sections_dir / f"{doc_id}.json"
+
+    def partial_file(self, doc_id: str) -> Path:
+        """The validated windows of a source still being cut (deleted once it is written)."""
+        return self.root / "partial" / f"{doc_id}.json"
+
+    @property
+    def status_file(self) -> Path:
+        return self.root / "status.json"
+
+    @property
+    def backfill_file(self) -> Path:
+        return self.root / "backfill.json"
+
+    @property
+    def pilot_report_file(self) -> Path:
+        return self.root / "pilot-report.md"
 
     @property
     def tree_file(self) -> Path:

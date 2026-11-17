@@ -552,6 +552,8 @@ class Worker:
             self.publisher.kb.env = env
         if self.docs is not None and hasattr(self.docs.kb_map, "env"):
             self.docs.kb_map.env = dict(env)
+        if hasattr(self.publisher.map, "env"):
+            self.publisher.map.env = env
         self.unavailable = [one for one in self.unavailable if one not in missing]
         self.status.kinds = self.kinds
         self.status.unavailable = list(self.unavailable)

@@ -14,6 +14,8 @@ const EXCLUDED_SEGMENT = '_quarantine';
 const ORIGINALS_SEGMENT = '_originals';
 const ORIGINAL_NAME = /^[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
 const MAX_NESTING = 2;
+/** Written by tools/kb-map on the Mac (ADR 0039); the API only reads it. */
+const MAP_STATUS = join('map', 'status.json');
 
 const topicYamlSchema = z.looseObject({
   title: z.string().optional(),
@@ -101,6 +103,18 @@ export class FsVaultAdapter implements VaultReaderPort {
         !isMarkdown(realFile)
       )
         return null;
+      return await readFile(realFile, 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  async readMapStatus(topic: string): Promise<string | null> {
+    const topicDir = join(this.root, topic);
+    try {
+      const realTopic = await realpath(topicDir);
+      const realFile = await realpath(join(topicDir, MAP_STATUS));
+      if (relative(realTopic, realFile) !== MAP_STATUS) return null;
       return await readFile(realFile, 'utf8');
     } catch {
       return null;
