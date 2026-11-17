@@ -15,7 +15,7 @@
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -109,12 +109,20 @@ def _concepts(data: dict[str, Any]) -> set[str]:
     return names
 
 
-def pilot_sample(topic: Topic, subject: str | None, count: int) -> list[str]:
-    """The pilot's sources: the first `count` that kb classified under `subject` (or the first
-    `count` of the topic), in the catalog's order, so a rerun picks the same ones."""
-    chosen = []
+def pilot_sample(
+    topic: Topic, subject: str | None, count: int, pinned: Sequence[str] = ()
+) -> list[str]:
+    """The pilot's sources: the `pinned` ones the owner named first, then the first that kb
+    classified under `subject` (or the first of the topic), in the catalog's order, up to
+    `count`, so a rerun picks the same ones."""
+    known = set(topic.documents())
+    chosen = [doc for doc in dict.fromkeys(pinned) if doc in known][:count]
     wanted = fold(subject) if subject else None
     for doc in topic.documents():
+        if len(chosen) >= count:
+            break
+        if doc in chosen:
+            continue
         if wanted is None or wanted in _concepts(topic.read(doc).data):
             chosen.append(doc)
         if len(chosen) >= count:
@@ -149,11 +157,18 @@ class Backfill:
 
     # ---- the run ---------------------------------------------------------------------------
 
-    def run(self, *, pilot: bool, subject: str | None, pilot_docs: int = PILOT_DOCS) -> int:
+    def run(
+        self,
+        *,
+        pilot: bool,
+        subject: str | None,
+        pilot_docs: int = PILOT_DOCS,
+        pinned: Sequence[str] = (),
+    ) -> int:
         started, clock = now(), time.monotonic()
         self.layout.root.mkdir(parents=True, exist_ok=True)
         if pilot:
-            docs = self._pilot_docs(subject, pilot_docs)
+            docs = self._pilot_docs(subject, pilot_docs, pinned)
             mode = "pilot"
         else:
             if not self.state.pilot.get("approved_at"):
@@ -185,11 +200,11 @@ class Backfill:
         self.say(f"kb-map backfill {summary} · {self.ledger.summary()}")
         return 0
 
-    def _pilot_docs(self, subject: str | None, count: int) -> list[str]:
+    def _pilot_docs(self, subject: str | None, count: int, pinned: Sequence[str]) -> list[str]:
         pilot = self.state.pilot
         if pilot.get("docs") and pilot.get("subject") == subject:
             return list(pilot["docs"])
-        docs = pilot_sample(self.topic, subject, count)
+        docs = pilot_sample(self.topic, subject, count, pinned)
         self.state.data["pilot"] = {"subject": subject, "docs": docs, "started_at": now()}
         self.state.save()
         return docs

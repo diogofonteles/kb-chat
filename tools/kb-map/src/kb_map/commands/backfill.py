@@ -47,6 +47,12 @@ def register(sub) -> None:
     parser.add_argument("--pilot-docs", type=int, default=PILOT_DOCS, help="sources in the pilot")
     parser.add_argument("--pilot-subject", help="the pilot's subject (a kb concept)")
     parser.add_argument(
+        "--pilot-doc",
+        action="append",
+        default=[],
+        help="a source the pilot must hold (repeatable; the subject fills the rest)",
+    )
+    parser.add_argument(
         "--max-pauses", type=int, default=48, help="usage-limit pauses before the run gives up"
     )
     parser.set_defaults(run=run)
@@ -89,7 +95,10 @@ def run(args: argparse.Namespace) -> int:
     ledger = _ledger(args, ctx.vault)
     try:
         return Backfill(ctx.topic, ledger, max_pauses=args.max_pauses).run(
-            pilot=args.pilot, subject=args.pilot_subject, pilot_docs=args.pilot_docs
+            pilot=args.pilot,
+            subject=args.pilot_subject,
+            pilot_docs=args.pilot_docs,
+            pinned=[ctx.topic.doc_id_of(doc) for doc in args.pilot_doc],
         )
     except PilotNotApproved as err:
         print(f"kb-map backfill: {err}")

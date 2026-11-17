@@ -277,3 +277,23 @@ def test_pilot_not_approved_is_refused_in_code(vault):
     topic = _collection(vault, 1)
     with pytest.raises(PilotNotApproved):
         Backfill(topic, Ledger(FakeProvider({}))).run(pilot=False, subject=None)
+
+
+def test_the_owners_sources_come_first_in_the_pilot_and_the_subject_fills_the_rest(
+    vault, monkeypatch
+):
+    topic = _collection(vault, 8)
+    provider = Model().provider()
+    monkeypatch.setattr(_common, "provider_factory", lambda args, v: provider)
+    run = ["--vault", str(vault), "backfill", TOPIC, "--pilot", "--pilot-docs", "3"]
+    pinned = ["--pilot-doc", "raw/articles/aula-05.md", "--pilot-doc", "raw/articles/aula-05.md"]
+
+    assert cli.main([*run, "--pilot-subject", "Sete Princípios", *pinned]) == 0
+
+    state = read_json(MapLayout(topic).backfill_file)
+    # aula-05 is not under the subject but the owner named it (twice counts once).
+    assert state["pilot"]["docs"] == [
+        "raw/articles/aula-05.md",
+        "raw/articles/aula-00.md",
+        "raw/articles/aula-02.md",
+    ]
