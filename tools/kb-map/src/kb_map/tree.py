@@ -14,7 +14,8 @@
 """
 
 import random
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -322,8 +323,11 @@ class TreeBuilder:
         max_size: int = MAX_SIZE,
         seed: int = 0,
         checkpoint_every: int = 0,
+        workers: int = 1,
     ) -> None:
         self.topic = topic
+        # Placement batches asked at once (the backfill's --workers); answers apply in order.
+        self.workers = max(1, workers)
         # Saves the tree every n batches of the first placement, so a long build stopped by a
         # usage limit resumes with what it placed (KBC-143 BR-4); 0 saves only at the end.
         self.checkpoint_every = checkpoint_every
@@ -409,11 +413,12 @@ class TreeBuilder:
                 self._unplaced(key, fallback, None)
             return
         allowed = set(candidates)
-        for number, start in enumerate(range(0, len(keys), ASSIGN_BATCH), start=1):
+        batches = [
+            keys[start : start + ASSIGN_BATCH] for start in range(0, len(keys), ASSIGN_BATCH)
+        ]
+        for number, (batch, answers) in enumerate(self._answers(batches, candidates), start=1):
             if checkpoint and self.checkpoint_every and number % self.checkpoint_every == 0:
                 self.tree.save(self.layout)
-            batch = keys[start : start + ASSIGN_BATCH]
-            answers = self._ask_assign(batch, candidates)
             for key in batch:
                 answer = answers.get(key) or {}
                 chosen = [self.edits.resolve(str(i)) for i in answer.get("subjects") or []]
@@ -426,6 +431,24 @@ class TreeBuilder:
                     answer.get("proposal") if isinstance(answer.get("proposal"), dict) else None
                 )
                 self._unplaced(key, closest if closest in allowed else fallback, proposal)
+
+    def _answers(
+        self, batches: list[list[str]], candidates: list[str]
+    ) -> Iterator[tuple[list[str], dict[str, dict[str, Any]]]]:
+        """Each batch with its answers, in order; with workers, asked `workers` at a time, and
+        a usage limit or the budget surfaces only after the batches before it were applied."""
+        if self.workers <= 1:
+            for batch in batches:
+                yield batch, self._ask_assign(batch, candidates)
+            return
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            futures = [pool.submit(self._ask_assign, batch, candidates) for batch in batches]
+            try:
+                for batch, future in zip(batches, futures, strict=True):
+                    yield batch, future.result()
+            finally:
+                for future in futures:
+                    future.cancel()
 
     def _ask_assign(self, batch: list[str], candidates: list[str]) -> dict[str, dict[str, Any]]:
         answers: dict[str, dict[str, Any]] = {}

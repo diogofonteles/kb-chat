@@ -281,7 +281,11 @@ class Backfill:
         def build() -> None:
             with map_lock(self.topic, LOCK_WAIT_S):
                 builder = TreeBuilder(
-                    self.topic, self.ledger, self.queue, checkpoint_every=TREE_CHECKPOINT_EVERY
+                    self.topic,
+                    self.ledger,
+                    self.queue,
+                    checkpoint_every=TREE_CHECKPOINT_EVERY,
+                    workers=self.workers,
                 )
                 try:
                     report = builder.build()
@@ -308,7 +312,9 @@ class Backfill:
         def compile_all() -> None:
             with map_lock(self.topic, LOCK_WAIT_S):
                 try:
-                    report = compile_dossiers(self.layout, self.ledger, self.queue, nodes=nodes)
+                    report = compile_dossiers(
+                        self.layout, self.ledger, self.queue, nodes=nodes, workers=self.workers
+                    )
                 finally:
                     self.queue.save()
             self.say(
