@@ -6,10 +6,11 @@ import subprocess
 import pytest
 
 from conftest import TOPIC, write_concept, write_doc
-from corpus import ML
+from corpus import ML, OTHER
 from fakes import Model
 from kb_map import cli
 from kb_map.backfill import Backfill, BackfillState, PilotNotApproved
+from kb_map.check import run_check
 from kb_map.commands import _common
 from kb_map.extract import extract_document
 from kb_map.layout import MapLayout, ReviewQueue, read_json
@@ -164,6 +165,35 @@ def test_ac2_the_pilot_reports_and_the_whole_collection_waits_for_the_owner(
     out = capsys.readouterr().out
     assert "fontes mapeadas: 12; pendentes: 0" in out
     assert "aprovado: 2026" in out
+
+
+def test_one_author_group_first_leaves_the_others_pending_and_the_check_passes(vault, monkeypatch):
+    topic = _collection(vault, 6)
+    for n in range(3):
+        body = f"# Livro {n}\n\nO autor fala da lei da polaridade, parte {n}.\n"
+        write_doc(vault, f"raw/articles/livro-{n}.md", body, title=f"Livro {n}", **OTHER)
+    model = Model()
+    provider = model.provider()
+    monkeypatch.setattr(_common, "provider_factory", lambda args, v: provider)
+    run = ["--vault", str(vault), "backfill", TOPIC]
+    assert cli.main([*run, "--pilot", "--pilot-docs", "2"]) == 0
+    assert cli.main([*run, "--approve-pilot"]) == 0
+
+    assert cli.main([*run, "--group", "mestre-laercio"]) == 0
+
+    asked = {c.payload["document"]["id"] for c in provider.calls if c.task == "sections"}
+    others = {f"raw/articles/livro-{n}.md" for n in range(3)}
+    assert asked == set(topic.documents()) - others
+    status = read_json(MapLayout(topic).status_file)
+    assert set(status["pending"]) == others
+    assert "mestre-laercio" in status["pending"]["raw/articles/livro-0.md"]["reason"]
+    assert run_check(topic) == []
+
+    assert cli.main(run) == 0  # the rest, later: nothing is pending any more
+    status = read_json(MapLayout(topic).status_file)
+    assert status["pending"] == {}
+    assert set(status["mapped"]) == set(topic.documents())
+    assert run_check(topic) == []
 
 
 def test_approving_without_a_pilot_is_refused(vault, capsys):

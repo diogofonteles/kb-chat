@@ -4,6 +4,7 @@
     kb-map backfill hermetismo --status
     kb-map backfill hermetismo --approve-pilot                              # the owner
     kb-map backfill hermetismo                                              # the whole topic
+    kb-map backfill hermetismo --group mestre-laercio                       # one group first
 
 The subscription (Claude Code by default, Codex as the alternative) costs nothing per token.
 OpenRouter, a paid model, only runs with `--yes-paid` and a `--max-usd` ceiling, after the
@@ -58,6 +59,12 @@ def register(sub) -> None:
     parser.add_argument(
         "--workers", type=int, default=1, help="sources cut at once (the model calls in flight)"
     )
+    parser.add_argument(
+        "--group",
+        action="append",
+        default=[],
+        help="map only this author group's sources (repeatable; the rest is left pending)",
+    )
     parser.set_defaults(run=run)
 
 
@@ -102,6 +109,7 @@ def run(args: argparse.Namespace) -> int:
             subject=args.pilot_subject,
             pilot_docs=args.pilot_docs,
             pinned=[ctx.topic.doc_id_of(doc) for doc in args.pilot_doc],
+            groups=args.group,
         )
     except PilotNotApproved as err:
         print(f"kb-map backfill: {err}")

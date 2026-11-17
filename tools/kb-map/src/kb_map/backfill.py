@@ -167,6 +167,7 @@ class Backfill:
         subject: str | None,
         pilot_docs: int = PILOT_DOCS,
         pinned: Sequence[str] = (),
+        groups: Sequence[str] = (),
     ) -> int:
         started, clock = now(), time.monotonic()
         self.layout.root.mkdir(parents=True, exist_ok=True)
@@ -182,8 +183,13 @@ class Backfill:
                 )
             docs = self.topic.documents()
             mode = "full"
+            if groups:
+                docs, left = self._by_group(docs, set(groups))
+                mode = f"full ({', '.join(sorted(groups))})"
         try:
             self._sections(docs)
+            if not pilot:
+                self._mark_left_out(docs, left if groups else [], groups)
             self._tree()
             nodes = self._subject_nodes(self.state.pilot.get("subject")) if pilot else None
             self._dossiers(nodes)
@@ -202,6 +208,35 @@ class Backfill:
             self.say(f"pilot report: {self.layout.pilot_report_file}")
         self.say(f"kb-map backfill {summary} · {self.ledger.summary()}")
         return 0
+
+    def _by_group(self, docs: list[str], groups: set[str]) -> tuple[list[str], list[str]]:
+        """The sources of the given author groups first (a budget can map Mestre Laércio's
+        teaching before the other authors' books); a source already mapped stays in."""
+        chosen: list[str] = []
+        left: list[str] = []
+        for doc in docs:
+            group = str(self.topic.read(doc).data.get("author_group") or "")
+            if group in groups or is_mapped(self.layout, self.topic, doc):
+                chosen.append(doc)
+            else:
+                left.append(doc)
+        return chosen, left
+
+    def _mark_left_out(self, docs: list[str], left: list[str], groups: Sequence[str]) -> None:
+        """`map/status.json`: what this run mapped is no longer pending; the other groups'
+        sources are pending until their own run, so the check accepts them (KBC-142 BR-3)."""
+        with map_lock(self.topic, LOCK_WAIT_S):
+            status = MapStatus.load(self.layout)
+            for doc in docs:
+                if is_mapped(self.layout, self.topic, doc):
+                    status.resolve(doc)
+            reason = (
+                "o backfill mapeou primeiro o grupo "
+                f"{', '.join(sorted(groups))}; esta fonte espera a próxima execução"
+            )
+            for doc in left:
+                status.mark_pending(doc, reason)
+            status.save(self.topic)
 
     def _pilot_docs(self, subject: str | None, count: int, pinned: Sequence[str]) -> list[str]:
         pilot = self.state.pilot

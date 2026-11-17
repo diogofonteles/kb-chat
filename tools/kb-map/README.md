@@ -15,12 +15,16 @@ sends it to production, and only after `kb-map check` passes.
 | Reconvert (KBC-148) | `kb-map reconvert <topic> [--from <dir>] [--dry-run] [--limit n] [--retry]`   | the body and provenance keys of plain-text sources                                                                                         |
 | Update (KBC-142) | `kb-map update <topic> [--doc <path>]... [--prune] [--json]` | the sources' sections, the touched nodes' dossiers and pages, entities, `index.md`, `map/status.json` |
 | Add a text (KBC-142) | `kb-map add <topic> <file> --sync-host <user@host>` | runs `kb ingest file`, `classify`, `link`, the update, `kb index`, `sync-vault.sh` |
-| Backfill (KBC-143) | `kb-map backfill <topic> --pilot [--pilot-subject <concept>] [--pilot-doc <path>]... [--workers n]`, `--status`, `--approve-pilot`, then `kb-map backfill <topic>` | everything above, `map/backfill.json`, `map/pilot-report.md` |
+| Backfill (KBC-143) | `kb-map backfill <topic> --pilot [--pilot-subject <concept>] [--pilot-doc <path>]... [--workers n]`, `--status`, `--approve-pilot`, then `kb-map backfill <topic> [--group <author_group>]...` | everything above, `map/backfill.json`, `map/pilot-report.md` |
 | Check | `kb-map check <topic>` | nothing (exit 1 lists each problem) |
 | Owned paths | `kb-map paths <topic>` | nothing (what the sync holds back on a failed check) |
 
 Every step that changes the map appends an entry to `<topic>/log.md` in kb's format, and every
 step that writes it holds `<vault>/.kb-map.<topic>.lock`.
+
+`--group mestre-laercio` maps one author group first (a budget reaches Mestre Laércio's
+teaching before the other authors' books); the other sources are listed as pending in
+`map/status.json` until a later run without `--group` (or with theirs) maps them.
 
 A source the update cannot map (the model down, the budget, the map busy) is left out of the tree
 and the dossiers and listed as pending in `map/status.json`; the check accepts it and the next
