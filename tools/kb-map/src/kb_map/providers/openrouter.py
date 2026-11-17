@@ -4,6 +4,10 @@ The fallback model goes in OpenRouter's `models` list, so the router itself trie
 first one fails. The cost comes from the answer's `usage.cost` (usage accounting on), the same
 number kb's receipts record. The key is read when the first call is made and lives only in
 the request header.
+
+Reasoning is turned off: kb's cheap model (DeepSeek V4 Flash) thinks by default, and its
+thinking counts against `max_tokens`, so a large dossier or tree split was cut before its JSON
+closed. The map's tasks are reading and structuring, which the answer itself carries.
 """
 
 import json
@@ -51,6 +55,7 @@ class OpenRouterProvider:
             "max_tokens": request.max_tokens,
             "temperature": 0,
             "response_format": {"type": "json_object"},
+            "reasoning": {"enabled": False},
             "usage": {"include": True},
         }
 
@@ -72,11 +77,17 @@ class OpenRouterProvider:
         if answer.get("error"):
             raise ProviderError(f"OpenRouter error: {_message(answer['error'])}")
         try:
-            text = answer["choices"][0]["message"]["content"] or ""
+            choice = answer["choices"][0]
+            text = choice["message"]["content"] or ""
         except (KeyError, IndexError, TypeError):
             raise ProviderError("OpenRouter answered without a message") from None
         usage = answer.get("usage") or {}
-        return Reply(text=text, usd=float(usage.get("cost") or 0.0), model=answer.get("model", ""))
+        return Reply(
+            text=text,
+            usd=float(usage.get("cost") or 0.0),
+            model=answer.get("model", ""),
+            truncated=choice.get("finish_reason") == "length",
+        )
 
 
 def _message(error: Any) -> str:

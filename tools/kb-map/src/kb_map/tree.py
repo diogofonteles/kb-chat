@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request, UsageLimit
+from .providers import Ledger, ProviderError, Request, TruncatedAnswer, UsageLimit
 from .sectionsdb import SectionRef, load_sections
 from .textutil import contains_folded, fold, slugify
 from .vault import Topic, split_frontmatter
@@ -30,6 +30,9 @@ MAX_SIZE = 300
 ASSIGN_BATCH = 40
 REFINE_SAMPLE = 600
 MAX_DEPTH = 5
+# A split's answer budget, and the larger one when the first is cut before its JSON closes.
+REFINE_TOKENS = 12000
+REFINE_TOKENS_MAX = 32000
 
 SYSTEM = (
     "You organise the subjects of a study collection of Hermetic and esoteric teachings in "
@@ -534,13 +537,8 @@ class TreeBuilder:
             "max": self.max_size,
             "sections": [self.sections[key].brief() for key in sample],
         }
-        try:
-            reply = self.ledger.ask_json(
-                Request("refine", SYSTEM, REFINE_INSTRUCTIONS, payload, max_tokens=12000)
-            )
-        except UsageLimit:
-            raise
-        except ProviderError:
+        reply = self._ask_refine(payload)
+        if reply is None:
             return
         groups = [g for g in reply.get("children") or [] if isinstance(g, dict) and g.get("name")]
         if len(groups) < 2:
@@ -569,6 +567,21 @@ class TreeBuilder:
         rest = [key for key in members if key not in given]
         self._assign(rest, created, fallback=node_id)
         self._merge_small(node_id)
+
+    def _ask_refine(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """The split's groups, or None when the model fails (the node stays as it is)."""
+        for max_tokens in (REFINE_TOKENS, REFINE_TOKENS_MAX):
+            try:
+                return self.ledger.ask_json(
+                    Request("refine", SYSTEM, REFINE_INSTRUCTIONS, payload, max_tokens=max_tokens)
+                )
+            except UsageLimit:
+                raise
+            except TruncatedAnswer:
+                continue  # many sections: once more with room for every group
+            except ProviderError:
+                return None
+        return None
 
     def _child_for(self, parent: str, group: dict[str, Any]) -> str | None:
         name = str(group["name"]).strip()

@@ -17,11 +17,22 @@ from typing import Any
 
 from .authorship import GROUP_LABELS, MAIN_GROUP, OTHERS_GROUP
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import BudgetExceeded, Ledger, ProviderError, Request, UsageLimit
+from .providers import (
+    BudgetExceeded,
+    Ledger,
+    ProviderError,
+    Request,
+    TruncatedAnswer,
+    UsageLimit,
+)
 from .sectionsdb import SectionRef, load_document_sections, load_sections
 from .titles import page_titles
 from .tree import Tree
 from .wiki import PageWrite, cite, link, source_link, write_page
+
+# The answer's budget, doubled once when a large subject's dossier is cut before its JSON closes.
+DOSSIER_TOKENS = 16000
+DOSSIER_TOKENS_MAX = 64000
 
 SYSTEM = (
     "You compile a study wiki from a collection of Hermetic and esoteric teachings in Brazilian "
@@ -139,11 +150,17 @@ class DossierBuilder:
 
     def _ask(self, task: str, instructions: str, payload: dict[str, Any]) -> dict[str, Any]:
         problem = ""
+        max_tokens = DOSSIER_TOKENS
         for _attempt in range(2):
             try:
-                return self.ledger.ask_json(Request(task, SYSTEM, instructions, payload, 16000))
+                return self.ledger.ask_json(
+                    Request(task, SYSTEM, instructions, payload, max_tokens)
+                )
             except UsageLimit:
                 raise
+            except TruncatedAnswer as err:
+                problem = str(err)
+                max_tokens = min(max_tokens * 2, DOSSIER_TOKENS_MAX)  # a large subject
             except ProviderError as err:
                 problem = str(err)
         raise DossierIncomplete(f"the model failed twice: {problem}")

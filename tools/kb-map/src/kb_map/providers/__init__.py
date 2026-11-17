@@ -37,6 +37,8 @@ class Reply:
     text: str
     usd: float
     model: str
+    # The answer stopped at `max_tokens` (its JSON is cut): the caller may ask again with more.
+    truncated: bool = False
 
 
 class Provider(Protocol):
@@ -47,6 +49,10 @@ class Provider(Protocol):
 
 class ProviderError(Exception):
     """A call failed or answered something that is not JSON: never carries a secret."""
+
+
+class TruncatedAnswer(ProviderError):
+    """The model ran out of `max_tokens` before closing its JSON (a bigger budget may do)."""
 
 
 class BudgetExceeded(Exception):
@@ -158,9 +164,13 @@ class Ledger:
         try:
             return parse_json_object(reply.text)
         except ProviderError as err:
+            if reply.truncated:
+                err = TruncatedAnswer(
+                    f"the answer was cut at max_tokens ({request.max_tokens}): {err}"
+                )
             with self._lock:
                 self.failures.append(f"{request.task}: {err}")
-            raise
+            raise err from None
 
     def _message(self) -> str:
         return (

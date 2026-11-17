@@ -9,7 +9,7 @@ from typing import Any
 
 from . import Reply, Request
 
-Handler = Callable[[Request], dict[str, Any] | str]
+Handler = Callable[[Request], dict[str, Any] | str | Reply]
 
 
 class FakeProvider:
@@ -26,6 +26,8 @@ class FakeProvider:
         if handler is None:
             raise AssertionError(f"the fake provider has no handler for {request.task!r}")
         answer = handler(request)
+        if isinstance(answer, Reply):  # a scripted reply as it is (a cut answer, for one)
+            return answer
         text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
         return Reply(text=text, usd=self.usd_per_call, model="fake-model")
 

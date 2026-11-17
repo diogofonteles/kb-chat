@@ -11,7 +11,9 @@ from kb_map.providers import (
     BudgetExceeded,
     Ledger,
     ProviderError,
+    Reply,
     Request,
+    TruncatedAnswer,
     build_provider,
     parse_json_object,
 )
@@ -71,6 +73,36 @@ def test_openrouter_sends_the_key_only_in_the_header_and_reads_the_cost():
     assert seen["auth"] == f"Bearer {FAKE_KEY}"
     assert FAKE_KEY not in seen["data"]
     assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+
+
+def test_openrouter_turns_reasoning_off_so_thinking_never_eats_the_answer():
+    body = OpenRouterProvider("m", None, key=lambda: FAKE_KEY).body(REQUEST)
+    assert body["reasoning"] == {"enabled": False}
+    assert body["max_tokens"] == 100
+
+
+def test_an_answer_cut_at_max_tokens_is_a_truncated_answer_and_its_cost_counts():
+    def opener(request, timeout):
+        answer = {
+            "model": "m",
+            "choices": [{"message": {"content": '{"aspects": [{"na'}, "finish_reason": "length"}],
+            "usage": {"cost": 0.003},
+        }
+        return _Response(json.dumps(answer).encode())
+
+    provider = OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=opener)
+    assert provider.ask(REQUEST).truncated is True
+    ledger = Ledger(provider)
+    with pytest.raises(TruncatedAnswer, match=r"cut at max_tokens \(100\)"):
+        ledger.ask_json(REQUEST)
+    assert ledger.spent_usd == pytest.approx(0.003)
+
+
+def test_a_complete_answer_that_is_not_json_is_not_called_truncated():
+    provider = FakeProvider({"sections": lambda r: Reply("no json", 0.0, "fake-model")})
+    with pytest.raises(ProviderError) as err:
+        Ledger(provider).ask_json(REQUEST)
+    assert not isinstance(err.value, TruncatedAnswer)
 
 
 def test_an_openrouter_error_never_carries_the_key():

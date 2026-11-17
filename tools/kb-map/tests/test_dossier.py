@@ -72,6 +72,20 @@ def test_ac2_forgotten_sections_are_sent_back_before_anything_is_written(vault):
     assert set(other["sections"]) == set(forgotten)
 
 
+def test_a_dossier_cut_at_max_tokens_is_asked_again_with_twice_the_budget(vault):
+    _topic, layout, model = _mapped(vault)
+    model.cut_below = {"dossier": 20000}
+
+    report, provider = _compile(layout, model, only="ritmo")
+
+    assert [(c.task, c.max_tokens) for c in provider.calls] == [
+        ("dossier", 16000),
+        ("dossier", 32000),
+    ]
+    assert report.review == []
+    assert layout.dossier_file("ritmo").exists()
+
+
 def test_forgotten_twice_goes_to_review_and_writes_nothing(vault):
     _topic, layout, model = _mapped(vault)
     model.forget_in_dossier = set(Tree.load(layout).members("ritmo")[:1])
