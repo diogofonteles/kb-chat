@@ -20,6 +20,7 @@
 <topic>/wiki/entities/*.md        entity pages
 """
 
+import fcntl
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -172,23 +173,53 @@ def convert_queue_file(root: Path, slug: str) -> Path:
 
 
 class ReviewQueue:
-    """Items waiting for a person, keyed so the same problem is listed once."""
+    """Items waiting for a person, keyed so the same problem is listed once.
+
+    Several commands keep a queue open at once (a long `reconvert` while the backfill or the
+    update runs), so `save` writes only this queue's own changes onto what is on disk, under
+    a file lock: a writer never erases the items another one put since it loaded.
+    """
 
     def __init__(self, layout: MapLayout, path: Path | None = None) -> None:
         self._path = path or layout.review_queue_file
+        # The map's queue: beside the map lock at the vault root, which the sync never sends.
+        # Another queue (convert's): beside its own file.
+        self._lock = (
+            layout.topic.vault / f".kb-map.{layout.topic.slug.replace('/', '__')}.queue.lock"
+            if path is None
+            else path.parent / f".{path.name}.lock"
+        )
         self._items: dict[str, dict[str, Any]] = {
             item["key"]: item for item in read_json(self._path, default=[])
         }
+        self._put: dict[str, dict[str, Any]] = {}
+        self._dropped: set[str] = set()
 
     def put(self, kind: str, key: str, **details: Any) -> None:
-        self._items[f"{kind}:{key}"] = {"key": f"{kind}:{key}", "kind": kind, "at": now()} | details
+        full = f"{kind}:{key}"
+        item = {"key": full, "kind": kind, "at": now()} | details
+        self._items[full] = self._put[full] = item
+        self._dropped.discard(full)
 
     def drop(self, kind: str, key: str) -> None:
-        self._items.pop(f"{kind}:{key}", None)
+        full = f"{kind}:{key}"
+        self._items.pop(full, None)
+        self._put.pop(full, None)
+        self._dropped.add(full)
 
     def items(self, kind: str | None = None) -> list[dict[str, Any]]:
         return [item for item in self._items.values() if kind is None or item["kind"] == kind]
 
     def save(self) -> None:
-        if self._items or self._path.exists():
-            write_json(self._path, sorted(self._items.values(), key=lambda item: item["key"]))
+        if not (self._put or self._dropped or self._path.exists()):
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._lock, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            on_disk = {item["key"]: item for item in read_json(self._path, default=[])}
+            for key in self._dropped:
+                on_disk.pop(key, None)
+            on_disk.update(self._put)
+            self._items = on_disk
+            self._put, self._dropped = {}, set()
+            write_json(self._path, sorted(on_disk.values(), key=lambda item: item["key"]))
