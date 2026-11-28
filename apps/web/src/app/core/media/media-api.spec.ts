@@ -260,6 +260,46 @@ describe('MediaApi', () => {
       tus.last.fail(403);
       expect(failed.mock.calls[0]?.[0]).toMatchObject({ status: 403 });
     });
+
+    it('is never started again while it waits for the network (KBC-193 AC-4)', async () => {
+      vi.useFakeTimers();
+      try {
+        const { api, tus } = setup();
+        const cut = offline();
+        api.upload(ITEM.id, new Blob(['a'])).subscribe();
+        tus.last.fail();
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(tus.last.starts).toBe(1);
+        networkBack(cut);
+        expect(tus.last.starts).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('starts again from where the server stopped when nothing moved for 90 s (KBC-193 AC-1)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, http, tus } = setup();
+      const events: unknown[] = [];
+      const failed = vi.fn();
+      api
+        .upload(ITEM.id, new Blob(['abc']))
+        .subscribe({ next: (event) => events.push(event), error: failed });
+      tus.last.progress(1, 3);
+      await vi.advanceTimersByTimeAsync(90_000);
+      // The same upload goes on: tus asks the server where it stopped (HEAD) and sends the rest.
+      expect(tus.sessions).toHaveLength(1);
+      expect(tus.last.starts).toBe(2);
+      expect(failed).not.toHaveBeenCalled();
+      tus.last.progress(3, 3);
+      tus.last.succeed();
+      http.expectOne({ method: 'GET', url: mediaUrl(ITEM.id) }).flush(ITEM);
+      expect(events.at(-1)).toEqual({ kind: 'done', item: ITEM });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('retries and removes', () => {
