@@ -14,7 +14,7 @@ import {
 } from '@kb-chat/contracts';
 import { BusyWork } from '@core/app-version/busy-work.js';
 import { CSRF } from '@core/auth/auth-interceptor.js';
-import { TUS_UPLOAD, toHttpError } from '@core/media/tus-upload.js';
+import { TUS_UPLOAD, toHttpError, watchedTus } from '@core/media/tus-upload.js';
 import { Observable, map } from 'rxjs';
 
 /** "Documentos em processamento" (KBC-149): one's own sent documents; masters, everyone's. */
@@ -111,7 +111,8 @@ export class DocumentUploadsApi {
       // A new version of the app never reloads in the middle of a send (KBC-123 AC-2).
       const busyKey = `document-upload-${++this.sends}`;
       this.work.hold(busyKey);
-      const session = this.tus(file, {
+      // A part that moves nothing for 90 s starts again from the server's offset (KBC-193).
+      const session = watchedTus(this.tus, file, {
         uploadUrl,
         chunkSize: MEDIA_UPLOAD_PART_BYTES,
         retryDelays: RETRY_DELAYS_MS,

@@ -28,7 +28,7 @@ import {
   take,
   throwError,
 } from 'rxjs';
-import { TUS_UPLOAD, toHttpError } from './tus-upload.js';
+import { TUS_UPLOAD, toHttpError, watchedTus } from './tus-upload.js';
 
 /** API URLs of the media library (ADR 0022); slugs and ids are always encoded. */
 export const mediaListUrl = (topic: string): string =>
@@ -123,7 +123,8 @@ export class MediaApi {
       const busyKey = `upload-${++this.uploads}`;
       this.work.hold(busyKey);
       let waiting = Subscription.EMPTY;
-      const session = this.tus(file, {
+      // A part that moves nothing for 90 s starts again from the server's offset (KBC-193).
+      const session = watchedTus(this.tus, file, {
         uploadUrl: `${mediaUrl(id)}/upload`,
         chunkSize: MEDIA_UPLOAD_PART_BYTES,
         retryDelays: RETRY_DELAYS_MS,
