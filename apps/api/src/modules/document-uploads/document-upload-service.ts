@@ -546,16 +546,20 @@ export class DocumentUploadService {
   }
 
   /**
-   * HEAD …/upload: how much arrived (tus). A file leaves `receiving` only once every byte
-   * arrived: asked after that, the answer to its last part was lost (a client that started
-   * again, KBC-193), and for the client that is a finished upload, as a recording's. While a
-   * part is still coming in, the offset is not known yet: busy, and tus asks again.
+   * HEAD …/upload: how much arrived (tus). A file leaves `receiving` when every byte arrived,
+   * or when it was given up after a week (expired, as a recording's). Asked after every byte
+   * arrived, the answer to its last part was lost (a client that started again, KBC-193): for
+   * the client that is a finished upload, as a recording's. While a part is still coming in,
+   * the offset is not known yet: busy, and tus asks again.
    */
   async uploadStatus(
     actor: UploadActor,
     id: string,
   ): Promise<{ offset: number; length: number }> {
     const record = this.own(actor, id);
+    // Given up after a week with its bytes gone: it never all arrived (as a recording's).
+    if (record.failure === 'upload-abandoned')
+      throw new AppError('MEDIA_UPLOAD_EXPIRED', 'This upload expired');
     const length = record.bytes ?? 0;
     if (record.kind === 'file' && record.state !== 'receiving')
       return { offset: length, length };

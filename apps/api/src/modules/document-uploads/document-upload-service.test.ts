@@ -986,6 +986,19 @@ describe('an upload whose last answer was lost (KBC-193)', () => {
     }
   });
 
+  it('one given up after a week says it expired, as a recording does', async () => {
+    const { service, records } = await world();
+    const sent = await send(service, ana, file({ bytes: 10 }));
+    await records.update(sent.id, (one) => ({
+      ...one,
+      state: 'failed',
+      failure: 'upload-abandoned',
+    }));
+    await expect(service.uploadStatus(ana, sent.id)).rejects.toMatchObject({
+      code: 'MEDIA_UPLOAD_EXPIRED',
+    });
+  });
+
   it('while receiving, still answers how much arrived', async () => {
     const { service } = await world({
       deps: {
