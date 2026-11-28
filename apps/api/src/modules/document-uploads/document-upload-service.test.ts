@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { CreateDocumentUploadRequest } from '@kb-chat/contracts';
 import { MemoryDocumentUploadStore } from '../../adapters/json-document-upload-store.js';
@@ -964,5 +965,87 @@ describe('a Mac that went silent in the middle of an item (KBC-184)', () => {
     expect(queue.lease('another')?.id).toBe(next.id);
     expect(queue.lease('another')).toBeNull();
     expect(sent.id).not.toBe(next.id);
+  });
+});
+
+describe('an upload whose last answer was lost (KBC-193)', () => {
+  it('a HEAD after every byte arrived answers a whole file, so the client finishes', async () => {
+    const { service, records } = await world();
+    const sent = await send(service, ana, file({ bytes: 10 }));
+    for (const state of [
+      'received',
+      'converting',
+      'mapped',
+      'failed',
+    ] as const) {
+      await records.update(sent.id, (one) => ({ ...one, state }));
+      await expect(service.uploadStatus(ana, sent.id)).resolves.toEqual({
+        offset: 10,
+        length: 10,
+      });
+    }
+  });
+
+  it('while receiving, still answers how much arrived', async () => {
+    const { service } = await world({
+      deps: {
+        files: {
+          offset: () => Promise.resolve(4),
+          append: () => Promise.resolve(0),
+          sha256: () => Promise.resolve(SHA),
+          freeBytes: () => Promise.resolve(100 * GB),
+          find: () => Promise.resolve({ path: '/x', size: 1 }),
+          remove: () => Promise.resolve(),
+        },
+      },
+    });
+    const sent = await send(service, ana, file({ bytes: 10 }));
+    await expect(service.uploadStatus(ana, sent.id)).resolves.toEqual({
+      offset: 4,
+      length: 10,
+    });
+  });
+
+  it('says busy while a part is still being received, and the client asks again', async () => {
+    let arrive: (offset: number) => void = () => undefined;
+    const { service } = await world({
+      deps: {
+        files: {
+          offset: () => Promise.resolve(0),
+          append: () => new Promise<number>((resolve) => (arrive = resolve)),
+          sha256: () => Promise.resolve(SHA),
+          freeBytes: () => Promise.resolve(100 * GB),
+          find: () => Promise.resolve({ path: '/x', size: 1 }),
+          remove: () => Promise.resolve(),
+        },
+      },
+    });
+    const sent = await send(service, ana, file({ bytes: 10 }));
+    const part = service.receivePart(ana, sent.id, {
+      body: Readable.from([]),
+      offset: 0,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(service.uploadStatus(ana, sent.id)).rejects.toMatchObject({
+      code: 'MEDIA_CONFLICT',
+    });
+    arrive(10);
+    await expect(part).resolves.toBe(10);
+    await expect(service.uploadStatus(ana, sent.id)).resolves.toEqual({
+      offset: 10,
+      length: 10,
+    });
+  });
+
+  it("is still nobody else's to ask, and a link has nothing to send", async () => {
+    const { service } = await world();
+    const sent = await send(service, ana, file());
+    await expect(service.uploadStatus(beto, sent.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    const sentLink = await send(service, ana, link('https://a.example/2'));
+    await expect(service.uploadStatus(ana, sentLink.id)).rejects.toMatchObject({
+      code: 'MEDIA_CONFLICT',
+    });
   });
 });

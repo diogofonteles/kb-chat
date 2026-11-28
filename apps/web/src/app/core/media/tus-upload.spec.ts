@@ -1,3 +1,4 @@
+import type { DetailedError } from 'tus-js-client';
 import { FakeTus } from '../../testing/fake-tus.js';
 import {
   UPLOAD_STALL_CHECK_MS,
@@ -14,6 +15,14 @@ function started(options: Parameters<typeof watchedTus>[2] = {}) {
   return { tus, session };
 }
 
+/** An error as tus gives it to `onShouldRetry`: a request that got this answer. */
+const failure = (status: number) =>
+  Object.assign(new Error('tus failed'), {
+    originalRequest: {},
+    originalResponse: { getStatus: () => status },
+    causingError: null,
+  }) as unknown as DetailedError;
+
 /** The fake client resolves its abort at once; the restart runs on that promise. */
 async function elapse(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
@@ -23,7 +32,7 @@ describe('watchedTus (KBC-193)', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('waits longer than tus waits between its own tries', () => {
+  it('waits 90 s, looking every 5 s', () => {
     expect(UPLOAD_STALL_MS).toBe(90_000);
     expect(UPLOAD_STALL_CHECK_MS).toBe(5_000);
   });
@@ -106,6 +115,39 @@ describe('watchedTus (KBC-193)', () => {
     expect(tus.last.starts).toBe(2);
     await elapse(UPLOAD_STALL_CHECK_MS);
     expect(tus.last.starts).toBe(3);
+  });
+
+  it("never cuts tus's own wait before its next try short (BR-4)", async () => {
+    const { tus } = started({ retryDelays: [0, 1_000, 60_000] });
+    const settings = tus.last.options;
+    // A server error after the bytes stopped: tus decides to try again in 60 s.
+    expect(settings.onShouldRetry?.(failure(500), 2, settings)).toBe(true);
+    await elapse(60_000 + UPLOAD_STALL_MS - UPLOAD_STALL_CHECK_MS);
+    expect(tus.last.starts).toBe(1);
+    // Silence counts from when that try starts.
+    await elapse(UPLOAD_STALL_CHECK_MS);
+    expect(tus.last.starts).toBe(2);
+  });
+
+  it("keeps tus's own decision, and the caller's when it has one", () => {
+    const plain = started({ retryDelays: [0] });
+    const settings = plain.tus.last.options;
+    expect(settings.onShouldRetry?.(failure(500), 0, settings)).toBe(true);
+    expect(settings.onShouldRetry?.(failure(403), 0, settings)).toBe(false);
+    const never = started({ retryDelays: [0], onShouldRetry: () => false });
+    const own = never.tus.last.options;
+    expect(own.onShouldRetry?.(failure(500), 0, own)).toBe(false);
+  });
+
+  it('a failure after it started again reaches the caller, and the watch ends', async () => {
+    const failed = vi.fn();
+    const { tus } = started({ onError: failed });
+    await elapse(UPLOAD_STALL_MS);
+    expect(tus.last.starts).toBe(2);
+    tus.last.fail(403);
+    expect(failed).toHaveBeenCalledTimes(1);
+    await elapse(UPLOAD_STALL_MS * 3);
+    expect(tus.last.starts).toBe(2);
   });
 
   it('never starts again an upload stopped while its restart was on its way', async () => {

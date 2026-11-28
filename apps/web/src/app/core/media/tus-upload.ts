@@ -1,6 +1,11 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { InjectionToken } from '@angular/core';
-import { Upload, type DetailedError, type UploadOptions } from 'tus-js-client';
+import {
+  Upload,
+  defaultOptions,
+  type DetailedError,
+  type UploadOptions,
+} from 'tus-js-client';
 
 /** What the app uses of an upload over tus. */
 export interface TusSession {
@@ -17,8 +22,8 @@ export const TUS_UPLOAD = new InjectionToken<TusFactory>('TUS_UPLOAD', {
 });
 
 /**
- * How long an upload may move no byte before it starts again (KBC-193 BR-1). Longer than the
- * longest wait tus makes between its own tries (60 s), so the two never fight over a part.
+ * How long an upload may move no byte before it starts again (KBC-193 BR-1). A wait tus
+ * schedules before its own next try is not counted (BR-4): the two never fight over a part.
  */
 export const UPLOAD_STALL_MS = 90_000;
 /** How often the upload looks whether it moved. */
@@ -80,16 +85,34 @@ class WatchedUpload implements TusSession {
         this.stop();
         options.onError?.(err);
       },
+      onShouldRetry: this.retrying(options),
+    };
+  }
+
+  /**
+   * tus's own decision, unchanged. A try it schedules is not silence: the watch counts from
+   * when that try starts (BR-4), so it never cuts tus's own wait short.
+   */
+  private retrying(options: UploadOptions): UploadOptions['onShouldRetry'] {
+    const decide = options.onShouldRetry ?? defaultOptions.onShouldRetry;
+    return (err, attempt, settings) => {
+      const again = decide?.(err, attempt, settings) ?? false;
+      if (again)
+        this.moved = Date.now() + (settings.retryDelays?.[attempt] ?? 0);
+      return again;
     };
   }
 
   private check(): void {
     if (Date.now() - this.moved < UPLOAD_STALL_MS) return;
     this.moved = Date.now();
-    void this.session.abort().then(() => {
-      // Stopped, ended or failed while the abort was on its way: nothing starts again.
-      if (this.watch !== null) this.session.start();
-    });
+    void this.session
+      .abort()
+      .catch(() => undefined)
+      .then(() => {
+        // Stopped, ended or failed while the abort was on its way: nothing starts again.
+        if (this.watch !== null) this.session.start();
+      });
   }
 
   private stop(): void {

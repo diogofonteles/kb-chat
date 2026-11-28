@@ -545,16 +545,23 @@ export class DocumentUploadService {
     };
   }
 
-  /** HEAD …/upload: how much arrived (tus). */
+  /**
+   * HEAD …/upload: how much arrived (tus). A file leaves `receiving` only once every byte
+   * arrived: asked after that, the answer to its last part was lost (a client that started
+   * again, KBC-193), and for the client that is a finished upload, as a recording's. While a
+   * part is still coming in, the offset is not known yet: busy, and tus asks again.
+   */
   async uploadStatus(
     actor: UploadActor,
     id: string,
   ): Promise<{ offset: number; length: number }> {
-    const record = this.ownReceiving(actor, id);
-    return {
-      offset: await this.deps.files.offset(id),
-      length: record.bytes ?? 0,
-    };
+    const record = this.own(actor, id);
+    const length = record.bytes ?? 0;
+    if (record.kind === 'file' && record.state !== 'receiving')
+      return { offset: length, length };
+    if (record.state !== 'receiving' || this.receiving.has(id))
+      throw notWaiting();
+    return { offset: await this.deps.files.offset(id), length };
   }
 
   /** PATCH …/upload: one part at the offset the server has; the whole file is checked. */
@@ -606,9 +613,14 @@ export class DocumentUploadService {
   }
 
   private ownReceiving(actor: UploadActor, id: string): DocumentUploadRecord {
+    const record = this.own(actor, id);
+    if (record.state !== 'receiving') throw notWaiting();
+    return record;
+  }
+
+  private own(actor: UploadActor, id: string): DocumentUploadRecord {
     const record = this.deps.records.get(id);
     if (!record || record.owner.principal !== actor.principal) throw notFound();
-    if (record.state !== 'receiving') throw notWaiting();
     return record;
   }
 
