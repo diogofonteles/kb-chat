@@ -138,17 +138,24 @@ test('KBC-193: a part left with no answer starts again by itself after 90 s, one
     patches += 1;
     if (patches !== 2) return route.continue();
     // The second part never reaches the server and never hears back: a frozen tab's part.
+    // Held at most 2 min of real time, so a failed test never hangs the run on it.
     hung.finish();
-    await release.done;
+    await Promise.race([
+      release.done,
+      new Promise((resolve) => setTimeout(resolve, 120_000)),
+    ]);
     return route.abort('connectionfailed').catch(() => undefined);
   });
-  const dialog = await openPanel(page);
-  await dialog.locator('input[type="file"]').setInputFiles(file);
-  await sendButton(dialog).click();
-  await hung.done;
-  await page.clock.fastForward(95_000);
-  await expect(dialog).toBeHidden({ timeout: 60_000 });
-  release.finish();
+  try {
+    const dialog = await openPanel(page);
+    await dialog.locator('input[type="file"]').setInputFiles(file);
+    await sendButton(dialog).click();
+    await hung.done;
+    await page.clock.fastForward(95_000);
+    await expect(dialog).toBeHidden({ timeout: 60_000 });
+  } finally {
+    release.finish();
+  }
   await expect(
     page.getByRole('listitem').filter({ hasText: rowTitleOf(file) }),
   ).toHaveCount(1);
