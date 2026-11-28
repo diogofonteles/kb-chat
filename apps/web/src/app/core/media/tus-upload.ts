@@ -34,56 +34,68 @@ export const UPLOAD_STALL_CHECK_MS = 5_000;
  * The watch runs from `start` to the end, a failure or `abort`: an upload that failed (and
  * maybe waits for the network) is quiet until its caller starts it again.
  */
-export function watchedTus(
+export const watchedTus = (
   tus: TusFactory,
   file: Blob,
   options: UploadOptions,
-): TusSession {
-  let moved = Date.now();
-  let watch: ReturnType<typeof setInterval> | null = null;
-  const stop = () => {
-    if (watch !== null) clearInterval(watch);
-    watch = null;
-  };
-  const session = tus(file, {
-    ...options,
-    onProgress: (sent, total) => {
-      moved = Date.now();
-      options.onProgress?.(sent, total);
-    },
-    onChunkComplete: (size, accepted, total) => {
-      moved = Date.now();
-      options.onChunkComplete?.(size, accepted, total);
-    },
-    onSuccess: (payload) => {
-      stop();
-      options.onSuccess?.(payload);
-    },
-    onError: (err) => {
-      stop();
-      options.onError?.(err);
-    },
-  });
-  const restart = () => {
-    moved = Date.now();
-    void session.abort().then(() => {
+): TusSession => new WatchedUpload(tus, file, options);
+
+class WatchedUpload implements TusSession {
+  private moved = Date.now();
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private readonly session: TusSession;
+
+  constructor(tus: TusFactory, file: Blob, options: UploadOptions) {
+    this.session = tus(file, this.watched(options));
+  }
+
+  start(): void {
+    this.moved = Date.now();
+    this.watch ??= setInterval(() => this.check(), UPLOAD_STALL_CHECK_MS);
+    this.session.start();
+  }
+
+  abort(): Promise<void> {
+    this.stop();
+    return this.session.abort();
+  }
+
+  /** The caller's own callbacks, each one also telling the watch. */
+  private watched(options: UploadOptions): UploadOptions {
+    return {
+      ...options,
+      onProgress: (sent, total) => {
+        this.moved = Date.now();
+        options.onProgress?.(sent, total);
+      },
+      onChunkComplete: (size, accepted, total) => {
+        this.moved = Date.now();
+        options.onChunkComplete?.(size, accepted, total);
+      },
+      onSuccess: (payload) => {
+        this.stop();
+        options.onSuccess?.(payload);
+      },
+      onError: (err) => {
+        this.stop();
+        options.onError?.(err);
+      },
+    };
+  }
+
+  private check(): void {
+    if (Date.now() - this.moved < UPLOAD_STALL_MS) return;
+    this.moved = Date.now();
+    void this.session.abort().then(() => {
       // Stopped, ended or failed while the abort was on its way: nothing starts again.
-      if (watch !== null) session.start();
+      if (this.watch !== null) this.session.start();
     });
-  };
-  return {
-    start: () => {
-      moved = Date.now();
-      watch ??= setInterval(() => {
-        if (Date.now() - moved >= UPLOAD_STALL_MS) restart();
-      }, UPLOAD_STALL_CHECK_MS);
-      session.start();
-    },
-    abort: () => {
-      stop();
-      return session.abort();
-    },
-  };
+  }
+
+  private stop(): void {
+    if (this.watch !== null) clearInterval(this.watch);
+    this.watch = null;
+  }
 }
 
 /** A failure of tus as the HTTP error the rest of the app reads; status 0 for no answer. */

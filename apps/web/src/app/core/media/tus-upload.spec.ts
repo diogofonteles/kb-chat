@@ -101,7 +101,10 @@ describe('watchedTus (KBC-193)', () => {
     tus.last.fail(0);
     await elapse(UPLOAD_STALL_MS * 2);
     session.start();
-    await elapse(UPLOAD_STALL_MS);
+    // Its 90 s count from this start, not from the first one.
+    await elapse(UPLOAD_STALL_MS - UPLOAD_STALL_CHECK_MS);
+    expect(tus.last.starts).toBe(2);
+    await elapse(UPLOAD_STALL_CHECK_MS);
     expect(tus.last.starts).toBe(3);
   });
 
