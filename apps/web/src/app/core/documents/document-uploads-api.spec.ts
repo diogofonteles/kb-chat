@@ -51,7 +51,7 @@ describe('DocumentUploadsApi.send', () => {
     const { api, tus } = setup();
     const sending = api.send(URL, new Blob(['abc'])).subscribe();
     sending.unsubscribe();
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.advanceTimersByTimeAsync(2 * 90_000);
     expect(tus.last.aborted).toBe(true);
     expect(tus.last.starts).toBe(1);
   });

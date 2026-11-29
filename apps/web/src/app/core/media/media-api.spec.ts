@@ -268,7 +268,7 @@ describe('MediaApi', () => {
         const cut = offline();
         api.upload(ITEM.id, new Blob(['a'])).subscribe();
         tus.last.fail();
-        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await vi.advanceTimersByTimeAsync(2 * 90_000);
         expect(tus.last.starts).toBe(1);
         networkBack(cut);
         expect(tus.last.starts).toBe(2);
