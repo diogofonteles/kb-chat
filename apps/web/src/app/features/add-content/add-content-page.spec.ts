@@ -345,9 +345,10 @@ describe('AddContentPage (KBC-184)', () => {
       expect(kind(/^Imagens/).getAttribute('aria-pressed')).toBe('false');
       expect(screen.getByText('Não entram (2)')).toBeTruthy();
       expect(screen.getByText('Pasta/c.jpg')).toBeTruthy();
-      expect(
-        screen.getAllByText('Você deixou as imagens de fora.'),
-      ).toHaveLength(2);
+      const why = screen.getAllByText('Você deixou as imagens de fora.');
+      expect(why).toHaveLength(2);
+      // A choice, not a refusal: not in the danger colour of a file that cannot go.
+      expect(why[0]?.classList.contains('chosen')).toBe(true);
       expect(screen.getByText('Vão entrar (2)')).toBeTruthy();
       expect(screen.getByText('2 áudios · 2 não entram')).toBeTruthy();
       expect(screen.queryByText('1 imagem')).toBeNull();

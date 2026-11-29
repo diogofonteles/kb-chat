@@ -328,11 +328,13 @@ export class AddContentPage {
   /** What was found and does not go, each with why: nothing is left out in silence. */
   protected readonly left = computed(() =>
     this.files().flatMap((one) => {
-      if (one.role === 'refused' || one.role === 'ignored') return [one];
+      if (one.role === 'refused' || one.role === 'ignored')
+        return [{ ...one, chosen: false }];
       const kind = kindOf(one);
+      // Left out by the person, not refused: said in a neutral tone.
       return this.kinds().has(kind)
         ? []
-        : [{ ...one, problem: KIND_LEFT_OUT[kind]() }];
+        : [{ ...one, problem: KIND_LEFT_OUT[kind](), chosen: true }];
     }),
   );
   protected readonly tally = computed(() => {

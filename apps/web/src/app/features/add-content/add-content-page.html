@@ -237,7 +237,9 @@
                   <li class="row">
                     <div class="row-text">
                       <p class="name">{{ one.path }}</p>
-                      <p class="problem">{{ one.problem }}</p>
+                      <p class="problem" [class.chosen]="one.chosen">
+                        {{ one.problem }}
+                      </p>
                     </div>
                   </li>
                 }

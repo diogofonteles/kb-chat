@@ -200,6 +200,10 @@
   font-size: var(--text-meta);
 }
 
+.problem.chosen {
+  color: var(--color-text-muted);
+}
+
 .links {
   min-height: 8rem;
   overflow-wrap: anywhere;
