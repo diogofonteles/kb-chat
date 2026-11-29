@@ -1,7 +1,7 @@
 ---
 id: KBC-194
 title: "Ao escolher uma pasta, marcar quais tipos entram: áudios, vídeos, textos, imagens"
-status: in-progress
+status: done
 slice: complete-answers
 outcome: quem adiciona uma pasta inteira escolhe, antes de incluir, quais tipos de arquivo entram, e o resto fica de fora com o motivo
 depends_on: [KBC-184]

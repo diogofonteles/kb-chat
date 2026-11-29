@@ -14,6 +14,7 @@ import {
   readdir,
   readlink,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -441,6 +442,43 @@ async function aMacWithMap(check: 'ok' | 'fails') {
     env: { ...mac.env, KB_MAP: join(mac.home, 'bin', 'kb-map') },
   };
 }
+
+describe('sync-vault.sh: what production reads (KBC-195)', () => {
+  async function aMacWithAClosedFile() {
+    const mac = await aMac();
+    const raw = join(mac.env.KB_VAULT, 'hermetismo', 'raw', 'articles');
+    await mkdir(raw, { recursive: true });
+    const closed = join(raw, 'de-kether-malkut.md');
+    await writeFile(closed, '# Kether\n');
+    await chmod(closed, 0o600);
+    await chmod(raw, 0o700);
+    return { mac, closed, raw };
+  }
+  const modeOf = async (path: string) => (await stat(path)).mode & 0o777;
+
+  it('a file or folder only its owner reads becomes readable before it is sent', async () => {
+    const { mac, closed, raw } = await aMacWithAClosedFile();
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm'],
+      env: mac.env,
+    });
+    expect(done.code, done.output).toBe(0);
+    expect(await modeOf(closed)).toBe(0o644);
+    expect(await modeOf(raw)).toBe(0o755);
+    expect(done.output).toContain('made 2 files or folders readable');
+  });
+
+  it('a dry run only says how many it would open', async () => {
+    const { mac, closed } = await aMacWithAClosedFile();
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm', '--dry-run'],
+      env: mac.env,
+    });
+    expect(done.code, done.output).toBe(0);
+    expect(await modeOf(closed)).toBe(0o600);
+    expect(done.output).toContain('would make 2 files or folders readable');
+  });
+});
 
 describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
   it('AC-5: a failing kb-map check holds the map back, says why, and the rest is sent', async () => {
