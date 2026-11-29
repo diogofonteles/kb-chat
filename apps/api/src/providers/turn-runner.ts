@@ -24,6 +24,10 @@ export class TurnScopedRunner implements ResearchRunnerPort {
     return this.preview.model;
   }
 
+  async resolveModel(): Promise<void> {
+    await this.preview.resolveModel?.();
+  }
+
   get billing(): ResearchRunnerPort['billing'] {
     return this.preview.billing;
   }

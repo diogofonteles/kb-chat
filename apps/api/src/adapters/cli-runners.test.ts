@@ -23,9 +23,11 @@ import {
 import {
   CodexCliRunner,
   codexArgs,
+  localCodexDefaultModel,
   parseCodexLine,
 } from './codex-cli-runner.js';
 import { subscriptionEnv } from './cli-process.js';
+import { cachedDefaultModel } from './codex-default-model.js';
 import { stopOnAbort } from './cli-research-turn.js';
 import { OPEN_VIEW } from '../modules/access-levels/index.js';
 
@@ -81,6 +83,7 @@ async function fakeHome(settings: {
   readonly mode?: string;
   readonly report?: string;
   readonly log?: string;
+  readonly catalogReport?: string;
 }): Promise<NodeJS.ProcessEnv> {
   const home = await mkdtemp(join(tmpdir(), 'kbchat-home-'));
   await writeFile(join(home, 'fake-cli.json'), JSON.stringify(settings));
@@ -532,6 +535,106 @@ describe('CodexCliRunner', () => {
       'done',
     ]);
     expect(events.at(-1)).toMatchObject({ usd: 0, model: 'codex', steps: 1 });
+  });
+
+  describe("Codex's default model on the screen (KBC-196)", () => {
+    const named = (
+      options: {
+        readonly model?: string;
+        readonly read?: () => Promise<string | null>;
+        readonly deep?: boolean;
+      },
+      env: NodeJS.ProcessEnv,
+    ) =>
+      new CodexCliRunner({
+        bin: join(FAKES_DIR, 'fake-codex.mjs'),
+        apiBaseUrl,
+        turns,
+        workDir,
+        env: { ...process.env, ...env },
+        tools: () => new FakeResearchTools(),
+        ...(options.model !== undefined && { model: options.model }),
+        ...(options.read && { defaultModel: cachedDefaultModel(options.read) }),
+        ...(options.deep && {
+          escalation: { deep: undefined, enabled: () => true },
+        }),
+      });
+
+    it('runs Codex with its default model passed and named when Settings chose none (AC-1)', async () => {
+      const report = join(workDir, 'default-model.json');
+      const runner = named(
+        { read: async () => 'gpt-x' },
+        await fakeHome({ report }),
+      );
+      const events = await collect(runner);
+      const seen = JSON.parse(await readFile(report, 'utf8'));
+      expect(seen.args).toContain('--model=gpt-x');
+      expect(events.at(-1)).toMatchObject({ type: 'done', model: 'gpt-x' });
+      expect(runner.model).toBe('gpt-x');
+    });
+
+    it('runs the model Settings chose and never asks for the default (AC-2)', async () => {
+      const report = join(workDir, 'chosen-model.json');
+      const read = vi.fn(async () => 'gpt-x');
+      const runner = named(
+        { model: 'chosen', read },
+        await fakeHome({ report }),
+      );
+      const events = await collect(runner);
+      const seen = JSON.parse(await readFile(report, 'utf8'));
+      expect(seen.args).toContain('--model=chosen');
+      expect(events.at(-1)).toMatchObject({ type: 'done', model: 'chosen' });
+      expect(runner.model).toBe('chosen');
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('lets Codex pick and says "codex" when the default cannot be read (AC-3)', async () => {
+      const report = join(workDir, 'unknown-model.json');
+      const runner = named(
+        { read: async () => Promise.reject(new Error('down')) },
+        await fakeHome({ report }),
+      );
+      const events = await collect(runner);
+      const seen = JSON.parse(await readFile(report, 'utf8'));
+      expect(seen.args.some((arg: string) => arg.startsWith('--model'))).toBe(
+        false,
+      );
+      expect(events.at(-1)).toMatchObject({ type: 'done', model: 'codex' });
+      expect(runner.model).toBe('codex');
+    });
+
+    it('reads the default on the Mac with only the variables a turn gets, never the API keys (BR-7)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'kbchat-codex-catalog-'));
+      const catalogReport = join(dir, 'catalog.json');
+      const model = await localCodexDefaultModel({
+        bin: join(FAKES_DIR, 'fake-codex.mjs'),
+        workDir: dir,
+        env: {
+          ...process.env,
+          ...(await fakeHome({ catalogReport })),
+          KB_CHAT_SECRETS_KEY: 'KBCHAT-CANARY-secrets-key',
+          OPENAI_API_KEY: 'KBCHAT-CANARY-openai',
+        },
+      });
+      expect(model).toBe('fake-default');
+      const seen = JSON.parse(await readFile(catalogReport, 'utf8'));
+      expect(seen.codexHome).toBe(join(dir, 'home'));
+      expect(seen.envNames).not.toContain('KB_CHAT_SECRETS_KEY');
+      expect(seen.envNames).not.toContain('OPENAI_API_KEY');
+    });
+
+    it('runs the deep pass on the default too when Settings chose no deep model (BR-1)', async () => {
+      const report = join(workDir, 'deep-default.json');
+      const runner = named(
+        { model: 'fast-chosen', read: async () => 'gpt-x', deep: true },
+        await fakeHome({ mode: 'deepen', report }),
+      );
+      const events = await collect(runner);
+      expect(events.at(-1)).toMatchObject({ type: 'done', escalated: true });
+      // The report holds the second (deep) run.
+      const seen = JSON.parse(await readFile(report, 'utf8'));
+      expect(seen.args).toContain('--model=gpt-x');
+    });
   });
 
   it('reports a failed turn', async () => {

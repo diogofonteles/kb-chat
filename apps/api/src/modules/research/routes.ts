@@ -161,6 +161,7 @@ async function streamResearch(
 ): Promise<void> {
   const signal = abortOnDisconnect(reply);
   const send = openStream(reply);
+  await runner.resolveModel?.().catch(() => undefined);
   send({ type: 'start', model: runner.model, billing: runner.billing });
   try {
     for await (const event of runner.run(inputOf(call, signal)))
@@ -235,6 +236,7 @@ export async function runRecorded(
   { runner, call, turn, pending, log }: Recording,
   { journal, turns }: Pick<ResearchRouteOptions, 'journal' | 'turns'>,
 ): Promise<void> {
+  await runner.resolveModel?.().catch(() => undefined);
   turn.publish({ type: 'start', model: runner.model, billing: runner.billing });
   try {
     for await (const event of runner.run(inputOf(call, turn.abort.signal)))

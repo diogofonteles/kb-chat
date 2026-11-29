@@ -1,7 +1,7 @@
 ---
 id: KBC-195
 title: "A produção lê todo o acervo: textos, mapa e wiki que só o dono lia no Mac"
-status: in-progress
+status: done
 slice: complete-answers
 outcome: a API da produção cataloga e pesquisa todos os documentos do cofre, não só os que tinham permissão de leitura
 depends_on: [KBC-148, KBC-100]

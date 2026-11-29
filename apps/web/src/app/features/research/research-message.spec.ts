@@ -578,6 +578,36 @@ describe('ResearchMessage', () => {
     expect(view.stopped).toHaveBeenCalledOnce();
   });
 
+  it('names the model at work while the answer comes, and in the footer after (KBC-196 AC-6)', async () => {
+    const view = await renderMessage(
+      aTurn({
+        phase: 'streaming',
+        text: '',
+        usd: null,
+        model: 'gpt-6.1-terra',
+      }),
+    );
+    expect(document.querySelector('.model-now')?.textContent?.trim()).toBe(
+      'Modelo: gpt-6.1-terra',
+    );
+    view.fixture.componentRef.setInput(
+      'turn',
+      aTurn({ phase: 'done', text: 'Tudo flui.', model: 'gpt-6.1-terra' }),
+    );
+    await view.fixture.whenStable();
+    expect(document.querySelector('.model-now')).toBeNull();
+    expect(document.querySelector('.footer')?.textContent).toContain(
+      'Respondido por gpt-6.1-terra',
+    );
+  });
+
+  it('shows no model line before the turn names one', async () => {
+    await renderMessage(
+      aTurn({ phase: 'streaming', text: '', usd: null, model: '' }),
+    );
+    expect(document.querySelector('.model-now')).toBeNull();
+  });
+
   it('says how many steps a restored answer took, without a list', async () => {
     await renderMessage(aTurn({ steps: [], stepCount: 4, restored: true }));
     expect(screen.getByText('4 passos de pesquisa')).toBeTruthy();

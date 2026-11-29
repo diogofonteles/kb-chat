@@ -167,6 +167,15 @@ p.steps {
   min-width: 0;
 }
 
+/* "Modelo: …" under the steps while the answer comes (KBC-196). */
+.model-now {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1rem;
+  overflow-wrap: anywhere;
+}
+
 .stop {
   min-height: 2rem;
   padding-inline: 0.875rem;

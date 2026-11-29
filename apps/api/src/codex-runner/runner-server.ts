@@ -11,6 +11,7 @@ import Fastify, {
 import { z } from 'zod';
 import { spawnCli, type CliProcess } from '../adapters/cli-process.js';
 import { codexArgs } from '../adapters/codex-cli-runner.js';
+import { readCodexDefaultModel } from '../adapters/codex-default-model.js';
 import { CODEX_TOKEN_ENV, RUNNER_EXIT } from '../adapters/remote-cli.js';
 import { reapStrays } from './strays.js';
 
@@ -210,6 +211,17 @@ function registerTurn(app: FastifyInstance, context: TurnContext) {
     if (!allowed(request)) return reply.code(403).send({ error: 'FORBIDDEN' });
     context.counts.statusChecks += 1;
     return { loggedIn: await loggedIn(context.options) };
+  });
+  // Codex's own default model, so the API names it and passes it (KBC-196 AC-5).
+  app.get('/default-model', async (request, reply) => {
+    if (!allowed(request)) return reply.code(403).send({ error: 'FORBIDDEN' });
+    const { options } = context;
+    const model = await readCodexDefaultModel({
+      bin: options.bin,
+      cwd: options.codexHome,
+      env: codexEnv(options),
+    });
+    return { model };
   });
 }
 

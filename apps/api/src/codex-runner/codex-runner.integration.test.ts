@@ -123,6 +123,18 @@ describe('Codex through its sandbox runner (KBC-027 AC-2, ADR 0020)', () => {
     });
   });
 
+  it("names Codex's default model from its own catalog, and none when it cannot read it (KBC-196 AC-5)", async () => {
+    await fake({});
+    expect(await (await fetch(`${runner.url}/default-model`)).json()).toEqual({
+      model: 'fake-default',
+    });
+    await fake({ catalog: 'broken' });
+    expect(await (await fetch(`${runner.url}/default-model`)).json()).toEqual({
+      model: null,
+    });
+    await fake({});
+  });
+
   it('stops the Codex process when the API gives up on the turn', async () => {
     await fake({ mode: 'sleep' });
     const controller = new AbortController();
@@ -230,6 +242,7 @@ describe('Who may call the runner (review R3)', () => {
     });
     expect(turn.status).toBe(403);
     expect((await fetch(`${guarded.url}/status`)).status).toBe(403);
+    expect((await fetch(`${guarded.url}/default-model`)).status).toBe(403);
     // The container's own healthcheck still works.
     expect((await fetch(`${guarded.url}/health`)).status).toBe(200);
     await guarded.close();
