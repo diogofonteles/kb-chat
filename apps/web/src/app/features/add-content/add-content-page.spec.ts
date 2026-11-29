@@ -306,6 +306,100 @@ describe('AddContentPage (KBC-184)', () => {
     http.expectNone((request) => request.method === 'POST');
   });
 
+  describe('which kinds of a folder go (KBC-194)', () => {
+    const folder = (...names: string[]) =>
+      names.map((name) => {
+        const file = new File(['x'], name);
+        Object.defineProperty(file, 'webkitRelativePath', {
+          value: `Pasta/${name}`,
+        });
+        return file;
+      });
+    const kind = (name: RegExp) => screen.getByRole('button', { name });
+
+    it('shows each kind there is, with how many, all on', async () => {
+      const { fixture } = await renderPage();
+      await pick(
+        '.folder-input',
+        folder('a.mp3', 'b.mp3', 'c.jpg', 'd.pdf', 'e.mp4'),
+        fixture,
+      );
+      const group = screen.getByRole('group', { name: 'Desta pasta, entram' });
+      expect(group).toBeTruthy();
+      expect(kind(/^Áudios 2$/).getAttribute('aria-pressed')).toBe('true');
+      expect(kind(/^Vídeos 1$/).getAttribute('aria-pressed')).toBe('true');
+      expect(kind(/^Textos 1$/).getAttribute('aria-pressed')).toBe('true');
+      expect(kind(/^Imagens 1$/).getAttribute('aria-pressed')).toBe('true');
+      expect(include().textContent).toContain('Incluir 5 itens');
+    });
+
+    it('images left out go to "Não entram" with why, and only the audios are included (AC-1, AC-5)', async () => {
+      const { fixture, http } = await renderPage();
+      await pick(
+        '.folder-input',
+        folder('a.mp3', 'b.mp3', 'c.jpg', 'd.jpg'),
+        fixture,
+      );
+      fireEvent.click(kind(/^Imagens/));
+      await fixture.whenStable();
+      expect(kind(/^Imagens/).getAttribute('aria-pressed')).toBe('false');
+      expect(screen.getByText('Não entram (2)')).toBeTruthy();
+      expect(screen.getByText('Pasta/c.jpg')).toBeTruthy();
+      expect(
+        screen.getAllByText('Você deixou as imagens de fora.'),
+      ).toHaveLength(2);
+      expect(screen.getByText('Vão entrar (2)')).toBeTruthy();
+      expect(screen.getByText('2 áudios · 2 não entram')).toBeTruthy();
+      expect(screen.queryByText('1 imagem')).toBeNull();
+      expect(include().textContent).toContain('Incluir 2 itens');
+      fireEvent.click(include());
+      await fixture.whenStable();
+      // Only the two audios are asked about; no image is announced as a document.
+      http.expectNone(
+        (request) =>
+          request.method === 'POST' && request.url.endsWith('/documents'),
+      );
+    });
+
+    it('only audios show only "Áudios" (AC-2)', async () => {
+      const { fixture } = await renderPage();
+      await pick('.folder-input', folder('a.mp3', 'b.wav'), fixture);
+      expect(kind(/^Áudios 2$/)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^Imagens/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Textos/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Vídeos/ })).toBeNull();
+    });
+
+    it('with every kind off nothing can be included (AC-3)', async () => {
+      const { fixture } = await renderPage();
+      await pick('.folder-input', folder('a.mp3', 'c.pdf'), fixture);
+      fireEvent.click(kind(/^Áudios/));
+      fireEvent.click(kind(/^Textos/));
+      await fixture.whenStable();
+      expect(include().getAttribute('aria-disabled')).toBe('true');
+      expect(screen.getByText('Você deixou os áudios de fora.')).toBeTruthy();
+      expect(screen.getByText('Você deixou os textos de fora.')).toBeTruthy();
+    });
+
+    it('turning a kind on again brings it back, and "Limpar" turns all on (AC-4)', async () => {
+      const { fixture } = await renderPage();
+      await pick('.folder-input', folder('a.mp3', 'e.mp4'), fixture);
+      fireEvent.click(kind(/^Vídeos/));
+      await fixture.whenStable();
+      expect(include().textContent).toContain('Incluir 1 item');
+      expect(screen.getByText('Você deixou os vídeos de fora.')).toBeTruthy();
+      fireEvent.click(kind(/^Vídeos/));
+      await fixture.whenStable();
+      expect(include().textContent).toContain('Incluir 2 itens');
+      fireEvent.click(kind(/^Vídeos/));
+      fireEvent.click(screen.getByRole('button', { name: 'Limpar' }));
+      await fixture.whenStable();
+      await pick('.folder-input', folder('a.mp3', 'e.mp4'), fixture);
+      expect(kind(/^Vídeos/).getAttribute('aria-pressed')).toBe('true');
+      expect(include().textContent).toContain('Incluir 2 itens');
+    });
+  });
+
   it('a folder past the ceiling says so before, and one press fits it', async () => {
     const { fixture } = await renderPage();
     const many = Array.from(

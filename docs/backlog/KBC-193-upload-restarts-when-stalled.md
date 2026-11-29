@@ -1,7 +1,7 @@
 ---
 id: KBC-193
 title: "Um envio parado no meio recomeça sozinho de onde parou"
-status: in-progress
+status: done
 slice: complete-answers
 outcome: uma pasta enviada pela página Adicionar conteúdo nunca fica parada num arquivo; um envio sem progresso recomeça sozinho de onde a API parou
 depends_on: [KBC-184]
