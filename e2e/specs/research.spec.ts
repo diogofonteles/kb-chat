@@ -435,6 +435,69 @@ test('KBC-007 AC-4: a subscription turn shows "Incluído na sua assinatura" inst
   await expect(answer.getByRole('link', { name: /^Fonte 1:/ })).toBeVisible();
 });
 
+test('KBC-196 AC-6: the model at work shows while the answer comes, and in the footer after', async ({
+  page,
+}) => {
+  const sse = (events: readonly object[]) =>
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+  const start = {
+    type: 'start',
+    model: 'gpt-6.1-terra',
+    billing: 'subscription',
+  };
+  const step = {
+    type: 'step',
+    step: { kind: 'search', text: 'Buscando “ritmo”' },
+  };
+  // The first stream names the model and is cut off; the page follows the turn, which
+  // never ends while the test looks: the answer is still coming.
+  await page.route('**/api/v1/topics/*/research', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sse([start, step]),
+    }),
+  );
+  const held: (() => Promise<void>)[] = [];
+  await page.route('**/api/v1/research/turns/*/events', (route) => {
+    held.push(() => route.abort().catch(() => undefined));
+  });
+  try {
+    await page.getByLabel('Sua pergunta').fill('ritmo');
+    await page.getByRole('button', { name: 'Perguntar' }).click();
+    const answer = page.locator('app-research-message').last();
+    await expect(answer.getByText('Modelo: gpt-6.1-terra')).toBeVisible();
+    await expect(answer.getByRole('button', { name: 'Parar' })).toBeVisible();
+  } finally {
+    for (const release of held) await release();
+    await page.unroute('**/api/v1/research/turns/*/events');
+    await page.unroute('**/api/v1/topics/*/research');
+  }
+  await page.route('**/api/v1/topics/*/research', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sse([
+        start,
+        step,
+        { type: 'token', text: 'Segundo o acervo, tudo flui.', segment: 0 },
+        {
+          type: 'done',
+          usd: 0,
+          billing: 'subscription',
+          model: 'gpt-6.1-terra',
+          interrupted: false,
+          steps: 1,
+        },
+      ]),
+    }),
+  );
+  await startNewConversation(page);
+  const answer = await research(page, 'ritmo de novo');
+  await expect(answer.getByText('Respondido por gpt-6.1-terra')).toBeVisible();
+  await expect(answer.getByText(/^Modelo:/)).toHaveCount(0);
+});
+
 test('KBC-020 AC-7: cited sources of both groups are listed apart, each with its authorship badge', async ({
   page,
 }) => {

@@ -130,6 +130,27 @@ VAULT_FILTERS=(--exclude='/_*/' --exclude='/.*' --exclude='/*.sh' --exclude='.DS
 # The expansion guard keeps an empty list working under `set -u` in macOS's bash 3.2.
 VAULT_FILTERS+=(${MAP_EXCLUDES[@]+"${MAP_EXCLUDES[@]}"})
 
+# What only its owner reads is not in production at all (KBC-195): the VM's API runs as another
+# user, and rsync keeps each file's mode (kb-map once wrote 0600). Every file and folder sent
+# gets read access for all, and nothing else changes; macOS's openrsync has no --chmod, so it is
+# done here, before sending. What the sync never sends (top-level _* and dot folders) is left.
+closed() {
+  find "$VAULT" -mindepth 1 \( -path "$VAULT/.*" -o -path "$VAULT/_*" \) -prune -o \
+    \( \( -type f ! -perm -044 \) -o \( -type d ! -perm -055 \) \) -print
+}
+opened="$(closed | wc -l | tr -d ' ')"
+if [ "$opened" -gt 0 ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "sync-vault: would make $opened files or folders readable for the API on the VM"
+  else
+    find "$VAULT" -mindepth 1 \( -path "$VAULT/.*" -o -path "$VAULT/_*" \) -prune -o \
+      -type d ! -perm -055 -exec chmod go+rx {} +
+    find "$VAULT" -mindepth 1 \( -path "$VAULT/.*" -o -path "$VAULT/_*" \) -prune -o \
+      -type f ! -perm -044 -exec chmod go+r {} +
+    echo "sync-vault: made $opened files or folders readable for the API on the VM"
+  fi
+fi
+
 # Count the deletions with a dry run first and refuse before touching the VM: rsync's own
 # --max-delete only stops after deleting that many files.
 # A failed dry run (SSH down, rsync missing on the VM) aborts: it must never count as 0.

@@ -12,13 +12,19 @@ import {
   type AiTestResult,
   type ProviderInfo,
   type ProviderList,
+  modelIdSchema,
   modelProfileOf,
   type ModelProfile,
   type ResearchProfile,
 } from '@kb-chat/contracts';
+import { z } from 'zod';
 import { AnthropicAdapter } from '../adapters/anthropic-adapter.js';
 import { ClaudeCliRunner } from '../adapters/claude-cli-runner.js';
-import { CodexCliRunner } from '../adapters/codex-cli-runner.js';
+import {
+  CodexCliRunner,
+  localCodexDefaultModel,
+} from '../adapters/codex-cli-runner.js';
+import { cachedDefaultModel } from '../adapters/codex-default-model.js';
 import { DisabledLlm } from '../adapters/disabled-llm.js';
 import type { SubscriptionPrompt } from '../adapters/subscription-prompt.js';
 import { OpenAiAdapter } from '../adapters/openai-adapter.js';
@@ -191,6 +197,10 @@ export class ProviderRegistry implements ProviderCatalog {
   private codexStatusCache: { status: CodexStatus; at: number } | null = null;
   /** The question to the sandbox in flight, if any. */
   private codexStatusRead: Promise<CodexStatus> | null = null;
+  /** Codex's own default model, asked once an hour (KBC-196 BR-2). */
+  private readonly codexDefaultModel = cachedDefaultModel(() =>
+    this.readCodexDefaultModel(),
+  );
   /** Until when each lent subscription counts as unavailable after a logged-out CLI. */
   private readonly loggedOutUntil: Record<LentSubscription, number> = {
     'claude-subscription': 0,
@@ -303,6 +313,25 @@ export class ProviderRegistry implements ProviderCatalog {
       // The sandbox is not running (COMPOSE_PROFILES without codex) or did not answer.
       return { configured, loggedIn: null };
     }
+  }
+
+  /** Codex's default model: its sandbox's catalog, or the Mac's Codex (KBC-196). */
+  private async readCodexDefaultModel(): Promise<string | null> {
+    const { config } = this.options;
+    const url = config.KB_CHAT_CODEX_RUNNER_URL;
+    if (url) {
+      const response = await fetch(`${url}/default-model`, {
+        signal: AbortSignal.timeout(CODEX_STATUS_TIMEOUT_MS),
+      });
+      const body: unknown = await response.json();
+      const model = z.object({ model: modelIdSchema }).safeParse(body);
+      return model.success ? model.data.model : null;
+    }
+    return localCodexDefaultModel({
+      bin: config.CODEX_BIN,
+      workDir: join(config.KB_CHAT_STATE_DIR, 'cli', 'codex'),
+      env: this.options.env,
+    });
   }
 
   private now(): number {
@@ -690,6 +719,7 @@ export class ProviderRegistry implements ProviderCatalog {
     return {
       ...this.cliOptions('codex', choice, build),
       ...(url && { runner: { url } }),
+      defaultModel: this.codexDefaultModel,
     };
   }
 

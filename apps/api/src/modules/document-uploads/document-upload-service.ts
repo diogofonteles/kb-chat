@@ -545,16 +545,27 @@ export class DocumentUploadService {
     };
   }
 
-  /** HEAD …/upload: how much arrived (tus). */
+  /**
+   * HEAD …/upload: how much arrived (tus). A file leaves `receiving` when every byte arrived,
+   * or when it was given up after a week (expired, as a recording's). Asked after every byte
+   * arrived, the answer to its last part was lost (a client that started again, KBC-193): for
+   * the client that is a finished upload, as a recording's. While a part is still coming in,
+   * the offset is not known yet: busy, and tus asks again.
+   */
   async uploadStatus(
     actor: UploadActor,
     id: string,
   ): Promise<{ offset: number; length: number }> {
-    const record = this.ownReceiving(actor, id);
-    return {
-      offset: await this.deps.files.offset(id),
-      length: record.bytes ?? 0,
-    };
+    const record = this.own(actor, id);
+    // Given up after a week with its bytes gone: it never all arrived (as a recording's).
+    if (record.failure === 'upload-abandoned')
+      throw new AppError('MEDIA_UPLOAD_EXPIRED', 'This upload expired');
+    const length = record.bytes ?? 0;
+    if (record.kind === 'file' && record.state !== 'receiving')
+      return { offset: length, length };
+    if (record.state !== 'receiving' || this.receiving.has(id))
+      throw notWaiting();
+    return { offset: await this.deps.files.offset(id), length };
   }
 
   /** PATCH …/upload: one part at the offset the server has; the whole file is checked. */
@@ -606,9 +617,14 @@ export class DocumentUploadService {
   }
 
   private ownReceiving(actor: UploadActor, id: string): DocumentUploadRecord {
+    const record = this.own(actor, id);
+    if (record.state !== 'receiving') throw notWaiting();
+    return record;
+  }
+
+  private own(actor: UploadActor, id: string): DocumentUploadRecord {
     const record = this.deps.records.get(id);
     if (!record || record.owner.principal !== actor.principal) throw notFound();
-    if (record.state !== 'receiving') throw notWaiting();
     return record;
   }
 

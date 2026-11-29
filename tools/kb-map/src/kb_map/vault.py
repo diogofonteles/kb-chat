@@ -212,6 +212,13 @@ class Vault:
             raise VaultError(f"kb.toml is not valid TOML: {err}") from err
 
 
+def _umask() -> int:
+    """The process umask (reading it means setting it back at once)."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Writes through a temp file in the same folder, so a reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +226,9 @@ def write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(text)
+        # mkstemp makes 0600; a document is read by others too, as the umask allows (KBC-195:
+        # production's API, another user, could not read 2,770 texts written this way).
+        Path(temp).chmod(0o666 & ~_umask())
         Path(temp).replace(path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)

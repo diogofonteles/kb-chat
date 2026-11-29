@@ -46,6 +46,21 @@ const isVideo = (name: string): boolean =>
 export const isImage = (name: string): boolean =>
   /\.(png|jpe?g|tiff?|webp)$/i.test(name);
 
+/** What a person may leave out of a folder by kind (KBC-194), in the order shown. */
+export const FILE_KINDS = ['audio', 'video', 'text', 'image'] as const;
+export type FileKind = (typeof FILE_KINDS)[number];
+
+/** The kind of a file that goes; a document is a text unless it is an image. */
+export const kindOf = ({
+  role,
+  file,
+}: Pick<ChosenFile, 'role' | 'file'>): FileKind =>
+  role === 'audio' || role === 'video'
+    ? role
+    : isImage(file.name)
+      ? 'image'
+      : 'text';
+
 function documentProblem(file: File): string {
   if (file.size > DOCUMENT_UPLOAD_MAX_BYTES)
     return $localize`:@@addContent.tooBig:O arquivo passa de ${MAX_MB}:max: MB.`;

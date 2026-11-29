@@ -13,7 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { formatNumber } from '@angular/common';
+import { formatNumber, DecimalPipe } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
@@ -45,12 +45,15 @@ import type { IconName } from '@ui/icons.js';
 import { map } from 'rxjs';
 import {
   FILE_ACCEPT,
+  FILE_KINDS,
   canPickFolder,
   droppedFiles,
   isImage,
+  kindOf,
   pickedOf,
   sortFile,
   type ChosenFile,
+  type FileKind,
   type FileRole,
   type PickedFile,
 } from './content-files.js';
@@ -110,6 +113,24 @@ const leftText = (n: number): string =>
     ? $localize`:@@addContent.oneLeft:1 não entra`
     : $localize`:@@addContent.leftCount:${n}:count: não entram`;
 
+const KIND_LABELS: Record<FileKind, () => string> = {
+  audio: () => $localize`:@@addContent.kind.audio:Áudios`,
+  video: () => $localize`:@@addContent.kind.video:Vídeos`,
+  text: () => $localize`:@@addContent.kind.text:Textos`,
+  image: () => $localize`:@@addContent.kind.image:Imagens`,
+};
+/** Why a file of a kind left out does not go (KBC-194 BR-2). */
+const KIND_LEFT_OUT: Record<FileKind, () => string> = {
+  audio: () =>
+    $localize`:@@addContent.kindOff.audio:Você deixou os áudios de fora.`,
+  video: () =>
+    $localize`:@@addContent.kindOff.video:Você deixou os vídeos de fora.`,
+  text: () =>
+    $localize`:@@addContent.kindOff.text:Você deixou os textos de fora.`,
+  image: () =>
+    $localize`:@@addContent.kindOff.image:Você deixou as imagens de fora.`,
+};
+
 /** What goes: a video by its sound alone. */
 const GOING: ReadonlySet<FileRole> = new Set(['document', 'audio', 'video']);
 
@@ -163,6 +184,7 @@ const rootIn = (topics: readonly Topic[], slug: string): string =>
 @Component({
   selector: 'app-add-content-page',
   imports: [
+    DecimalPipe,
     RouterLink,
     CollectionDialog,
     ContentEstimate,
@@ -287,16 +309,39 @@ export class AddContentPage {
   protected readonly readFailed = signal(false);
   /** A folder with nothing in it was dropped: said, not ignored. */
   protected readonly emptyDrop = signal(false);
+  /** The kinds of a folder that go (KBC-194): all, until the person leaves one out. */
+  protected readonly kinds = signal<ReadonlySet<FileKind>>(new Set(FILE_KINDS));
+  /** Each kind there is among the files that could go, with how many. */
+  protected readonly kindChoices = computed(() => {
+    const could = this.files().filter(({ role }) => GOING.has(role));
+    return FILE_KINDS.map((kind) => ({
+      kind,
+      label: KIND_LABELS[kind](),
+      count: could.filter((one) => kindOf(one) === kind).length,
+      on: this.kinds().has(kind),
+    })).filter(({ count }) => count > 0);
+  });
   protected readonly going = computed(() =>
-    this.files().filter(({ role }) => GOING.has(role)),
+    this.files().filter(
+      (one) => GOING.has(one.role) && this.kinds().has(kindOf(one)),
+    ),
   );
   /** What was found and does not go, each with why: nothing is left out in silence. */
   protected readonly left = computed(() =>
-    this.files().filter(({ role }) => role === 'refused' || role === 'ignored'),
+    this.files().flatMap((one) => {
+      if (one.role === 'refused' || one.role === 'ignored')
+        return [{ ...one, chosen: false }];
+      const kind = kindOf(one);
+      // Left out by the person, not refused: said in a neutral tone.
+      return this.kinds().has(kind)
+        ? []
+        : [{ ...one, problem: KIND_LEFT_OUT[kind](), chosen: true }];
+    }),
   );
   protected readonly tally = computed(() => {
+    // What goes, by role: a kind left out is counted once, with what does not go.
     const of = (role: FileRole) =>
-      this.files().filter((one) => one.role === role).length;
+      this.going().filter((one) => one.role === role).length;
     return {
       documents: of('document'),
       audios: of('audio'),
@@ -457,8 +502,17 @@ export class AddContentPage {
     this.files.update((all) => [...all, ...added]);
   }
 
+  protected toggleKind(kind: FileKind): void {
+    this.kinds.update((on) => {
+      const next = new Set(on);
+      if (!next.delete(kind)) next.add(kind);
+      return next;
+    });
+  }
+
   protected clearFiles(): void {
     this.files.set([]);
+    this.kinds.set(new Set(FILE_KINDS));
     this.focusFiles();
   }
 
@@ -520,7 +574,11 @@ export class AddContentPage {
   }
 
   private clearSent(): void {
-    if (this.way() === 'files') this.files.set([]);
+    if (this.way() === 'files') {
+      this.files.set([]);
+      // The next folder starts with every kind on (KBC-194 BR-2).
+      this.kinds.set(new Set(FILE_KINDS));
+    }
     if (this.way() === 'links') this.text.set(this.parsed().refused.join('\n'));
     if (this.way() === 'search')
       this.searchRun.take(

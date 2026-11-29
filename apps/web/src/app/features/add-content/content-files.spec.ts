@@ -1,4 +1,4 @@
-import { droppedFiles, pickedOf, sortFile } from './content-files.js';
+import { kindOf, droppedFiles, pickedOf, sortFile } from './content-files.js';
 
 const file = (name: string, size = 1) => new File(['x'.repeat(size)], name);
 
@@ -118,5 +118,28 @@ describe('reading a folder', () => {
   it('a browser without entries gives the dropped files', async () => {
     const found = await droppedFiles(dropOf([null], [file('a.pdf')]));
     expect(found.map((one) => one.path)).toEqual(['a.pdf']);
+  });
+});
+
+describe('kindOf (KBC-194)', () => {
+  const of = (name: string) =>
+    kindOf({ file: new File(['x'], name), ...sortFile(new File(['x'], name)) });
+  it.each([
+    ['a.mp3', 'audio'],
+    ['a.WAV', 'audio'],
+    ['a.mp4', 'video'],
+    ['a.jpg', 'image'],
+    ['a.JPEG', 'image'],
+    ['a.png', 'image'],
+    ['a.tif', 'image'],
+    ['a.tiff', 'image'],
+    ['a.webp', 'image'],
+    ['a.pdf', 'text'],
+    ['a.docx', 'text'],
+    ['a.epub', 'text'],
+    ['a.txt', 'text'],
+    ['a.md', 'text'],
+  ])('%s is %s', (name, kind) => {
+    expect(of(name)).toBe(kind);
   });
 });

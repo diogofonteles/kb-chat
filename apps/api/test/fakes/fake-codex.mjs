@@ -5,6 +5,10 @@
 // (logged out) | error (a model error) | plan (calls plan_sweep, KBC-030)
 // | sleep (starts, then waits to be stopped). report: a file that receives { args, env } (names), CODEX_HOME
 // and the process id. `codex login status` answers "Logged in" (exit 0), or exits 1 with mode fail.
+// `codex debug models` prints a catalog whose first listed model is `fake-default` (KBC-196);
+// catalog: "broken" prints no JSON, "fail" exits 1; catalogReport: a file that receives the
+// variable names and CODEX_HOME it saw. Mode deepen: the fast pass asks to go deeper
+// (a deep pass, told the findings, answers).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SWEEP_PLAN, callTools, logRun, sweepReply } from './fake-sweep.mjs';
@@ -26,6 +30,28 @@ if (args[0] === 'login' && args[1] === 'status') {
     fake.mode === 'fail' ? 'Not logged in\n' : 'Logged in using ChatGPT\n',
   );
   process.exit(fake.mode === 'fail' ? 1 : 0);
+}
+if (args[0] === 'debug' && args[1] === 'models') {
+  if (fake.catalogReport)
+    writeFileSync(
+      fake.catalogReport,
+      JSON.stringify({
+        envNames: Object.keys(process.env),
+        codexHome: process.env.CODEX_HOME,
+      }),
+    );
+  if (fake.catalog === 'fail') process.exit(1);
+  if (fake.catalog === 'broken') {
+    process.stdout.write('not a catalog\n');
+    process.exit(0);
+  }
+  const models = [
+    { slug: 'fake-hidden', visibility: 'hide', priority: 0 },
+    { slug: 'fake-other', visibility: 'list', priority: 5 },
+    { slug: 'fake-default', visibility: 'list', priority: 1 },
+  ];
+  process.stdout.write(`${JSON.stringify({ models }, null, 2)}\n`);
+  process.exit(0);
 }
 let stdin = '';
 for await (const chunk of process.stdin) stdin += chunk;
@@ -109,9 +135,17 @@ if (tools.length > 0) {
 if (fake.mode === 'plan' && tools.some((tool) => tool.name === 'plan_sweep'))
   await client.callTool({ name: 'plan_sweep', arguments: SWEEP_PLAN });
 await client.close();
+const deep = stdin.includes('<findings>');
 emit({
   type: 'item.completed',
-  item: { id: 'i2', type: 'agent_message', text: 'Tudo flui [1].' },
+  item: {
+    id: 'i2',
+    type: 'agent_message',
+    text:
+      fake.mode === 'deepen' && !deep
+        ? '<<APROFUNDAR>> faltou a lista'
+        : 'Tudo flui [1].',
+  },
 });
 emit({
   type: 'turn.completed',

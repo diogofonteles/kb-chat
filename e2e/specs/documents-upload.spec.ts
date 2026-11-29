@@ -172,6 +172,51 @@ test('a whole folder goes, sub-folders too; what cannot is named, and the accoun
   await expect(add.getByText(/0 de 3 enviados · 3 já estavam/)).toBeVisible();
 });
 
+test('KBC-194: from a folder only the audios go when the person leaves the rest out', async ({
+  browser,
+  viewport,
+}, testInfo) => {
+  const { page } = await person(browser, viewport);
+  const tag = uniqueTag();
+  const folder = testInfo.outputPath(`Mestres ${tag}`);
+  await mkdir(join(folder, 'fotos'), { recursive: true });
+  await writeFile(
+    join(folder, `chamada ${tag}.mp3`),
+    await readFile(makeMp3(`chamada-${tag}`, 1)),
+  );
+  await writeFile(join(folder, 'fotos', 'a.jpg'), `foto a ${tag}`);
+  await writeFile(join(folder, 'fotos', 'b.jpg'), `foto b ${tag}`);
+  await writeFile(join(folder, 'nota.txt'), `nota ${tag}`);
+
+  const add = await openAdd(page);
+  await add.locator('input.folder-input').setInputFiles(folder);
+  const kinds = add.getByRole('group', { name: 'Entram' });
+  await expect(kinds.getByRole('button')).toHaveText([
+    /Áudios\s*1/,
+    /Textos\s*1/,
+    /Imagens\s*2/,
+  ]);
+  await kinds.getByRole('button', { name: /^Imagens/ }).click();
+  await kinds.getByRole('button', { name: /^Textos/ }).click();
+  await expect(kinds.getByRole('button', { name: /^Imagens/ })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect(add.getByText('Não entram (3)')).toBeVisible();
+  await expect(add.getByText('1 áudio · 3 não entram')).toBeVisible();
+  await expect(add.getByText('Você deixou as imagens de fora.')).toHaveCount(2);
+  await expect(add.getByText('Você deixou os textos de fora.')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('kinds.png') });
+  expect(
+    (await new AxeBuilder({ page }).include('app-add-content-page').analyze())
+      .violations,
+  ).toEqual([]);
+  await add.getByRole('button', { name: 'Incluir 1 item' }).click();
+  await expect(add.getByText(/1 de 1 enviados/)).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
 test('AC-4: several links at once; one that does not convert says why, is tried again and taken out', async ({
   browser,
   viewport,

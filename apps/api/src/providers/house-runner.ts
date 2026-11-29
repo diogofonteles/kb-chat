@@ -78,6 +78,10 @@ export class HouseResearchRunner implements ResearchRunnerPort {
     return this.deps.preview.model;
   }
 
+  async resolveModel(): Promise<void> {
+    await this.deps.preview.resolveModel?.();
+  }
+
   configured(): boolean {
     return this.deps.preview.configured();
   }

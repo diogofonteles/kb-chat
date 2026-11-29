@@ -122,6 +122,47 @@ test('AC-1: the network goes down and comes back: it continues alone, one item',
   ).toHaveCount(1);
 });
 
+test('KBC-193: a part left with no answer starts again by itself after 90 s, one item', async ({
+  browser,
+}) => {
+  const page = await uploaderPage(browser);
+  // The page's own timers, with time that can jump: the 90 s pass in an instant.
+  await page.clock.install();
+  const file = largeAudio(2);
+  const size = statSync(file).size;
+  const hung = deferred();
+  const release = deferred();
+  let patches = 0;
+  await page.route(UPLOAD_URL, async (route: Route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    patches += 1;
+    if (patches !== 2) return route.continue();
+    // The second part never reaches the server and never hears back: a frozen tab's part.
+    // Held at most 2 min of real time, so a failed test never hangs the run on it.
+    hung.finish();
+    await Promise.race([
+      release.done,
+      new Promise((resolve) => setTimeout(resolve, 120_000)),
+    ]);
+    return route.abort('connectionfailed').catch(() => undefined);
+  });
+  try {
+    const dialog = await openPanel(page);
+    await dialog.locator('input[type="file"]').setInputFiles(file);
+    await sendButton(dialog).click();
+    await hung.done;
+    await page.clock.fastForward(95_000);
+    await expect(dialog).toBeHidden({ timeout: 60_000 });
+  } finally {
+    release.finish();
+  }
+  await expect(
+    page.getByRole('listitem').filter({ hasText: rowTitleOf(file) }),
+  ).toHaveCount(1);
+  // The part that hung went again, and nothing else did.
+  expect(patches).toBe(Math.ceil(size / PART_BYTES) + 1);
+});
+
 test('FR-2: a reload loses nothing: choosing the file again continues it', async ({
   browser,
 }) => {
