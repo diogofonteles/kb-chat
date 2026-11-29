@@ -206,6 +206,27 @@
               <span i18n="@@addContent.clear">Limpar</span>
             </button>
           </div>
+          @if (kindChoices().length > 0) {
+            <div class="kinds" role="group" aria-labelledby="add-kinds-title">
+              <span
+                id="add-kinds-title"
+                class="kinds-title"
+                i18n="@@addContent.kindsTitle"
+                >Entram</span
+              >
+              @for (one of kindChoices(); track one.kind) {
+                <button
+                  uiChip
+                  type="button"
+                  [selected]="one.on"
+                  (click)="toggleKind(one.kind)"
+                >
+                  {{ one.label }}
+                  <span class="kind-count">{{ one.count | number }}</span>
+                </button>
+              }
+            </div>
+          }
           @if (left().length > 0) {
             <details class="left" [open]="left().length <= 5">
               <summary i18n="@@addContent.leftTitle">
@@ -216,7 +237,9 @@
                   <li class="row">
                     <div class="row-text">
                       <p class="name">{{ one.path }}</p>
-                      <p class="problem">{{ one.problem }}</p>
+                      <p class="problem" [class.chosen]="one.chosen">
+                        {{ one.problem }}
+                      </p>
                     </div>
                   </li>
                 }
