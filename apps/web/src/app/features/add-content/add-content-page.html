@@ -212,7 +212,7 @@
                 id="add-kinds-title"
                 class="kinds-title"
                 i18n="@@addContent.kindsTitle"
-                >Desta pasta, entram</span
+                >Entram</span
               >
               @for (one of kindChoices(); track one.kind) {
                 <button
@@ -222,7 +222,7 @@
                   (click)="toggleKind(one.kind)"
                 >
                   {{ one.label }}
-                  <span class="kind-count">{{ one.count }}</span>
+                  <span class="kind-count">{{ one.count | number }}</span>
                 </button>
               }
             </div>

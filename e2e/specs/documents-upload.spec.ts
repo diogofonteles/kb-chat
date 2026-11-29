@@ -190,7 +190,7 @@ test('KBC-194: from a folder only the audios go when the person leaves the rest 
 
   const add = await openAdd(page);
   await add.locator('input.folder-input').setInputFiles(folder);
-  const kinds = add.getByRole('group', { name: 'Desta pasta, entram' });
+  const kinds = add.getByRole('group', { name: 'Entram' });
   await expect(kinds.getByRole('button')).toHaveText([
     /Áudios\s*1/,
     /Textos\s*1/,

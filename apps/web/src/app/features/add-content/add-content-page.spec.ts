@@ -324,7 +324,7 @@ describe('AddContentPage (KBC-184)', () => {
         folder('a.mp3', 'b.mp3', 'c.jpg', 'd.pdf', 'e.mp4'),
         fixture,
       );
-      const group = screen.getByRole('group', { name: 'Desta pasta, entram' });
+      const group = screen.getByRole('group', { name: 'Entram' });
       expect(group).toBeTruthy();
       expect(kind(/^Áudios 2$/).getAttribute('aria-pressed')).toBe('true');
       expect(kind(/^Vídeos 1$/).getAttribute('aria-pressed')).toBe('true');
@@ -351,15 +351,26 @@ describe('AddContentPage (KBC-184)', () => {
       expect(why[0]?.classList.contains('chosen')).toBe(true);
       expect(screen.getByText('Vão entrar (2)')).toBeTruthy();
       expect(screen.getByText('2 áudios · 2 não entram')).toBeTruthy();
-      expect(screen.queryByText('1 imagem')).toBeNull();
+      // The estimate by kind: the images are gone from it (AC-5).
+      expect(screen.queryByText('2 imagens')).toBeNull();
+      expect(screen.getByText('2 áudios e vídeos')).toBeTruthy();
       expect(include().textContent).toContain('Incluir 2 itens');
       fireEvent.click(include());
       await fixture.whenStable();
-      // Only the two audios are asked about; no image is announced as a document.
+      // What was handed to the sender: the two audios, as recordings, nothing else.
+      const sent = TestBed.inject(ContentSender).sends();
+      expect(sent.map(({ name }) => name).sort()).toEqual([
+        'Pasta/a.mp3',
+        'Pasta/b.mp3',
+      ]);
+      expect(sent.every(({ source }) => source.kind === 'audio')).toBe(true);
       http.expectNone(
         (request) =>
           request.method === 'POST' && request.url.endsWith('/documents'),
       );
+      // The next folder starts with every kind on (BR-2).
+      await pick('.folder-input', folder('x.mp3', 'y.jpg'), fixture);
+      expect(kind(/^Imagens/).getAttribute('aria-pressed')).toBe('true');
     });
 
     it('only audios show only "Áudios" (AC-2)', async () => {

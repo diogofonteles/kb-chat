@@ -13,7 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { formatNumber } from '@angular/common';
+import { formatNumber, DecimalPipe } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
@@ -184,6 +184,7 @@ const rootIn = (topics: readonly Topic[], slug: string): string =>
 @Component({
   selector: 'app-add-content-page',
   imports: [
+    DecimalPipe,
     RouterLink,
     CollectionDialog,
     ContentEstimate,
@@ -573,7 +574,11 @@ export class AddContentPage {
   }
 
   private clearSent(): void {
-    if (this.way() === 'files') this.files.set([]);
+    if (this.way() === 'files') {
+      this.files.set([]);
+      // The next folder starts with every kind on (KBC-194 BR-2).
+      this.kinds.set(new Set(FILE_KINDS));
+    }
     if (this.way() === 'links') this.text.set(this.parsed().refused.join('\n'));
     if (this.way() === 'search')
       this.searchRun.take(
