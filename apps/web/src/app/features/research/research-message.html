@@ -65,6 +65,12 @@
         </button>
       }
     </div>
+    @if (streaming() && modelLabel()) {
+      <!-- The model at work while the answer comes; the footer names it after (KBC-196). -->
+      <p class="model-now" i18n="@@ai.researchingWith">
+        Modelo: {{ modelLabel() }}
+      </p>
+    }
     @if (streaming()) {
       @if (!turn().text && !sweep()) {
         <!-- The answer's place while the agent works (chat-research-streaming). -->

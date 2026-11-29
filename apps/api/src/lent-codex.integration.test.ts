@@ -72,6 +72,23 @@ describe('Codex, the ChatGPT subscription, in its sandbox (KBC-027)', () => {
     ).toEqual(['CODEX_HOME', 'HOME', 'KB_CHAT_MCP_TOKEN', 'PATH']);
   });
 
+  it("runs and names Codex's default model, read from the sandbox's catalog (KBC-196 AC-1, AC-5)", async () => {
+    const { owner, seen } = await withCodex();
+    await owner('PUT', '/api/v1/house-ai', { codexEnabled: true });
+    await owner('PUT', '/api/v1/settings', {
+      ai: { provider: 'chatgpt-subscription' },
+    });
+    expect((await research(owner)).at(-1)).toMatchObject({
+      type: 'done',
+      model: 'fake-default',
+    });
+    expect((await seen()).args).toContain('--model=fake-default');
+    // Once read, the next turn names it from its start.
+    const next = await research(owner);
+    expect(next[0]).toMatchObject({ type: 'start', model: 'fake-default' });
+    expect(next.at(-1)).toMatchObject({ type: 'done', model: 'fake-default' });
+  });
+
   it('is lent like the first subscription: owner only, after the terms, on the quota (AC-5)', async () => {
     const { owner, member, memberId } = await withCodex();
     await owner('PUT', '/api/v1/house-ai', { codexEnabled: true });

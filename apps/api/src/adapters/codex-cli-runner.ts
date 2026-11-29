@@ -24,6 +24,7 @@ import {
   type TurnAccess,
 } from './cli-research-turn.js';
 import { runCliSweepTurn } from './cli-sweep-turn.js';
+import type { CodexDefaultModel } from './codex-default-model.js';
 import {
   defaultSubscriptionPrompt,
   subscriptionTurnInput,
@@ -85,6 +86,11 @@ export interface CodexCliRunnerOptions extends Omit<CliTurnOptions, 'model'> {
   /** Run every turn in the sandbox container (production); absent: a local process. */
   readonly runner?: CodexSandbox;
   readonly fetch?: typeof fetch;
+  /**
+   * Codex's own default model, for a pass with no model of its own (KBC-196): passed as
+   * `--model` and named on the screen. Unknown or absent: Codex picks, and the turn says "codex".
+   */
+  readonly defaultModel?: CodexDefaultModel;
 }
 
 export { CODEX_TOKEN_ENV };
@@ -170,11 +176,11 @@ export async function privateCodexHome(
 /** Research turns on the owner's ChatGPT plan through the Codex CLI (KBC-007 FR-4, BR-7). */
 export class CodexCliRunner implements ResearchRunnerPort {
   readonly billing = 'subscription' as const;
-  readonly model: string;
   private readonly dialect: CliDialect;
 
   constructor(private readonly options: CodexCliRunnerOptions) {
-    this.model = options.model ?? 'codex';
+    // Read ahead, so the first turn's `start` already names the model (KBC-196).
+    if (options.model === undefined) void options.defaultModel?.get();
     const prompt = options.systemPrompt ?? defaultSubscriptionPrompt;
     this.dialect = {
       name: 'codex',
@@ -186,6 +192,11 @@ export class CodexCliRunner implements ResearchRunnerPort {
           : `${prompt(input.topic, input.profile, input.canDeepen)}\n\n${subscriptionTurnInput(input.question, input.history, input.findings)}`,
       parse: parseCodexLine,
     };
+  }
+
+  /** The chosen model, else Codex's default once read, else "codex" (KBC-196 BR-1, BR-2). */
+  get model(): string {
+    return this.options.model ?? this.options.defaultModel?.known() ?? 'codex';
   }
 
   configured(): boolean {
@@ -205,13 +216,31 @@ export class CodexCliRunner implements ResearchRunnerPort {
     return { args, env: { CODEX_HOME: home, [CODEX_TOKEN_ENV]: access.token } };
   }
 
-  /** The turn options: the sandbox's MCP address and spawn when Codex runs there. */
-  private turnOptions(): CliTurnOptions {
-    const { runner } = this.options;
-    const base = { ...this.options, model: this.model };
+  /**
+   * The turn options: the sandbox's MCP address and spawn when Codex runs there, and Codex's
+   * default in place of a model Settings left empty (the fast pass's and the deep one's).
+   */
+  private turnOptions(fallback: string | undefined): CliTurnOptions {
+    const { runner, escalation } = this.options;
+    const base = {
+      ...this.options,
+      model: this.options.model ?? fallback ?? this.model,
+      ...(escalation && {
+        escalation: { ...escalation, deep: escalation.deep ?? fallback },
+      }),
+    };
     return runner
       ? { ...base, spawn: remoteCli(runner.url, this.options.fetch) }
       : base;
+  }
+
+  /** Codex's default, asked only when a pass has no model; never fails the turn. */
+  private async fallbackModel(): Promise<string | undefined> {
+    const { model, escalation, defaultModel } = this.options;
+    const needed =
+      model === undefined || (escalation !== undefined && !escalation.deep);
+    if (!needed || !defaultModel) return undefined;
+    return (await defaultModel.get().catch(() => null)) ?? undefined;
   }
 
   async *run(input: ResearchInput): AsyncIterable<ResearchEvent> {
@@ -222,10 +251,12 @@ export class CodexCliRunner implements ResearchRunnerPort {
     }
     if (input.signal.aborted) return;
     const run = input.profile === 'exhaustive' ? runCliSweepTurn : runCliTurn;
-    yield* run(this.turnOptions(), this.dialect, {
+    const fallback = await this.fallbackModel();
+    if (input.signal.aborted) return;
+    yield* run(this.turnOptions(fallback), this.dialect, {
       ...input,
       tools,
-      model: this.options.model,
+      model: this.options.model ?? fallback,
     });
   }
 }

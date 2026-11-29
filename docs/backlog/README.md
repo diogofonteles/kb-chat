@@ -83,7 +83,8 @@ Ele é atualizado a cada documento que entra e montado localmente, com a assinat
 | [KBC-191](KBC-191-publication-failures-on-screen.md) | Transcritores: o que falhou conta como falhou, com o motivo em português | complete-answers | in-progress | KBC-190 |
 | [KBC-193](KBC-193-upload-restarts-when-stalled.md) | Um envio parado no meio recomeça sozinho de onde parou | complete-answers | done | KBC-184 |
 | [KBC-194](KBC-194-folder-kinds-choice.md) | Ao escolher uma pasta, marcar quais tipos entram: áudios, vídeos, textos, imagens | complete-answers | done | KBC-184 |
-| [KBC-195](KBC-195-vault-files-readable-in-production.md) | A produção lê todo o acervo: textos, mapa e wiki que só o dono lia no Mac | complete-answers | in-progress | KBC-148, KBC-100 |
+| [KBC-195](KBC-195-vault-files-readable-in-production.md) | A produção lê todo o acervo: textos, mapa e wiki que só o dono lia no Mac | complete-answers | done | KBC-148, KBC-100 |
+| [KBC-196](KBC-196-research-model-always-shown.md) | A conversa mostra sempre o modelo que faz a pesquisa | complete-answers | in-progress | KBC-007, KBC-027 |
 
 Decisões assumidas (o dono pode mudar), na análise, §7:
 - D1: a completude vem do mapa, verificado por `kb-map check`;
