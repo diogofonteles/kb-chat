@@ -78,15 +78,14 @@ describe('Codex, the ChatGPT subscription, in its sandbox (KBC-027)', () => {
     await owner('PUT', '/api/v1/settings', {
       ai: { provider: 'chatgpt-subscription' },
     });
-    expect((await research(owner)).at(-1)).toMatchObject({
+    // The first turn after the API starts names it from its start (review, QA 1).
+    const first = await research(owner);
+    expect(first[0]).toMatchObject({ type: 'start', model: 'fake-default' });
+    expect(first.at(-1)).toMatchObject({
       type: 'done',
       model: 'fake-default',
     });
     expect((await seen()).args).toContain('--model=fake-default');
-    // Once read, the next turn names it from its start.
-    const next = await research(owner);
-    expect(next[0]).toMatchObject({ type: 'start', model: 'fake-default' });
-    expect(next.at(-1)).toMatchObject({ type: 'done', model: 'fake-default' });
   });
 
   it('is lent like the first subscription: owner only, after the terms, on the quota (AC-5)', async () => {

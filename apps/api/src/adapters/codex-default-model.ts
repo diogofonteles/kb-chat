@@ -60,7 +60,10 @@ export async function readCodexDefaultModel(
 export interface CodexDefaultModel {
   /** The default, read at most once an hour (a failure: once a minute). */
   get(): Promise<string | null>;
-  /** The last default read, for what has to answer at once (a turn's `start`). */
+  /**
+   * The answer of the last read, for what has to answer at once: null after a failure, as
+   * the turn then runs without `--model` (KBC-196 AC-3).
+   */
   known(): string | null;
 }
 
@@ -73,7 +76,6 @@ export function cachedDefaultModel(
   now: () => number = Date.now,
 ): CodexDefaultModel {
   let kept: { model: string | null; at: number } | null = null;
-  let last: string | null = null;
   let reading: Promise<string | null> | null = null;
   const fresh = (): boolean => {
     if (!kept) return false;
@@ -88,12 +90,11 @@ export function cachedDefaultModel(
         .catch(() => null)
         .then((model) => {
           kept = { model, at: now() };
-          if (model !== null) last = model;
           reading = null;
           return model;
         });
       return reading;
     },
-    known: () => last,
+    known: () => kept?.model ?? null,
   };
 }

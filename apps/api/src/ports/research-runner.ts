@@ -38,6 +38,11 @@ export interface ResearchInput {
 export interface ResearchRunnerPort {
   readonly model: string;
   readonly billing: ResearchBilling;
+  /**
+   * Finds out the model when that takes a moment (Codex's default, KBC-196), so the turn's
+   * `start` names it; absent: `model` is known at once.
+   */
+  resolveModel?(): Promise<void>;
   configured(): boolean;
   run(input: ResearchInput): AsyncIterable<ResearchEvent>;
 }

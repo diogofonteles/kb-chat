@@ -123,7 +123,7 @@ describe('Codex through its sandbox runner (KBC-027 AC-2, ADR 0020)', () => {
     });
   });
 
-  it("names Codex's default model from its own catalog, and the API runs the turn on it (KBC-196 AC-5)", async () => {
+  it("names Codex's default model from its own catalog, and none when it cannot read it (KBC-196 AC-5)", async () => {
     await fake({});
     expect(await (await fetch(`${runner.url}/default-model`)).json()).toEqual({
       model: 'fake-default',

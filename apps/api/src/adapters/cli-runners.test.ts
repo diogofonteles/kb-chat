@@ -23,6 +23,7 @@ import {
 import {
   CodexCliRunner,
   codexArgs,
+  localCodexDefaultModel,
   parseCodexLine,
 } from './codex-cli-runner.js';
 import { subscriptionEnv } from './cli-process.js';
@@ -82,6 +83,7 @@ async function fakeHome(settings: {
   readonly mode?: string;
   readonly report?: string;
   readonly log?: string;
+  readonly catalogReport?: string;
 }): Promise<NodeJS.ProcessEnv> {
   const home = await mkdtemp(join(tmpdir(), 'kbchat-home-'));
   await writeFile(join(home, 'fake-cli.json'), JSON.stringify(settings));
@@ -599,6 +601,26 @@ describe('CodexCliRunner', () => {
       );
       expect(events.at(-1)).toMatchObject({ type: 'done', model: 'codex' });
       expect(runner.model).toBe('codex');
+    });
+
+    it('reads the default on the Mac with only the variables a turn gets, never the API keys (BR-7)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'kbchat-codex-catalog-'));
+      const catalogReport = join(dir, 'catalog.json');
+      const model = await localCodexDefaultModel({
+        bin: join(FAKES_DIR, 'fake-codex.mjs'),
+        workDir: dir,
+        env: {
+          ...process.env,
+          ...(await fakeHome({ catalogReport })),
+          KB_CHAT_SECRETS_KEY: 'KBCHAT-CANARY-secrets-key',
+          OPENAI_API_KEY: 'KBCHAT-CANARY-openai',
+        },
+      });
+      expect(model).toBe('fake-default');
+      const seen = JSON.parse(await readFile(catalogReport, 'utf8'));
+      expect(seen.codexHome).toBe(join(dir, 'home'));
+      expect(seen.envNames).not.toContain('KB_CHAT_SECRETS_KEY');
+      expect(seen.envNames).not.toContain('OPENAI_API_KEY');
     });
 
     it('runs the deep pass on the default too when Settings chose no deep model (BR-1)', async () => {

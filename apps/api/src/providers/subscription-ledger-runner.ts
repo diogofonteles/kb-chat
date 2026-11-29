@@ -29,6 +29,10 @@ export class SubscriptionLedgerRunner implements ResearchRunnerPort {
     return this.deps.inner.model;
   }
 
+  async resolveModel(): Promise<void> {
+    await this.deps.inner.resolveModel?.();
+  }
+
   configured(): boolean {
     return this.deps.inner.configured();
   }

@@ -22,12 +22,9 @@ import { AnthropicAdapter } from '../adapters/anthropic-adapter.js';
 import { ClaudeCliRunner } from '../adapters/claude-cli-runner.js';
 import {
   CodexCliRunner,
-  privateCodexHome,
+  localCodexDefaultModel,
 } from '../adapters/codex-cli-runner.js';
-import {
-  cachedDefaultModel,
-  readCodexDefaultModel,
-} from '../adapters/codex-default-model.js';
+import { cachedDefaultModel } from '../adapters/codex-default-model.js';
 import { DisabledLlm } from '../adapters/disabled-llm.js';
 import type { SubscriptionPrompt } from '../adapters/subscription-prompt.js';
 import { OpenAiAdapter } from '../adapters/openai-adapter.js';
@@ -330,13 +327,10 @@ export class ProviderRegistry implements ProviderCatalog {
       const model = z.object({ model: modelIdSchema }).safeParse(body);
       return model.success ? model.data.model : null;
     }
-    const workDir = join(config.KB_CHAT_STATE_DIR, 'cli', 'codex');
-    const env = this.options.env;
-    const home = await privateCodexHome(workDir, env);
-    return readCodexDefaultModel({
+    return localCodexDefaultModel({
       bin: config.CODEX_BIN,
-      cwd: workDir,
-      env: { ...env, CODEX_HOME: home },
+      workDir: join(config.KB_CHAT_STATE_DIR, 'cli', 'codex'),
+      env: this.options.env,
     });
   }
 

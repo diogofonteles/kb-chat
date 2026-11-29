@@ -6,7 +6,8 @@
 // | sleep (starts, then waits to be stopped). report: a file that receives { args, env } (names), CODEX_HOME
 // and the process id. `codex login status` answers "Logged in" (exit 0), or exits 1 with mode fail.
 // `codex debug models` prints a catalog whose first listed model is `fake-default` (KBC-196);
-// catalog: "broken" prints no JSON, "fail" exits 1. Mode deepen: the fast pass asks to go deeper
+// catalog: "broken" prints no JSON, "fail" exits 1; catalogReport: a file that receives the
+// variable names and CODEX_HOME it saw. Mode deepen: the fast pass asks to go deeper
 // (a deep pass, told the findings, answers).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +32,14 @@ if (args[0] === 'login' && args[1] === 'status') {
   process.exit(fake.mode === 'fail' ? 1 : 0);
 }
 if (args[0] === 'debug' && args[1] === 'models') {
+  if (fake.catalogReport)
+    writeFileSync(
+      fake.catalogReport,
+      JSON.stringify({
+        envNames: Object.keys(process.env),
+        codexHome: process.env.CODEX_HOME,
+      }),
+    );
   if (fake.catalog === 'fail') process.exit(1);
   if (fake.catalog === 'broken') {
     process.stdout.write('not a catalog\n');

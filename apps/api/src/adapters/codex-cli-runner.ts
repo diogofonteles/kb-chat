@@ -24,7 +24,11 @@ import {
   type TurnAccess,
 } from './cli-research-turn.js';
 import { runCliSweepTurn } from './cli-sweep-turn.js';
-import type { CodexDefaultModel } from './codex-default-model.js';
+import {
+  readCodexDefaultModel,
+  type CodexDefaultModel,
+} from './codex-default-model.js';
+import { subscriptionEnv } from './cli-process.js';
 import {
   defaultSubscriptionPrompt,
   subscriptionTurnInput,
@@ -173,6 +177,23 @@ export async function privateCodexHome(
   return home;
 }
 
+/**
+ * Codex's default model read on the Mac (KBC-196): its private CODEX_HOME and only the
+ * variables a turn gets (BR-7), never the API's keys.
+ */
+export async function localCodexDefaultModel(options: {
+  readonly bin: string;
+  readonly workDir: string;
+  readonly env: NodeJS.ProcessEnv;
+}): Promise<string | null> {
+  const home = await privateCodexHome(options.workDir, options.env);
+  return readCodexDefaultModel({
+    bin: options.bin,
+    cwd: options.workDir,
+    env: { ...subscriptionEnv(options.env), CODEX_HOME: home },
+  });
+}
+
 /** Research turns on the owner's ChatGPT plan through the Codex CLI (KBC-007 FR-4, BR-7). */
 export class CodexCliRunner implements ResearchRunnerPort {
   readonly billing = 'subscription' as const;
@@ -192,6 +213,11 @@ export class CodexCliRunner implements ResearchRunnerPort {
           : `${prompt(input.topic, input.profile, input.canDeepen)}\n\n${subscriptionTurnInput(input.question, input.history, input.findings)}`,
       parse: parseCodexLine,
     };
+  }
+
+  /** Reads Codex's default before the turn's `start` names it (KBC-196 AC-1). */
+  async resolveModel(): Promise<void> {
+    await this.fallbackModel();
   }
 
   /** The chosen model, else Codex's default once read, else "codex" (KBC-196 BR-1, BR-2). */

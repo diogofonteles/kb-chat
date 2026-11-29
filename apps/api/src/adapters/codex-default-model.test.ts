@@ -79,7 +79,7 @@ describe("Codex's default model (KBC-196)", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it('asks again a minute after a failure, keeping the last default it read', async () => {
+  it('asks again a minute after a failure, and names no default meanwhile (AC-3)', async () => {
     let now = 0;
     const read = vi
       .fn<() => Promise<string | null>>()
@@ -90,7 +90,8 @@ describe("Codex's default model (KBC-196)", () => {
     await cached.get();
     now = DEFAULT_MODEL_TTL_MS;
     expect(await cached.get()).toBeNull();
-    expect(cached.known()).toBe('gpt-x');
+    // The turn runs without `--model` now: it is not named after the old default.
+    expect(cached.known()).toBeNull();
     now += 59_000;
     expect(await cached.get()).toBeNull();
     expect(read).toHaveBeenCalledTimes(2);
