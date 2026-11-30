@@ -308,7 +308,7 @@ describe('TranscriberStatus (KBC-114 AC-12, AC-13, AC-14)', () => {
     expect(dialog.textContent).toContain('teto mensal da mídia');
   });
 
-  it('KBC-117: documents waiting for the kb key say so and how to fix it on the Mac', async () => {
+  it('KBC-117: documents waiting for the kb key say so and how to fix it on the Mac or the server', async () => {
     const missing = {
       kind: 'kb-publish' as const,
       reason: 'kb-ai-key-missing' as const,
@@ -336,13 +336,13 @@ describe('TranscriberStatus (KBC-114 AC-12, AC-13, AC-14)', () => {
       }),
     );
     expect(dialog.textContent).toContain(
-      '3 documentos esperam publicação: falta a chave da IA do kb neste Mac',
+      '3 documentos esperam publicação: falta a chave da IA do kb. No Mac',
     );
     expect(dialog.textContent).toContain('transcriber keys set');
     expect(dialog.textContent).toContain('Não consegue agora');
     // The app's own words (i18n), never the Mac's free text.
     expect(dialog.textContent).toContain(
-      'no acervo: falta a chave da IA do kb neste Mac',
+      'no acervo: falta a chave da IA do kb. No Mac',
     );
     expect(dialog.textContent).not.toContain('(OPENROUTER_API_KEY)');
     expect(dialog.textContent).not.toContain('uv run');

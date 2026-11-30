@@ -120,7 +120,7 @@ describe('Documentos em processamento (KBC-149 FR-2)', () => {
     ).toBeTruthy();
     expect(screen.getByText('Convertendo')).toBeTruthy();
     expect(screen.getByText('No mapa')).toBeTruthy();
-    expect(screen.getByText(/próxima sincronização/)).toBeTruthy();
+    expect(screen.getByText(/próxima atualização do índice/)).toBeTruthy();
     expect(screen.getByText('Pronto')).toBeTruthy();
     expect(screen.getByText('Falhou')).toBeTruthy();
     expect(screen.getByText(/Não consegui converter/)).toBeTruthy();
@@ -670,7 +670,7 @@ describe('what kb refused (KBC-009)', () => {
     );
   });
 
-  it("accepted and not done by the Mac, it says so, with the Mac's words", async () => {
+  it("accepted and not done, it says so, with the worker's words", async () => {
     const one = {
       ...refused({ accepted: true }),
       failure: 'gave-up' as const,
@@ -680,7 +680,9 @@ describe('what kb refused (KBC-009)', () => {
       master: true,
     });
     expect(screen.getByText('Falhou')).toBeTruthy();
-    expect(screen.getByText(/incluiu mesmo assim, mas o Mac/)).toBeTruthy();
+    expect(
+      screen.getByText(/incluiu mesmo assim, mas não foi possível/),
+    ).toBeTruthy();
     expect(screen.getByText('kb review: no item waits')).toBeTruthy();
     expect(screen.queryByText(/até você decidir/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ver o que foi lido' }));

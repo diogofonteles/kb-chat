@@ -94,11 +94,11 @@ export class PendingTranscriptions {
     const perTrack = this.overview.hasValue()
       ? this.overview.value().usdPerTrack
       : 0;
-    return $localize`:@@pending.cost:Custo estimado do kb ≈ US$ ${usd(this.pending() * perTrack)}:cost:. O Mac cria a pasta do acervo no vault se faltar.`;
+    return $localize`:@@pending.cost:Custo estimado do kb ≈ US$ ${usd(this.pending() * perTrack)}:cost:. A pasta do acervo é criada no vault se faltar.`;
   });
   protected readonly queuedLine = computed(
     () =>
-      $localize`:@@pending.queued:${transcriptions(this.queued())}:count: na fila para o Mac.`,
+      $localize`:@@pending.queued:${transcriptions(this.queued())}:count: na fila de publicação.`,
   );
   protected readonly busy = signal(false);
   protected readonly notice = signal('');
@@ -131,7 +131,7 @@ export class PendingTranscriptions {
     this.busy.set(false);
     this.notice.set(
       queued > 0
-        ? $localize`:@@pending.done:Publicação pedida: elas viram documentos quando o Mac as publicar.`
+        ? $localize`:@@pending.done:Publicação pedida: elas viram documentos quando forem publicadas.`
         : $localize`:@@pending.nothing:Nada novo: ${transcriptions(skipped)}:count: já estavam no acervo ou na fila.`,
     );
     this.overview.reload();

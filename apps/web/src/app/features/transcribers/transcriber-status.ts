@@ -114,7 +114,7 @@ const MARK: Partial<Record<MediaJobKind, { mark: string; part: string }>> = {
  */
 const LACKS: Record<UnavailableReason, () => string> = {
   'kb-ai-key-missing': () =>
-    $localize`:@@transcriberStatus.whyKbKey:falta a chave da IA do kb neste Mac. No Terminal do Mac, rode uma vez o comando do transcritor "transcriber keys set" (como no README dele); a publicação volta sozinha.`,
+    $localize`:@@transcriberStatus.whyKbKey:falta a chave da IA do kb. No Mac, rode uma vez "transcriber keys set" no Terminal; no servidor, ela vem do .env da VM (deploy/scripts/push-kb-keys.sh). A publicação volta sozinha.`,
   'kb-missing': () =>
     $localize`:@@transcriberStatus.whyKbMissing:o Mac não encontra o kb ou a pasta do vault. Confira se o kb está instalado e se a pasta do vault existe; depois ligue o transcritor de novo.`,
 };

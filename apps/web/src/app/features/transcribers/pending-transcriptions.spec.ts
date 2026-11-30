@@ -142,7 +142,9 @@ describe('PendingTranscriptions (KBC-114 AC-9)', () => {
     expect(screen.getByRole('status').textContent).toContain(
       'Publicação pedida',
     );
-    expect(screen.getByText('3 transcrições na fila para o Mac.')).toBeTruthy();
+    expect(
+      screen.getByText('3 transcrições na fila de publicação.'),
+    ).toBeTruthy();
   });
 
   it('says one transcription in the singular', async () => {
