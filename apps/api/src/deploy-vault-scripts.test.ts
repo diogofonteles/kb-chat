@@ -159,6 +159,21 @@ describe('server-owns-vault.sh (KBC-198, ADR 0042)', () => {
     expect(existsSync(vm.marker)).toBe(false);
   });
 
+  it('review 2: a later run that fails puts back its own .env, never the one before the first', async () => {
+    const vm = await aVm('KB_CHAT_MEDIA=on\nCOMPOSE_PROFILES=media\n');
+    await run('server-owns-vault.sh', { env: vm.env });
+    await writeFile(
+      vm.envFile,
+      `${await read(vm.envFile)}KB_WORKER_OPENROUTER_API_KEY='k'\n`,
+    );
+    const before = await read(vm.envFile);
+    const done = await run('server-owns-vault.sh', {
+      env: { ...vm.env, FAKE_UP_FAILS: '1' },
+    });
+    expect(done.code).not.toBe(0);
+    expect(await read(vm.envFile)).toBe(before);
+  });
+
   it('--undo: the token and the profile go, the worker stops, the marker goes', async () => {
     const vm = await aVm('KB_CHAT_MEDIA=on\nCOMPOSE_PROFILES=media\n');
     await run('server-owns-vault.sh', { env: vm.env });
@@ -174,6 +189,10 @@ describe('server-owns-vault.sh (KBC-198, ADR 0042)', () => {
     ]);
     expect(existsSync(vm.marker)).toBe(false);
     expect(await read(vm.log)).toMatch(/stop vault-worker/);
+    // review 2: the Mac's sync writes as the SSH user again.
+    expect(await read(vm.log)).toContain(
+      `chown -R ubuntu:ubuntu ${vm.root}/vault`,
+    );
   });
 });
 
@@ -357,6 +376,50 @@ describe('sync-vault.sh --final (KBC-198, review round 1)', () => {
       api_url: 'http://localhost:3000',
       vault_path: mac.vault,
     });
+  });
+
+  it("review 2: the profile's LaunchAgent is written again without the vault", async () => {
+    const mac = await aMac();
+    await writeFile(
+      join(mac.profiles, 'config-producao.json'),
+      JSON.stringify({ sync_host: 'ubuntu@vm', vault_path: mac.vault }),
+    );
+    const agents = join(mac.home, 'Library', 'LaunchAgents');
+    await mkdir(agents, { recursive: true });
+    await writeFile(
+      join(agents, 'br.com.nova-alexandria.transcriber.producao.plist'),
+      '',
+    );
+    const transcriber = join(mac.home, 'bin', 'transcriber');
+    await fakeBin(
+      join(mac.home, 'bin'),
+      'transcriber',
+      `echo "transcriber $* vault=\${KB_CHAT_VAULT:-none}" >>"${mac.log}"`,
+    );
+    const done = await run('sync-vault.sh', {
+      args: ['--host', 'ubuntu@vm', '--hot', '--final'],
+      env: {
+        ...mac.env,
+        KB_TRANSCRIBER: transcriber,
+        KB_CHAT_VAULT: mac.vault,
+      },
+    });
+    expect(done.code, done.output).toBe(0);
+    expect(await read(mac.log)).toContain(
+      'transcriber --profile producao service install vault=none',
+    );
+  });
+
+  it('review 2: says so when no profile here synced to that host', async () => {
+    const mac = await aMac();
+    const done = await run('sync-vault.sh', {
+      args: ['--host', 'ubuntu@vm', '--hot', '--final'],
+      env: mac.env,
+    });
+    expect(done.code, done.output).toBe(0);
+    expect(done.output).toContain(
+      'no transcriber profile here synced to ubuntu@vm',
+    );
   });
 
   it('refuses while a map is being written, and sends nothing', async () => {

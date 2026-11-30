@@ -288,23 +288,49 @@ ssh "$HOST" sudo "${INSTALL[@]}"
 if [ "$FINAL" -eq 1 ]; then
   # shellcheck disable=SC2029 # the path is meant to expand here, on the Mac
   ssh "$HOST" sudo "$REMOTE_ROOT/deploy/scripts/server-owns-vault.sh"
-  # This Mac's transcriber profiles that synced to that host neither publish nor sync again.
+  # This Mac's transcriber profiles that synced to that host neither publish nor sync again:
+  # their config loses sync_host and vault_path, and their LaunchAgent is written again
+  # without KB_CHAT_VAULT (the environment wins over the config, review round 2).
+  changed=0
   for config in "$HOME/Library/Application Support/nova-alexandria-transcriber"/config*.json; do
     [ -f "$config" ] || continue
-    python3 - "$config" "$HOST" <<'PY'
+    if python3 - "$config" "$HOST" <<'PY'
 import json, sys
 path, host = sys.argv[1], sys.argv[2]
 with open(path, encoding="utf-8") as f:
     config = json.load(f)
-if config.get("sync_host") == host:
-    for key in ("sync_host", "vault_path"):
-        config.pop(key, None)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2)
-        f.write("\n")
-    print(f"sync-vault: {path}: this profile no longer publishes nor syncs")
+if config.get("sync_host") != host:
+    sys.exit(1)
+for key in ("sync_host", "vault_path"):
+    config.pop(key, None)
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
 PY
+    then
+      changed=$((changed + 1))
+      name="$(basename "$config" .json)"
+      profile_args=()
+      label="br.com.nova-alexandria.transcriber"
+      if [ "$name" != config ]; then
+        profile_args=(--profile "${name#config-}")
+        label="$label.${name#config-}"
+      fi
+      echo "sync-vault: $config: this profile no longer publishes nor syncs"
+      if [ -f "$HOME/Library/LaunchAgents/$label.plist" ]; then
+        if [ -n "${KB_TRANSCRIBER:-}" ]; then
+          TRANSCRIBER_CMD=("$KB_TRANSCRIBER")
+        else
+          TRANSCRIBER_CMD=(uv run --quiet --project "$REPO_ROOT/tools/transcriber" transcriber)
+        fi
+        env -u KB_CHAT_VAULT "${TRANSCRIBER_CMD[@]}" ${profile_args[@]+"${profile_args[@]}"} service install ||
+          echo "sync-vault: warning: $label could not be written again; run: transcriber ${profile_args[*]} service install" >&2
+      fi
+    fi
   done
+  if [ "$changed" -eq 0 ]; then
+    echo "sync-vault: warning: no transcriber profile here synced to $HOST; if one publishes, take its vault_path off by hand (runbook 7d)" >&2
+  fi
   echo "sync-vault: the server holds the vault's original now; this Mac syncs no more"
 fi
 echo "sync-vault: done"

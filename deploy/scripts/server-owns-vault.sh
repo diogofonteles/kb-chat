@@ -5,7 +5,8 @@
 #   sudo /srv/kb-chat/deploy/scripts/server-owns-vault.sh --undo     # going back (runbook 7d)
 # What it does, under the deploy lock, after checking what it needs (nothing changes when a
 # check fails):
-#   - .env is kept as .env.before-vault, and put back if anything below fails;
+#   - .env is kept as .env.before-vault (each run, as it was then), and put back if anything
+#     below fails;
 #   - the vault becomes the app's (uid 10001): only the `vault-worker` service writes it;
 #   - the worker's folders: vault-worker/ (state, caches, tmp) and qmd/work/ (its index);
 #   - KB_CHAT_VAULT_WORKER_TOKEN in .env, generated here when missing, never shown;
@@ -14,7 +15,8 @@
 #   - last, vault/.server-owns-vault (root's): sync-vault.sh refuses from then on.
 # kb's keys for the worker (KB_WORKER_OPENROUTER_API_KEY, ...) go in .env with push-kb-keys.sh.
 # --undo: the token and the profile leave .env, the worker stops, the API starts without the
-# token (its transcriber is revoked) and the marker goes; a master marks a Mac "Publica no
+# token (its transcriber is revoked), the vault goes back to the SSH user (KB_CHAT_SSH_USER,
+# ubuntu: the Mac's sync writes as it) and the marker goes; a master marks a Mac "Publica no
 # acervo" again, after `pull-vault.sh` gave that Mac what the server wrote.
 set -euo pipefail
 
@@ -79,6 +81,7 @@ if [ "$UNDO" -eq 1 ]; then
     compose rm -f vault-worker || true
     compose up -d --wait --wait-timeout 180 api
   fi
+  chown -R "${KB_CHAT_SSH_USER:-ubuntu}:${KB_CHAT_SSH_USER:-ubuntu}" "$ROOT/vault"
   rm -f "$MARKER"
   log "the vault's original is no longer the server's: mark a Mac \"Publica no acervo\" after pull-vault.sh"
   exit 0
@@ -93,7 +96,8 @@ if [ "$START" -eq 1 ] && [ -f "$DEPLOY_DIR/release.env" ]; then
 fi
 
 # ---- the move: .env comes back if anything fails before the marker ----
-[ -f "$KEPT" ] || install -m 0600 "$ENV_FILE" "$KEPT"
+# This run's .env: a failure goes back to it, never to an older one (review round 2).
+install -m 0600 "$ENV_FILE" "$KEPT"
 moved=0
 restore() {
   [ "$moved" -eq 1 ] && return 0

@@ -97,16 +97,23 @@ backup_vault() {
   # The worker's lock file, the worker's own: a file root made would shut the worker out.
   local lock="$ROOT/vault/.kb-chat-publish.lock"
   [ -e "$lock" ] || install -o 10001 -g 10001 -m 0644 /dev/null "$lock"
-  flock -w "$VAULT_LOCK_WAIT_S" "$lock" \
-    tar -C "$ROOT" --create --zstd --warning=no-file-changed \
-    --listed-incremental="$work/vault.snar" --file "$work/vault.tar.zst" vault || code=$?
+  # Streamed into age (the plain archive never touches the disk); tar's own exit code is kept.
+  # flock says a wait that ran out with 75, apart from tar's codes.
+  {
+    flock -E 75 -w "$VAULT_LOCK_WAIT_S" "$lock" \
+      tar -C "$ROOT" --create --zstd --warning=no-file-changed \
+      --listed-incremental="$work/vault.snar" --file - vault || echo "$?" >"$work/vault.code"
+  } | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/vault.age"
+  [ -f "$work/vault.code" ] && code="$(cat "$work/vault.code")"
+  if [ "$code" -eq 75 ]; then
+    log "the vault's lock stayed taken for ${VAULT_LOCK_WAIT_S}s (a publication); the state was saved"
+    return 1
+  fi
   # GNU tar: 1 is "some files differ" (changed while read); 2 and up is a real failure.
   if [ "$code" -gt 1 ]; then
     log "the vault could not be read (tar exit $code); the state was saved"
     return 1
   fi
-  age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/vault.age" "$work/vault.tar.zst"
-  rm -f "$work/vault.tar.zst"
   size="$(du -h "$work/vault.age" | cut -f1)"
   if [ "$DRY_RUN" -eq 1 ]; then
     log "dry run: and $object ($size, $kind)"
@@ -129,6 +136,10 @@ fi
   --name "$object" --file "$work/state.age" --no-overwrite >/dev/null
 log "uploaded $object ($size)"
 
+# The vault after the state: a failure here fails the run (kb-chat-backup-failed.service
+# records it) with the state already saved, and the status is not "ok".
+backup_vault
+
 date -u +"ok %Y-%m-%dT%H:%M:%SZ" >"$ROOT/deploy/backup-status"
 
 # The heartbeat of the absence alarm (deploy/oci/provision.sh). Best effort: if it cannot be
@@ -142,7 +153,3 @@ if [ -n "${BACKUP_REGION:-}" ] && [ -n "${BACKUP_COMPARTMENT_OCID:-}" ]; then
 else
   log "BACKUP_REGION/BACKUP_COMPARTMENT_OCID unset: no heartbeat for the absence alarm"
 fi
-
-# The vault last: a failure here fails the run (kb-chat-backup-failed.service records it)
-# after the state was saved.
-backup_vault
