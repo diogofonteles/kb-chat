@@ -308,13 +308,16 @@ def test_no_connection_and_an_error_object_are_classified_too():
     ],
 )
 def test_a_cli_that_says_its_api_failed_with_exit_zero_is_an_outage(said):
-    from kb_map.providers import ProviderUnavailable
+    from kb_map.providers import ProviderUnavailable, UsageLimit
+
+    # Neither counts against a source: an outage, or a usage window (paused, asked again).
+    neither = (ProviderUnavailable, UsageLimit)
 
     def claude(command, **kwargs):
         envelope = {"result": said, "is_error": True}
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
 
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(neither):
         Ledger(ClaudeCliProvider(runner=claude)).ask_json(REQUEST)
 
     def codex(command, **kwargs):
@@ -323,7 +326,7 @@ def test_a_cli_that_says_its_api_failed_with_exit_zero_is_an_outage(said):
             out.write(said)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(neither):
         Ledger(CodexCliProvider(runner=codex)).ask_json(REQUEST)
 
 
