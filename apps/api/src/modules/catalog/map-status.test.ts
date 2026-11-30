@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +109,25 @@ describe('the collection map state in the catalog (KBC-142 FR-3)', () => {
 
     for (const entry of entries.values())
       expect(entry).not.toHaveProperty('mapState');
+  });
+
+  it('a status file it cannot read claims nothing and says why; a missing one says nothing', async () => {
+    const root = await aVault({ format: 1, mapped: {}, pending: {} });
+    const file = join(root, 'hermetismo', 'map', 'status.json');
+    await chmod(file, 0o000);
+    const warned: string[] = [];
+    const adapter = new FsVaultAdapter(root, (message) => warned.push(message));
+
+    expect(await adapter.readMapStatus('hermetismo')).toBeNull();
+    expect(warned.join()).toContain('EACCES');
+    await chmod(file, 0o644);
+
+    const quiet: string[] = [];
+    const without = new FsVaultAdapter(await aVault(null), (m) =>
+      quiet.push(m),
+    );
+    expect(await without.readMapStatus('hermetismo')).toBeNull();
+    expect(quiet).toEqual([]);
   });
 
   it('a broken status file claims nothing', async () => {
