@@ -61,12 +61,15 @@ services:
       KB_CHAT_MEDIA: ${KB_CHAT_MEDIA:-off}
       KB_CHAT_MEDIA_DIR: /data/media
       KB_CHAT_MEDIA_WORKER_TOKEN: ${KB_CHAT_MEDIA_WORKER_TOKEN:-}
+      # The vault's writer on this server (KBC-198, ADR 0042): with it, the `vault-worker`
+      # service is the only one that publishes into the vault (runbook 7d).
+      KB_CHAT_VAULT_WORKER_TOKEN: ${KB_CHAT_VAULT_WORKER_TOKEN:-}
       # Track proposals with the app's AI (KBC-067): model and US$ caps (ADR 0029).
       MEDIA_AI_MODEL: ${MEDIA_AI_MODEL:-deepseek/deepseek-v4-flash}
       MEDIA_MONTHLY_CAP_USD: ${MEDIA_MONTHLY_CAP_USD:-10}
       MEDIA_AI_RUN_CAP_USD: ${MEDIA_AI_RUN_CAP_USD:-0.25}
     volumes:
-      # The vault is read-only for the API (Q7); rsync from the owner's Mac writes it.
+      # The vault is read-only for the API (Q7); only the `vault-worker` service writes it.
       - ${KB_CHAT_DATA:-/srv/kb-chat}/vault:/vault:ro
       # QMD index (index.sqlite) and models: qmd needs write access for its WAL files.
       - ${KB_CHAT_DATA:-/srv/kb-chat}/qmd/cache:/home/app/.cache/qmd
@@ -81,7 +84,8 @@ services:
       internal: {}
       codex:
         ipv4_address: 172.30.0.2
-    mem_limit: ${API_MEM_LIMIT:-8g}
+    # It uses under 1 GB; the rest of the 12 GB goes to the vault's worker (KBC-198).
+    mem_limit: ${API_MEM_LIMIT:-6g}
     logging: *logging
     security_opt:
       - no-new-privileges:true
@@ -180,6 +184,64 @@ services:
     cpus: 1.0
     mem_limit: 2g
     pids_limit: 128
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  # The vault's writer (KBC-198, ADR 0042): the vault on this server is the original. It
+  # publishes track documents, converts and ingests what is sent from the app (kb-map, kb),
+  # keeps the collection maps current, and hands a new search index to the API (the
+  # `install-index.sh --hot` protocol) after each change. It never transcribes. The API image
+  # with another command; opt in with COMPOSE_PROFILES=...,vault in .env (runbook 7d).
+  vault-worker:
+    image: ${KB_CHAT_REGISTRY:-ghcr.io/diogofonteles}/kb-chat-api:${KB_CHAT_TAG:?set KB_CHAT_TAG (release.env)}
+    profiles: [vault]
+    restart: unless-stopped
+    init: false # tini is the image's entrypoint
+    command: ['/opt/transcriber/bin/transcriber', 'serve-vault']
+    environment:
+      KB_CHAT_API_URL: http://api:3000
+      KB_CHAT_API_INTERNAL_HOSTS: api
+      # Not `:?`: Compose interpolates this service even with the vault profile off. The
+      # worker refuses to start without a token of 32+ characters.
+      KB_CHAT_TRANSCRIBER_TOKEN: ${KB_CHAT_VAULT_WORKER_TOKEN:-}
+      KB_CHAT_TRANSCRIBER_NAME: servidor
+      KB_CHAT_TRANSCRIBER_DIR: /data/worker
+      KB_CHAT_VAULT: /vault
+      KB_CHAT_LIVE_INDEX: /live
+      KB_MAP_PROJECT: /opt/kb-map
+      # kb-map runs from its environment as built: nothing is installed at run time.
+      UV_NO_SYNC: '1'
+      UV_PYTHON_INSTALL_DIR: /opt/python
+      UV_CACHE_DIR: /data/worker/uv-cache
+      # Docling's models, fetched once and kept.
+      HF_HOME: /data/worker/huggingface
+      # Sent files and downloads are worked on disk, never in memory.
+      TMPDIR: /data/worker/tmp
+      # kb's own keys, for kb and kb-map only (never the API's sealed house key, ADR 0017).
+      OPENROUTER_API_KEY: ${KB_WORKER_OPENROUTER_API_KEY:-}
+      FIRECRAWL_API_KEY: ${KB_WORKER_FIRECRAWL_API_KEY:-}
+      JINA_API_KEY: ${KB_WORKER_JINA_API_KEY:-}
+    volumes:
+      # The original vault, read-write here only.
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/vault:/vault
+      # Its working index, where kb and qmd write; the API never opens it.
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/qmd/work/cache:/home/app/.cache/qmd
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/qmd/work/config:/home/app/.config/qmd
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/qmd/cache/models:/home/app/.cache/qmd/models
+      # Where the API reads: a copy of the working index goes in there after a change.
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/qmd/cache:/live/cache
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/qmd/config:/live/config
+      # Its own state (map rounds, pending install), caches and work files.
+      - ${KB_CHAT_DATA:-/srv/kb-chat}/vault-worker:/data/worker
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [internal]
+    cpus: ${VAULT_WORKER_CPUS:-1.5}
+    mem_limit: ${VAULT_WORKER_MEM_LIMIT:-4g}
+    pids_limit: 512
     logging: *logging
     security_opt:
       - no-new-privileges:true

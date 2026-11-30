@@ -7,7 +7,11 @@
 #   deploy/  .env (secrets), release.env, releases.log
 #   media/backup/media.db  a consistent snapshot of the media database (ADR 0022), taken by
 #            the API container (`VACUUM INTO`); never the audio files (re-creatable).
-# Not saved: the vault and the QMD index (their source of truth is the owner's Mac).
+#   vault/   once the server holds the original (KBC-198, ADR 0042: vault/.server-owns-vault),
+#            in an archive of its own: whole on Sundays (or with no record of the last one),
+#            only what changed since on the other days (GNU tar --listed-incremental). Restore:
+#            the last whole one, then each later one in order (runbook 11).
+# Not saved: the QMD index (rebuilt from the vault: kb index, qmd embed).
 # The archive is encrypted with age to a public key; the private key never is on the VM.
 # Upload uses the instance's own identity (OCI instance principal): no API key on disk. The
 # VM may only create and list objects: it cannot delete or overwrite a backup, and the
@@ -74,15 +78,39 @@ tar -C "$ROOT" --create --zstd --file - "${paths[@]}" |
   age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/state.age"
 size="$(du -h "$work/state.age" | cut -f1)"
 
+# The vault, when this server holds its original (KBC-198). The record of what was saved is
+# updated only after the upload: a failed day is saved again the next one.
+VAULT_RECORD="$ROOT/deploy/vault-backup.snar"
+vault_object=""
+if [ -f "$ROOT/vault/.server-owns-vault" ]; then
+  vault_kind=changes
+  if [ "$(date -u +%u)" = 7 ] || [ ! -f "$VAULT_RECORD" ]; then
+    vault_kind=whole
+  else
+    cp "$VAULT_RECORD" "$work/vault.snar"
+  fi
+  vault_object="vault/kb-chat-vault-$stamp-$vault_kind.tar.zst.age"
+  tar -C "$ROOT" --create --zstd --listed-incremental="$work/vault.snar" --file - vault |
+    age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/vault.age"
+  vault_size="$(du -h "$work/vault.age" | cut -f1)"
+fi
+
 if [ "$DRY_RUN" -eq 1 ]; then
   log "dry run: would upload $object ($size) to $BACKUP_BUCKET with:"
   printf '  %s\n' "${paths[@]}"
+  [ -n "$vault_object" ] && log "dry run: and $vault_object ($vault_size, $vault_kind)"
   exit 0
 fi
 
 "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
   --name "$object" --file "$work/state.age" --no-overwrite >/dev/null
 log "uploaded $object ($size)"
+if [ -n "$vault_object" ]; then
+  "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
+    --name "$vault_object" --file "$work/vault.age" --no-overwrite >/dev/null
+  install -m 0600 "$work/vault.snar" "$VAULT_RECORD"
+  log "uploaded $vault_object ($vault_size, $vault_kind)"
+fi
 
 date -u +"ok %Y-%m-%dT%H:%M:%SZ" >"$ROOT/deploy/backup-status"
 

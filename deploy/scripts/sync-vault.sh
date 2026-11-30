@@ -13,6 +13,11 @@
 #                      what the transcriber runs by itself after a publication (KBC-100).
 #                      Refused, with nothing sent, when the VM's install-index.sh has none
 #   --dry-run          list the changes, send nothing
+#   --final            the last sync ever (KBC-198, ADR 0042): maps go as they are (no check,
+#                      the server keeps them from now on), kb's work folders (_extract,
+#                      _convert, _duplicates, _tools) go too, and then the VM is made the
+#                      vault's original (server-owns-vault.sh): no sync is accepted after it.
+# Refused, with nothing sent, once the VM holds the original (vault/.server-owns-vault).
 # The collection map (ADR 0039, KBC-141 FR-3): every topic (and sub-topic) with a map/ folder runs
 # `kb-map check` first; when it fails, the paths kb-map owns in that topic (`kb-map paths`) are
 # held back, so production keeps its previous map, and the rest of the vault is sent. Before the
@@ -37,6 +42,7 @@ MAX_DELETE=200
 DRY_RUN=0
 WITH_MODELS=0
 HOT=0
+FINAL=0
 # How long the VM's side waits for a deploy to let go of its lock (KBC-100 BR-7, AC-14).
 LOCK_WAIT_S="${KB_CHAT_LOCK_WAIT_S:-600}"
 
@@ -52,7 +58,8 @@ while [ $# -gt 0 ]; do
     --with-models) WITH_MODELS=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --hot) HOT=1; shift ;;
-    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
+    --final) FINAL=1; shift ;;
+    -h | --help) sed -n '2,32p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -63,6 +70,17 @@ VAULT="${VAULT%/}"
 [ -f "$VAULT/kb.toml" ] || die "$VAULT is not a kb vault (no kb.toml)"
 topics="$(find "$VAULT" -mindepth 2 -maxdepth 2 -name topic.yaml -not -path '*/_*' | wc -l | tr -d ' ')"
 [ "$topics" -gt 0 ] || die "$VAULT has no topic (no */topic.yaml); refusing to sync an empty vault"
+
+# KBC-198 (ADR 0042): once the server holds the original, a sync would overwrite what it wrote.
+# Asked before anything else, and asked again by each run (the hold below re-runs this script).
+owns=0
+# shellcheck disable=SC2029 # the path is meant to expand here, on the Mac
+ssh "$HOST" test -e "$REMOTE_ROOT/vault/.server-owns-vault" || owns=$?
+case "$owns" in
+  0) die "the server holds the vault's original since the migration (KBC-198): nothing is synced from this Mac any more. To work on a copy here: deploy/scripts/pull-vault.sh --host $HOST" ;;
+  1) ;;
+  *) die "could not ask the VM whether it holds the vault's original (ssh exit $owns); nothing was sent" ;;
+esac
 
 # The collection map (KBC-141 FR-3): kb-map runs from this checkout unless KB_MAP says.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -140,6 +158,11 @@ hold_back() {
   done <<<"$owned"
 }
 for topic in ${MAP_TOPICS[@]+"${MAP_TOPICS[@]}"}; do
+  if [ "$FINAL" -eq 1 ]; then
+    # The server keeps this map from now on, with its own rounds: it goes as it is.
+    echo "sync-vault: --final: the map of $topic goes as it is"
+    continue
+  fi
   if grep -qxF "$topic" <<<"$MAP_BUSY"; then
     echo "sync-vault: the map of $topic is being written (its lock is taken); production keeps the previous one this round" >&2
     hold_back "$topic"
@@ -169,6 +192,10 @@ LOCKED=(--rsync-path="flock -w $LOCK_WAIT_S $REMOTE_ROOT/deploy/.lock rsync")
 APP_UID=10001
 MODELS_OWNER=(--rsync-path="sudo setpriv --reuid=$APP_UID --regid=$APP_UID --clear-groups rsync")
 VAULT_FILTERS=(--exclude='/_*/' --exclude='/.*' --exclude='/*.sh' --exclude='.DS_Store')
+if [ "$FINAL" -eq 1 ]; then
+  # kb's work folders go once, for the server's own reconversions; Whisper's models stay here.
+  VAULT_FILTERS=(--exclude='/_models/' --exclude='/.*' --exclude='/*.sh' --exclude='.DS_Store')
+fi
 # Excluded paths are neither sent nor deleted on the VM (no --delete-excluded): the old map stays.
 # The expansion guard keeps an empty list working under `set -u` in macOS's bash 3.2.
 VAULT_FILTERS+=(${MAP_EXCLUDES[@]+"${MAP_EXCLUDES[@]}"})
@@ -236,4 +263,9 @@ INSTALL=("$REMOTE_ROOT/deploy/scripts/install-index.sh")
 [ "$HOT" -eq 1 ] && INSTALL+=(--hot)
 # shellcheck disable=SC2029 # the path is meant to expand here, on the Mac
 ssh "$HOST" sudo "${INSTALL[@]}"
+if [ "$FINAL" -eq 1 ]; then
+  # shellcheck disable=SC2029 # the path is meant to expand here, on the Mac
+  ssh "$HOST" sudo "$REMOTE_ROOT/deploy/scripts/server-owns-vault.sh"
+  echo "sync-vault: the server holds the vault's original now; this Mac syncs no more"
+fi
 echo "sync-vault: done"
