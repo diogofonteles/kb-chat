@@ -8,6 +8,7 @@ export {
 export {
   DocIngestQueue,
   type DocIngestWork,
+  type DocLeaseScope,
   DOC_INGEST_MAX_ATTEMPTS,
   type DocIngestQueueDeps,
 } from './doc-ingest-queue.js';

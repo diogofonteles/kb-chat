@@ -566,6 +566,12 @@ export const MEDIA_JOB_KINDS = [
    * ADR 0040). Leased by a transcriber marked "Publica no acervo", like kb-publish.
    */
   'doc-ingest',
+  /**
+   * The sound of a recording link, or the entries of a list, sent from the app, downloaded by
+   * a paired transcriber when the server writes the vault (KBC-198, ADR 0042): the video sites
+   * refuse the server's address. The job itself is a doc-ingest job.
+   */
+  'link-audio',
 ] as const;
 export const mediaJobKindSchema = z.enum(MEDIA_JOB_KINDS);
 export type MediaJobKind = z.infer<typeof mediaJobKindSchema>;

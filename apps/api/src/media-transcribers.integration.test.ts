@@ -102,3 +102,83 @@ describe('TranscriberService (KBC-036)', () => {
     ).toThrow(/Unknown transcriber/);
   });
 });
+
+describe('The server writes the vault (KBC-198, ADR 0042)', () => {
+  const SERVER_TOKEN = 'the-vault-worker-token-of-32-chars-or-more';
+  const serverOf = (token = SERVER_TOKEN) =>
+    new TranscriberService({
+      store,
+      tokenKey: Buffer.alloc(32, 3),
+      vmToken: VM_TOKEN,
+      serverToken: token,
+      now: () => clock,
+    });
+
+  it('AC-1: saves the server transcriber, which publishes and only publishes, named by its token', () => {
+    const server = serverOf();
+    expect(server.ensureServer()).toMatchObject({
+      id: 'server-vault',
+      name: 'Servidor',
+      kinds: ['kb-publish'],
+    });
+    expect(server.identify(SERVER_TOKEN)).toEqual({
+      leaseName: 'transcriber:server-vault',
+      kinds: ['kb-publish'],
+    });
+    expect(server.serverOwnsVault).toBe(true);
+  });
+
+  it('AC-1: a new token replaces the old one, and the server is never saved twice', () => {
+    serverOf().ensureServer();
+    const next = serverOf(`${SERVER_TOKEN}-new`);
+    next.ensureServer();
+    expect(next.identify(SERVER_TOKEN)).toBeNull();
+    expect(next.identify(`${SERVER_TOKEN}-new`)?.leaseName).toBe(
+      'transcriber:server-vault',
+    );
+    expect(next.list().filter((one) => one.id === 'server-vault')).toHaveLength(
+      1,
+    );
+  });
+
+  it('AC-2: no paired transcriber keeps publishing once the server writes the vault', () => {
+    const { token, transcriber } = service.pair({
+      name: 'Mac',
+      pairedBy: 'owner',
+    });
+    const server = serverOf();
+    server.ensureServer();
+    expect(server.identify(token)?.kinds).toEqual(['transcribe']);
+    expect(() => server.setKinds(transcriber.id, ['kb-publish'])).toThrow(
+      expect.objectContaining({ code: 'MEDIA_CONFLICT' }),
+    );
+    expect(
+      server.setKinds(transcriber.id, ['transcribe', 'diarize']).kinds,
+    ).toEqual(['transcribe', 'diarize']);
+  });
+
+  it('AC-2: the screen neither changes nor revokes the server transcriber', () => {
+    const server = serverOf();
+    server.ensureServer();
+    expect(() => server.setKinds('server-vault', ['transcribe'])).toThrow(
+      expect.objectContaining({ code: 'MEDIA_CONFLICT' }),
+    );
+    expect(() => server.revoke('server-vault')).toThrow(
+      expect.objectContaining({ code: 'MEDIA_CONFLICT' }),
+    );
+  });
+
+  it('takes another name when a paired one is called Servidor', () => {
+    service.pair({ name: 'servidor', pairedBy: 'owner' });
+    expect(serverOf().ensureServer()?.name).toBe('Servidor (acervo)');
+  });
+
+  it('AC-4: without the token nothing changes: no server, and a Mac may publish', () => {
+    const { transcriber } = service.pair({ name: 'Mac', pairedBy: 'owner' });
+    expect(service.ensureServer()).toBeNull();
+    expect(service.serverOwnsVault).toBe(false);
+    expect(service.setKinds(transcriber.id, ['kb-publish']).kinds).toEqual([
+      'kb-publish',
+    ]);
+  });
+});

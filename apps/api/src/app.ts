@@ -771,7 +771,7 @@ async function registerWorker(app: FastifyInstance, wiring: WorkerWiring) {
 
 /** The queue as workers see it, with what cut and voice-profile jobs carry. */
 function workerService(
-  { store, files, trackItems: tracks }: MediaDeps,
+  { store, files, trackItems: tracks, serverToken }: MediaDeps,
   {
     voicePrints,
     groq,
@@ -796,6 +796,7 @@ function workerService(
     groqWaits: () => groq.waits(),
     kb: documents.kb,
     docs: docIngest,
+    serverOwnsVault: () => serverToken !== undefined,
   });
 }
 
@@ -1214,6 +1215,7 @@ function transcriberService(media: MediaDeps): TranscriberService {
     store: media.transcribers,
     tokenKey: media.tokenKey,
     vmToken: media.workerToken,
+    ...(media.serverToken && { serverToken: media.serverToken }),
   });
 }
 

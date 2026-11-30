@@ -64,3 +64,46 @@ describe('WorkerService: what goes first (KBC-184)', () => {
     expect(leaseJob).toHaveBeenCalledOnce();
   });
 });
+
+describe('WorkerService: the server writes the vault (KBC-198, ADR 0042)', () => {
+  /** A doc queue that says which scope each lease asked for. */
+  function scoped(serverOwnsVault: boolean) {
+    const asked: (string | undefined)[] = [];
+    const deps = {
+      store: { leaseJob: () => null, holdsLease: () => false },
+      docs: {
+        lease: (_worker: string, _topic?: string, scope?: string) => {
+          asked.push(scope);
+          return scope === 'links' || scope === undefined ? document : null;
+        },
+        isHeldBy: () => false,
+        isJob: () => false,
+      },
+      serverOwnsVault: () => serverOwnsVault,
+    } as unknown as WorkerServiceDeps;
+    return { service: new WorkerService(deps), asked };
+  }
+
+  it('AC-3: doc-ingest takes only documents and link-audio only links', () => {
+    const server = scoped(true);
+    expect(
+      server.service.lease({ worker: 'server', kinds: ['doc-ingest'] }),
+    ).toBeNull();
+    expect(
+      server.service.lease({ worker: 'mac', kinds: ['link-audio'] })?.kind,
+    ).toBe('doc-ingest');
+    // A document is looked for twice (first in its turn, then behind the media jobs).
+    expect(new Set(server.asked)).toEqual(new Set(['documents', 'links']));
+  });
+
+  it('AC-4: without the server one Mac takes every sent item, and link-audio asks nothing', () => {
+    const mac = scoped(false);
+    expect(
+      mac.service.lease({ worker: 'mac', kinds: ['doc-ingest'] })?.kind,
+    ).toBe('doc-ingest');
+    expect(
+      mac.service.lease({ worker: 'mac', kinds: ['link-audio'] }),
+    ).toBeNull();
+    expect(new Set(mac.asked)).toEqual(new Set([undefined]));
+  });
+});

@@ -428,3 +428,49 @@ describe('the upload as people see it', () => {
     ).toMatchObject({ state: 'failed', failure: 'conversion-failed' });
   });
 });
+
+describe('DocIngestQueue: what each lease may take (KBC-198, ADR 0042)', () => {
+  const ids = {
+    page: '33333333-3333-4333-8333-333333333333',
+    file: '44444444-4444-4444-8444-444444444444',
+    recording: '55555555-5555-4555-8555-555555555555',
+    list: '66666666-6666-4666-8666-666666666666',
+    accepted: '77777777-7777-4777-8777-777777777777',
+  };
+  const all = () => [
+    record({ id: ids.page }),
+    record({ id: ids.file, kind: 'file', url: null }),
+    record({ id: ids.recording, kind: 'recording' }),
+    record({ id: ids.list, kind: 'list' }),
+    record({
+      id: ids.accepted,
+      kind: 'recording',
+      refused: {
+        reason: 'off topic',
+        excerpt: '',
+        document: 'doc-1',
+        accepted: true,
+      } as unknown as DocumentUploadRecord['refused'],
+    }),
+  ];
+  const leased = (queue: DocIngestQueue, scope: 'documents' | 'links') => {
+    const got: string[] = [];
+    for (let job = queue.lease('w', undefined, scope); job;) {
+      got.push(job.id);
+      job = queue.lease('w', undefined, scope);
+    }
+    return got.sort();
+  };
+
+  it('AC-3: documents are pages, files and accepted refusals; links are recordings and lists', async () => {
+    const clock = { now: new Date('2026-11-16T12:00:00.000Z') };
+    const documents = await queueWith(all(), { clock });
+    expect(leased(documents.queue, 'documents')).toEqual(
+      [ids.page, ids.file, ids.accepted].sort(),
+    );
+    const links = await queueWith(all(), { clock });
+    expect(leased(links.queue, 'links')).toEqual(
+      [ids.recording, ids.list].sort(),
+    );
+  });
+});

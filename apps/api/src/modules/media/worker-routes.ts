@@ -165,7 +165,9 @@ function assertJobKind(
 ): void {
   const kind = input.service.kindOf(input.jobId);
   if (!kind) return;
-  const allowed = mayLease(identityOf(request), kind);
+  const identity = identityOf(request);
+  const allowed =
+    kind === 'doc-ingest' ? mayWorkDoc(identity) : mayLease(identity, kind);
   if (!allowed || (input.only && kind !== input.only)) throw notThisWorkers();
 }
 
@@ -175,12 +177,16 @@ function assertJobKind(
  */
 function mayLease(identity: WorkerIdentity, kind: MediaJobKind): boolean {
   if (identity.kinds.includes(kind)) return true;
-  return (
-    kind === 'doc-ingest' &&
-    identity.leaseName !== null &&
-    identity.kinds.includes('kb-publish')
-  );
+  if (identity.leaseName === null) return false;
+  if (kind === 'doc-ingest') return identity.kinds.includes('kb-publish');
+  // KBC-198: a transcriber downloads a recording link's sound for the server, which the
+  // video sites refuse (ADR 0042); the transcription that follows is its work anyway.
+  return kind === 'link-audio' && identity.kinds.includes('transcribe');
 }
+
+/** A sent item's job: the vault's writer works it, or a transcriber its link (KBC-198). */
+const mayWorkDoc = (identity: WorkerIdentity): boolean =>
+  mayLease(identity, 'doc-ingest') || mayLease(identity, 'link-audio');
 
 /** The routes below are the transcriber's only (ADR 0023): other tokens get 404. */
 function assertTranscriber(request: FastifyRequest): void {
@@ -324,8 +330,7 @@ const docRoutes = (service: WorkerService, queue: DocIngestWork) =>
     ownerOf,
     assertDocWorker: (request, jobId) => {
       const ours = service.kindOf(jobId) === 'doc-ingest';
-      if (!ours || !mayLease(identityOf(request), 'doc-ingest'))
-        throw notThisWorkers();
+      if (!ours || !mayWorkDoc(identityOf(request))) throw notThisWorkers();
     },
   });
 

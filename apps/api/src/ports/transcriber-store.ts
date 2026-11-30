@@ -45,6 +45,11 @@ export interface TranscriberStorePort {
     readonly id: string;
     readonly kinds: readonly MediaJobKind[];
   }): TranscriberRecord | null;
+  /**
+   * Saves this one under its id whatever was there (KBC-198: the server's own, from its
+   * token in the environment): name, kinds and token replaced, revoked no more.
+   */
+  ensure(transcriber: NewTranscriber): TranscriberRecord;
   /** Revokes it and gives its leased jobs back to the queue; false when unknown. */
   revoke(input: { readonly id: string; readonly now: Date }): boolean;
 }
