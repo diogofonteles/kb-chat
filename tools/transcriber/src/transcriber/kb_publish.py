@@ -109,6 +109,9 @@ class MapRun:
     pending: dict[str, str]
     output: str = ""
     spend_usd: float = 0.0
+    # The catch-up's spend (kb-map's own ceiling, CATCH_UP_MAX_USD): never booked on the job,
+    # its documents or an inclusion; only logged.
+    catch_up_usd: float = 0.0
 
 
 class MapPort(Protocol):
@@ -381,12 +384,17 @@ def map_run_of(docs: list[str], code: int, stdout: str, stderr: str) -> MapRun:
     if not isinstance(result, dict):
         return all_pending(docs, f"kb-map update exited {code}: {stderr.strip()[-300:]}")
     pending = {str(d): str(why) for d, why in (result.get("pending") or {}).items()}
-    spend = result.get("spent_usd")
+    caught = result.get("catch_up") if isinstance(result.get("catch_up"), dict) else {}
     return MapRun(
         pending,
         output=(stdout + stderr).strip()[-MAP_OUTPUT_CHARS:],
-        spend_usd=float(spend) if isinstance(spend, int | float) else 0.0,
+        spend_usd=_usd(result.get("spent_usd")),
+        catch_up_usd=_usd(caught.get("spent_usd")),
     )
+
+
+def _usd(value: object) -> float:
+    return float(value) if isinstance(value, int | float) else 0.0
 
 
 def kb_map_or_none(vault: Path, env: dict[str, str] | None = None) -> KbMapCli | None:
@@ -685,6 +693,9 @@ class KbPublisher:
             run = all_pending(docs, f"{type(err).__name__}: {err}")
         for doc, why in sorted(run.pending.items()):
             log.warning("pending in the map: %s/%s (%s)", topic, doc, why)
+        if run.catch_up_usd > 0:
+            log.info("map catch-up in %s: US$ %.4f (its own ceiling)", topic, run.catch_up_usd)
+        # Only the job's own documents: the catch-up never comes out of the job's budget.
         return max(0.0, run.spend_usd)
 
     def publish(self, job: dict) -> dict:

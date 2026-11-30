@@ -121,6 +121,12 @@ def test_the_update_answer_is_read_from_its_json():
     crashed = map_run_of(docs, 1, "", "Traceback: boom")
     assert set(crashed.pending) == set(docs)
     assert "exited 1" in crashed.pending["raw/media/a.md"]
+    # The catch-up pays from its own ceiling: only the job's own spend is booked.
+    caught = map_run_of(
+        docs, 0, '{"pending": {}, "spent_usd": 0.01, "catch_up": {"spent_usd": 0.04}}', ""
+    )
+    assert caught.spend_usd == pytest.approx(0.01)
+    assert caught.catch_up_usd == pytest.approx(0.04)
     garbled = map_run_of(docs, 0, "not json", "")
     assert set(garbled.pending) == set(docs)
 
