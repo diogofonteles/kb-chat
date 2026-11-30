@@ -112,6 +112,8 @@ class MapRun:
     # The catch-up's spend (kb-map's own ceiling, CATCH_UP_MAX_USD): never booked on the job,
     # its documents or an inclusion; only logged.
     catch_up_usd: float = 0.0
+    # Whether the map changed (a source mapped, removed, newly pending, a node compiled).
+    changed: bool = False
 
 
 class MapPort(Protocol):
@@ -352,6 +354,38 @@ class KbMapCli:
         for doc in docs:
             command += ["--doc", doc]
         return command
+
+    def _base(self) -> list[str]:
+        return [self.uv, "run", "--quiet", "--project", str(self.project), "kb-map"]
+
+    def behind(self, topic: str) -> bool:
+        """`kb-map behind`: whether the map needs a catch-up (no model call). Unknown → no."""
+        answer = self._json([*self._base(), "--vault", str(self.vault), "behind", topic])
+        return bool(answer and answer.get("behind"))
+
+    def catch_up(self, topic: str) -> MapRun:
+        """The idle worker's round (QA F-2): only the bounded catch-up, on its own ceiling."""
+        command = [*self._base(), "--vault", str(self.vault), "update", topic, "--json"]
+        command += ["--catch-up", "--lock-wait", str(MAP_LOCK_WAIT_S)]
+        answer = self._json(command) or {}
+        caught = answer.get("catch_up") if isinstance(answer.get("catch_up"), dict) else {}
+        changed = any(caught.get(key) for key in ("mapped", "removed", "nodes", "newly_pending"))
+        return MapRun({}, catch_up_usd=_usd(caught.get("spent_usd")), changed=bool(changed))
+
+    def _json(self, command: list[str]) -> dict | None:
+        try:
+            done = run_watched(command, cwd=self.vault, env={**os.environ, **self.env})
+        except StepStopped:
+            raise
+        except (StepEnded, OSError) as err:
+            log.warning("kb-map: %s", str(err)[-300:])
+            return None
+        lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
+        try:
+            answer = json.loads(lines[-1]) if lines else None
+        except json.JSONDecodeError:
+            return None
+        return answer if isinstance(answer, dict) else None
 
     def update(self, topic: str, docs: list[str], budget_usd: float) -> MapRun:
         try:

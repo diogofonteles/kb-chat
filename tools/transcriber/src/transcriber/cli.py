@@ -23,6 +23,8 @@ CONFIG_FILE = (
 # starts, so voices and voice prints never wait for a person (the owner, 2026-11-09).
 DEFAULT_EXTRAS = ("diarize", "voiceprint")
 SYNC_STATE_FILE = CONFIG_FILE.parent / "vault-sync.json"
+# When each collection map was last found current or given a round (KBC-142, QA F-2).
+UPKEEP_STATE_FILE = CONFIG_FILE.parent / "map-upkeep.json"
 # This checkout's sync script (tools/transcriber/src/transcriber → the repository's root).
 SYNC_SCRIPT = Path(__file__).resolve().parents[4] / "deploy" / "scripts" / "sync-vault.sh"
 
@@ -168,6 +170,7 @@ def run(args: argparse.Namespace) -> int:
     if args.poll:
         worker.poll_s = args.poll
     worker.sync = vault_sync_of(args, config, kb)
+    worker.upkeep = upkeep_of(publisher)
     return worker.run(once=args.once, exit_when_idle=args.exit_when_idle)
 
 
@@ -227,6 +230,19 @@ def docs_of(publisher, env: dict | None = None):
     yt_dlp = shutil.which("yt-dlp")
     recordings = YtDlp(yt_dlp, node_or_none()) if yt_dlp else None
     return DocIngester(publisher, kb_map, recordings)
+
+
+def upkeep_of(publisher, state_file: Path | None = None):
+    """The idle worker's map rounds (KBC-142, QA F-2): with kb-map on this Mac only."""
+    if publisher is None or getattr(publisher, "map", None) is None:
+        return None
+    from .map_upkeep import MapUpkeep
+
+    upkeep = MapUpkeep(
+        publisher.vault, publisher.map, state_file=state_file or profiled(UPKEEP_STATE_FILE)
+    )
+    upkeep.load()
+    return upkeep
 
 
 def vault_sync_of(args: argparse.Namespace, config: dict, kb, state_file: Path | None = None):
