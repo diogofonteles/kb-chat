@@ -252,14 +252,14 @@ Migração (uma vez, com a release do KBC-198 já em produção):
 ```bash
 # no Mac: as chaves do kb (Keychain do transcritor) vão para o .env da VM, pela entrada do ssh
 deploy/scripts/push-kb-keys.sh --host nova-alexandria
-# no Mac: o último envio (mapas como estão, mais _extract/_convert/_duplicates/_tools); no fim
-# ele roda server-owns-vault.sh na VM: dono 10001, pastas do worker, token, perfil `vault`,
-# marca vault/.server-owns-vault, e sobe API + worker
+# no Mac: o último envio (mapas como estão, mais _extract/_convert/_duplicates/_tools). Ele segura
+# a trava de publicação do cofre o tempo todo e recusa se um mapa estiver sendo escrito. No fim:
+# - na VM, roda server-owns-vault.sh: confere KB_CHAT_MEDIA=on e a release; guarda o .env em
+#   .env.before-vault; põe o dono 10001, as pastas do worker, o token e o perfil `vault`; sobe
+#   API + worker; só então grava a marca vault/.server-owns-vault (se algo falhar, o .env volta);
+# - no Mac, os perfis do transcritor que sincronizavam com esse host perdem "sync_host" e
+#   "vault_path": continuam transcrevendo e baixando links, sem publicar nem sincronizar
 deploy/scripts/sync-vault.sh --host nova-alexandria --hot --final
-# no Mac: o perfil da produção deixa de publicar e de sincronizar (fica só transcrevendo e
-# baixando links): saem "vault_path" e "sync_host" do config desse perfil
-F="$HOME/Library/Application Support/nova-alexandria-transcriber/config-producao.json"
-python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); [c.pop(k,None) for k in ("vault_path","sync_host")]; json.dump(c,open(p,"w"),indent=2)' "$F"
 ```
 
 - Na produção, Transcritores mostra **Servidor** com "Publica no acervo"; nenhum outro pode ter essa marca (409). Não dá para mudar nem revogar o Servidor pela tela: ele vem do `KB_CHAT_VAULT_WORKER_TOKEN` do `.env`.
@@ -275,6 +275,10 @@ sudo docker compose --env-file .env --env-file release.env exec vault-worker uv 
 - Pastas: `/srv/kb-chat/vault` (o original, do 10001), `/srv/kb-chat/qmd/work` (o índice de trabalho do worker; a API nunca o abre), `/srv/kb-chat/vault-worker` (estado, caches, modelos do Docling, arquivos de trabalho).
 - Chaves: `KB_WORKER_OPENROUTER_API_KEY` (obrigatória para publicar), `KB_WORKER_FIRECRAWL_API_KEY` e `KB_WORKER_JINA_API_KEY` (links), só no ambiente do worker. Trocar: rode `push-kb-keys.sh` de novo e depois `sudo docker compose … up -d vault-worker`.
 - Log: `sudo docker compose … logs -f vault-worker`.
+- **Voltar atrás** (o Mac volta a ser o original):
+  1. Traga ao Mac o que o servidor escreveu: `deploy/scripts/pull-vault.sh --host nova-alexandria --delete`.
+  2. Na VM: `sudo /srv/kb-chat/deploy/scripts/server-owns-vault.sh --undo`. Saem o token e o perfil `vault`, o worker para, a API sobe sem o token (o "Servidor" é revogado) e a marca sai.
+  3. Na produção, um master marca de novo um Mac como "Publica no acervo" e devolve `vault_path`/`sync_host` ao perfil dele.
 - Memória: worker até 4 GB e 1,5 CPU (`VAULT_WORKER_MEM_LIMIT`, `VAULT_WORKER_CPUS`); API até 6 GB (`API_MEM_LIMIT`).
 
 ## 8. Primeiro deploy
