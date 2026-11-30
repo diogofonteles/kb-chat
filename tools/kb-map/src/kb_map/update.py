@@ -416,6 +416,9 @@ class Updater:
                 # What was compiled before the stop is written; the rest waits for the next
                 # run (the check holds this collection's map back until then).
                 self.report.stopped = err
+        # Compiling may have split a node too large for one answer (KBC-197): the tree on disk
+        # is the one to roll back from, never the one loaded before.
+        tree = Tree.load(self.layout)
         if report is not None and report.review:
             self._undo_new(tree, list(report.review))
         if report is not None and report.unavailable:

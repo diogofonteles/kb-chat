@@ -1,0 +1,355 @@
+"""KBC-197: a node too large for one dossier answer splits itself, or is compiled in parts, with no
+person and no run that pays for it again and again."""
+
+import pytest
+
+from conftest import TOPIC, write_doc
+from corpus import ML, build_corpus, build_tree, extract_all
+from fakes import Model
+from kb_map import cli, dossier
+from kb_map.backfill import Backfill, BackfillState
+from kb_map.check import run_check
+from kb_map.commands import _common
+from kb_map.dossier import compile_dossiers
+from kb_map.layout import MapLayout, ReviewQueue, read_json
+from kb_map.providers import BudgetExceeded, Ledger, Reply
+from kb_map.status import MAX_ATTEMPTS
+from kb_map.tree import MAX_SIZE, Tree, TreeBuilder, apply_corrections
+
+CHILDREN = {"Pêndulo", "Fluxo e refluxo"}
+# What fits in one answer in these tests: Ritmo's 12 sections do not, half of them do.
+FITS = 8
+
+
+@pytest.fixture
+def model(monkeypatch):
+    scripted = Model()
+    scripted.fake = scripted.provider(usd_per_call=0.001)
+    monkeypatch.setattr(_common, "provider_factory", lambda args, vault: scripted.fake)
+    return scripted
+
+
+def _ritmo_chapters(count: int, first: int = 0) -> str:
+    chapters = []
+    for n in range(first, first + count):
+        teaching = "o pêndulo do ritmo oscila" if n % 2 else "o fluxo e refluxo do ritmo"
+        chapters.append(f"# Ritmo extra {n}\n\nNesta parte, {teaching}.\n")
+    return "\n".join(chapters)
+
+
+def _by_teaching(model: Model) -> None:
+    """From now on a split of Ritmo groups its sections by what they teach."""
+    model.refine_key = lambda text: "pendulo" if "pêndulo" in text else "fluxo"
+    model.refine_names = {
+        "pendulo": ("Pêndulo", ["pêndulo"]),
+        "fluxo": ("Fluxo e refluxo", ["fluxo e refluxo"]),
+    }
+
+
+def _tree_with_ritmo(vault, model: Model, extra: int = 9, **sizes):
+    """The corpus with Ritmo holding 3 + `extra` sections, under Sete Princípios."""
+    topic = build_corpus(vault, with_recipe=False)
+    write_doc(vault, "raw/articles/ritmo-extra.md", _ritmo_chapters(extra), title="Mais", **ML)
+    extract_all(topic, model)
+    build_tree(topic, model, **sizes)
+    layout = MapLayout(topic)
+    assert len(Tree.load(layout).confirmed("ritmo")) == 3 + extra
+    return topic, layout
+
+
+def _compile(layout, model, ledger=None, **kwargs):
+    queue = ReviewQueue(layout)
+    provider = model.provider()
+    report = compile_dossiers(layout, ledger or Ledger(provider), queue, **kwargs)
+    queue.save()
+    return report, provider
+
+
+def _update(vault, *args):
+    return cli.main(["--vault", str(vault), "update", TOPIC, *args])
+
+
+def _problems_of(topic, *nodes: str) -> list:
+    """The check's problems about these nodes (a test that compiles only them)."""
+    return [p for p in run_check(topic) if p.subject in nodes]
+
+
+def _always_cut(model: Model, subject: str) -> None:
+    real = model.fake.handlers["dossier"]
+
+    def handler(request):
+        if request.payload["subject"]["name"] == subject:
+            return Reply(text='{"aspects": [', usd=0.0, model="fake-model", truncated=True)
+        return real(request)
+
+    model.fake.handlers["dossier"] = handler
+
+
+# ---- AC-1: a cut dossier splits its node -----------------------------------------------------
+
+
+def test_a_dossier_cut_at_max_tokens_splits_its_node_and_compiles_the_children(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+
+    report, provider = _compile(layout, model)
+
+    tree = Tree.load(layout)
+    kids = {child.id: child.name for child in tree.children("ritmo")}
+    assert set(kids.values()) == CHILDREN
+    assert sorted(report.split["ritmo"]) == sorted(kids)
+    assert report.review == [] and report.parts == []
+    for kid in kids:
+        assert read_json(layout.dossier_file(kid))["sections"] == tree.confirmed(kid)
+    assert read_json(layout.dossier_file("ritmo"))["sections"] == tree.confirmed("ritmo") == []
+    ritmo_calls = [
+        (c.task, c.max_tokens)
+        for c in provider.calls
+        if c.task == "refine" or c.payload.get("subject", {}).get("name") == "Ritmo"
+    ]
+    assert ritmo_calls[:3] == [("dossier", 16000), ("dossier", 32000), ("refine", 12000)]
+    assert ReviewQueue(layout).items("dossier") == []
+    assert run_check(topic) == []
+
+
+def test_the_split_keeps_its_ids_on_the_next_tree_build(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    _compile(layout, model)
+    before = {n.id: n.parent for n in Tree.load(layout).nodes.values()}
+
+    build_tree(topic, model)
+
+    assert {n.id: n.parent for n in Tree.load(layout).nodes.values()} == before
+
+
+def test_the_update_splits_a_node_whose_dossier_is_cut(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+
+    assert _update(vault, "--doc", doc, "--catch-up", "--json") == 0
+
+    tree = Tree.load(layout)
+    assert {child.name for child in tree.children("ritmo")} == CHILDREN
+    assert doc not in read_json(layout.status_file)["pending"]
+    assert any(key.startswith(doc) for key in tree.assignments)
+    assert run_check(topic) == []
+
+
+def test_a_split_survives_another_nodes_failure_in_the_same_update(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    _always_cut(model, "Polaridade")
+    grows = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+    fails = write_doc(
+        vault, "raw/articles/polaridade-nova.md", "# Polos\n\nA polaridade une.\n", title="P", **ML
+    )
+
+    assert _update(vault, "--doc", grows, "--doc", fails, "--json") == 0
+
+    tree = Tree.load(layout)
+    assert {child.name for child in tree.children("ritmo")} == CHILDREN
+    pending = read_json(layout.status_file)["pending"]
+    assert grows not in pending and fails in pending
+    assert run_check(topic) == []
+
+
+def test_the_backfill_splits_a_node_whose_dossier_is_cut(vault, model):
+    topic = build_corpus(vault, with_recipe=False)
+    write_doc(vault, "raw/articles/ritmo-extra.md", _ritmo_chapters(9), title="Mais", **ML)
+    state = BackfillState.load(MapLayout(topic))
+    state.data["pilot"] = {"docs": [], "finished_at": "x", "approved_at": "2026-11-30"}
+    state.save()
+    real_refine = model.fake.handlers["refine"]
+
+    def refine(request):
+        # The first split (the root) by subject; the split of a cut Ritmo by its teaching.
+        if request.payload["subject"]["name"] == "Ritmo":
+            _by_teaching(model)
+        return real_refine(request)
+
+    model.fake.handlers["refine"] = refine
+    model.cut_above = {"dossier": FITS}
+
+    code = Backfill(topic, Ledger(model.fake), say=lambda _line: None).run(
+        pilot=False, subject=None
+    )
+
+    assert code == 0
+    assert {c.name for c in Tree.load(MapLayout(topic)).children("ritmo")} == CHILDREN
+    assert run_check(topic) == []
+
+
+# ---- AC-2: the limit, and growth past it on update -------------------------------------------
+
+
+def test_the_default_max_size_is_what_one_dossier_answer_holds(vault):
+    topic = build_corpus(vault, with_recipe=False)
+    layout = MapLayout(topic)
+    builder = TreeBuilder(topic, Ledger(Model().provider()), ReviewQueue(layout))
+
+    assert MAX_SIZE == 100
+    assert builder.max_size == MAX_SIZE
+    assert dossier.PART_SIZE == MAX_SIZE
+
+
+def test_an_update_that_grows_a_node_past_the_limit_splits_it(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model, extra=MAX_SIZE - 3)
+    _compile(layout, model)
+    assert Tree.load(layout).children("ritmo") == []
+    _by_teaching(model)
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(2, 500), title="N", **ML)
+
+    assert _update(vault, "--doc", doc, "--json") == 0
+
+    tree = Tree.load(layout)
+    assert {child.name for child in tree.children("ritmo")} == CHILDREN
+    assert all(len(tree.confirmed(n)) <= MAX_SIZE for n in tree.nodes)
+    assert doc not in read_json(layout.status_file)["pending"]
+    assert run_check(topic) == []
+
+
+def test_an_update_never_splits_a_node_it_did_not_touch(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model, extra=MAX_SIZE, max_size=300)
+    _compile(layout, model)
+    _by_teaching(model)
+    doc = write_doc(
+        vault, "raw/articles/polaridade-nova.md", "# Polos\n\nA polaridade une.\n", title="P", **ML
+    )
+    model.fake.calls.clear()
+
+    assert _update(vault, "--doc", doc, "--json") == 0
+
+    assert "refine" not in model.fake.tasks()  # not at this job's expense
+    assert Tree.load(layout).children("ritmo") == []
+    assert run_check(topic) == []
+
+
+def test_a_node_the_owner_pinned_is_never_split_by_the_tree(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model, max_size=300)
+    apply_corrections(topic, [{"pin": "ritmo"}])
+    _by_teaching(model)
+
+    build_tree(topic, model, max_size=FITS)
+
+    assert Tree.load(layout).children("ritmo") == []
+
+
+# ---- AC-3: a node that cannot be split --------------------------------------------------------
+
+
+def test_a_pinned_node_too_large_is_compiled_in_parts_once(vault, monkeypatch):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    apply_corrections(topic, [{"pin": "ritmo"}])
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    monkeypatch.setattr(dossier, "PART_SIZE", 6)
+
+    report, provider = _compile(layout, model, only="ritmo")
+
+    assert report.split == {} and report.parts == ["ritmo"]
+    assert "refine" not in provider.tasks()
+    compiled = read_json(layout.dossier_file("ritmo"))
+    assert compiled["parts"] == 2
+    assert compiled["sections"] == Tree.load(layout).confirmed("ritmo")
+    assert _problems_of(topic, "ritmo") == []
+
+    again, provider = _compile(layout, model, only="ritmo", force=True)
+
+    # The sidecar remembers: straight to parts, no cut answer paid for again.
+    assert [len(c.payload["sections"]) for c in provider.calls] == [6, 6]
+    assert again.written == ["ritmo"]
+
+
+def test_a_node_with_too_few_sections_to_split_is_halved_into_parts(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    model.cut_above = {"dossier": 2}  # Polaridade's 3 sections do not fit; 2 do
+
+    report, provider = _compile(layout, model, only="polaridade")
+
+    assert report.parts == ["polaridade"] and report.review == []
+    sizes = [len(c.payload["sections"]) for c in provider.calls if c.task == "dossier"]
+    assert sizes == [3, 3, 3, 3, 1, 2]  # whole twice, the one part twice, then its halves
+    assert read_json(layout.dossier_file("polaridade"))["parts"] == 2
+    assert _problems_of(topic, "polaridade") == []
+
+
+def test_a_single_section_cut_goes_to_review_without_looping(vault):
+    model = Model()
+    _topic, layout = _tree_with_ritmo(vault, model)
+    model.cut_above = {"dossier": 0}  # not even one section fits
+
+    report, provider = _compile(layout, model, only="polaridade")
+
+    assert report.review == ["polaridade"]
+    assert len(provider.calls) <= 10
+    assert not layout.dossier_file("polaridade").exists()
+    reason = ReviewQueue(layout).items("dossier")[0]["reason"]
+    assert "one section alone does not fit" in reason
+
+
+def test_a_node_that_never_fits_stops_being_paid_for_after_its_attempts(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    doc = write_doc(
+        vault, "raw/articles/polaridade-nova.md", "# Polos\n\nA polaridade une.\n", title="P", **ML
+    )
+    _always_cut(model, "Polaridade")
+    assert _update(vault, "--doc", doc, "--json") == 0  # the job
+    for _ in range(MAX_ATTEMPTS - 1):
+        assert _update(vault, "--catch-up", "--json") == 0  # the next jobs' catch-up
+    assert read_json(layout.status_file)["pending"][doc]["attempts"] == MAX_ATTEMPTS
+    model.fake.calls.clear()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    assert model.fake.calls == []
+    assert run_check(topic) == []
+
+
+# ---- a stop while splitting ------------------------------------------------------------------
+
+
+def test_a_budget_stop_while_splitting_leaves_the_node_for_the_next_run(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    provider = model.provider()
+
+    with pytest.raises(BudgetExceeded):
+        _compile(layout, model, ledger=Ledger(provider, max_calls=2), only="ritmo")
+
+    assert provider.tasks() == ["dossier", "dossier"]
+    assert ReviewQueue(layout).items("dossier") == []
+    assert not layout.dossier_file("ritmo").exists()
+
+    report, _ = _compile(layout, model, only="ritmo")
+
+    assert set(report.split) == {"ritmo"}
+    assert _problems_of(topic, "ritmo", *report.split["ritmo"]) == []
+
+
+def test_the_dossier_command_says_what_it_split(vault, model, capsys):
+    topic, _layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+
+    code = cli.main(["--vault", str(vault), "dossier", TOPIC])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "split    ritmo (too large for one answer) into " in out
+    assert run_check(topic) == []

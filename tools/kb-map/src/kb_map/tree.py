@@ -6,8 +6,9 @@
   one root that is the collection itself (`origin: collection`, its id the slug of its
   title): every section is placed in it by code, and the first split names the subjects
   below it, so such a collection still gets a whole map.
-- A node holds 3 to 300 sections (BR-2): a larger node is split, a smaller one merged into its
-  largest sibling, unless the owner pinned it.
+- A node holds 3 to `MAX_SIZE` sections (BR-2): a larger node is split, a smaller one merged
+  into its largest sibling, unless the owner pinned it. A node whose dossier is cut at the
+  model's answer limit is split too, on the spot (`split_nodes`, KBC-197).
 - Every `ok` section is in at least one leaf, or `review` (a-revisar) on the nearest node, with
   a new-node proposal in the review queue (BR-1).
 - Ids are stable: a group the model proposes again is matched to the node it became (by every
@@ -36,7 +37,9 @@ from .textutil import contains_folded, fold, slugify
 from .vault import Topic, split_frontmatter
 
 MIN_SIZE = 3
-MAX_SIZE = 300
+# The most sections per node: what one dossier answer holds (KBC-197, measured on UDV with
+# kb.toml's deepseek-v4-flash: 100 fit in 32000 tokens, 300 were cut).
+MAX_SIZE = 100
 ASSIGN_BATCH = 40
 REFINE_SAMPLE = 600
 MAX_DEPTH = 5
@@ -592,7 +595,7 @@ class TreeBuilder:
             is_root = self.tree.nodes[node_id].parent is None
             first_split = not kids and is_root and len(members) >= 2 * self.min_size
             if self.tree.depth(node_id) < MAX_DEPTH and (
-                len(members) > self.max_size or first_split
+                self._grew_past_limit(node_id, members) or first_split
             ):
                 self._split(node_id, members)
             elif kids and members:
@@ -600,7 +603,45 @@ class TreeBuilder:
                 self._assign(members, [k.id for k in kids], fallback=node_id)
             work.extend(child.id for child in self.tree.children(node_id))
 
-    def _split(self, node_id: str, members: list[str]) -> None:
+    def _grew_past_limit(self, node_id: str, members: list[str]) -> bool:
+        """Over `max_size`, not pinned by the owner, and, in an update, holding some of its own
+        sections: a node the update never touched is not split at the job's expense."""
+        if len(members) <= self.max_size or node_id in self.edits.pinned:
+            return False
+        return self.only is None or not self.only.isdisjoint(members)
+
+    def splittable(self, node_id: str) -> bool:
+        """Whether a node may be split by itself: not pinned by the owner, above `MAX_DEPTH`,
+        and with sections enough for two children of the minimum size."""
+        return (
+            node_id in self.tree.nodes
+            and node_id not in self.edits.pinned
+            and self.tree.depth(node_id) < MAX_DEPTH
+            and len(self.tree.confirmed(node_id)) >= 2 * self.min_size
+        )
+
+    def split_nodes(self, node_ids: Iterable[str]) -> dict[str, list[str]]:
+        """Splits the nodes whose dossier did not fit in the model's answer (KBC-197), whatever
+        their size, aiming at half of each node's sections per child. Returns each node that
+        lost sections to its children, with its children now. The tree is saved, also when a
+        usage limit or the budget stops it halfway (every section is still placed)."""
+        self.sections = load_sections(self.layout)
+        done: dict[str, list[str]] = {}
+        try:
+            for node_id in node_ids:
+                if not self.splittable(node_id):
+                    continue
+                members = self.tree.confirmed(node_id)
+                most = max(self.min_size, min(self.max_size, len(members) // 2))
+                self._split(node_id, members, most=most)
+                if node_id in self.tree.nodes and len(self.tree.confirmed(node_id)) < len(members):
+                    done[node_id] = [child.id for child in self.tree.children(node_id)]
+        finally:
+            self._filter_synonyms([kid for kids in done.values() for kid in kids])
+            self.tree.save(self.layout)
+        return done
+
+    def _split(self, node_id: str, members: list[str], most: int | None = None) -> None:
         node = self.tree.nodes[node_id]
         sample = members
         if len(members) > REFINE_SAMPLE:
@@ -613,7 +654,7 @@ class TreeBuilder:
             },
             "existing_children": [child.name for child in self.tree.children(node_id)],
             "min": self.min_size,
-            "max": self.max_size,
+            "max": most or self.max_size,
             "sections": [self.sections[key].brief() for key in sample],
         }
         reply = self._ask_refine(payload)
@@ -730,8 +771,9 @@ class TreeBuilder:
         encoded = self._bodies[ref.doc]
         return encoded[ref.start * 2 : ref.end * 2].decode("utf-16-le", errors="ignore")
 
-    def _filter_synonyms(self) -> None:
-        for node in self.tree.nodes.values():
+    def _filter_synonyms(self, node_ids: Iterable[str] | None = None) -> None:
+        chosen = self.tree.nodes if node_ids is None else set(node_ids)
+        for node in (n for n in self.tree.nodes.values() if n.id in chosen):
             keys = sorted(self.tree.total(node.id))
             kept = []
             for synonym in dict.fromkeys(s.strip() for s in node.synonyms if s.strip()):
