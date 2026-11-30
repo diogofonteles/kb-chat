@@ -1100,3 +1100,25 @@ def test_behind_leaves_out_a_source_that_gave_up(vault, model, capsys):
     assert cli.main(["--vault", str(vault), "behind", TOPIC]) == 0
     answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert answer["retryable"] == 0
+
+
+def test_the_leftovers_of_a_backfill_by_group_are_behind_for_the_idle_worker(vault, model, capsys):
+    """QA U-2, the owner's decision: the idle worker goes on mapping what a backfill by group
+    (or a stopped one) left, 20 sources a round within the catch-up's ceilings."""
+    from kb_map.status import MapStatus
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    layout = MapLayout(topic)
+    status = MapStatus.load(layout)
+    status.mark_pending(
+        topic.documents()[0],
+        "o backfill mapeou primeiro o grupo mestre-laercio; esta fonte espera a próxima execução",
+    )
+    status.save(topic)
+    capsys.readouterr()
+
+    assert cli.main(["--vault", str(vault), "behind", TOPIC]) == 0
+
+    answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert answer["behind"] is True and answer["retryable"] == 1
