@@ -339,6 +339,9 @@ class BuildReport:
     splits: int = 0
     merges: int = 0
     nodes: int = 0
+    # Placement batches the model never answered (every retry failed): a retry that answered
+    # is not a failure.
+    failed_calls: int = 0
 
 
 class TreeBuilder:
@@ -491,6 +494,7 @@ class TreeBuilder:
     def _ask_assign(self, batch: list[str], candidates: list[str]) -> dict[str, dict[str, Any]]:
         answers: dict[str, dict[str, Any]] = {}
         missing = list(batch)
+        errors = 0
         for _attempt in range(2):
             payload = {
                 "subjects": self._catalog(candidates),
@@ -503,6 +507,7 @@ class TreeBuilder:
             except UsageLimit:
                 raise
             except ProviderError:
+                errors += 1
                 continue
             for item in reply.get("assignments") or []:
                 if isinstance(item, dict) and item.get("key") in missing:
@@ -510,6 +515,8 @@ class TreeBuilder:
             missing = [key for key in missing if key not in answers]
             if not missing:
                 break
+        if errors == 2:
+            self.report.failed_calls += 1
         return answers
 
     def _unplaced(self, key: str, closest: str | None, proposal: dict[str, Any] | None) -> None:

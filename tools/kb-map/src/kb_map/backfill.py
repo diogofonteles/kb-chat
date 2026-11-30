@@ -34,6 +34,7 @@ from .status import MapStatus
 from .textutil import fold
 from .titles import page_titles
 from .tree import Tree, TreeBuilder
+from .update import REASON_BUILDING
 from .vault import Topic
 
 PILOT_DOCS = 50
@@ -367,8 +368,22 @@ class Backfill:
             _pages, entities = compile_entities(self.layout, refs, tree, titles)
             write_affects(self.layout, refs, titles, entities)
             write_index(self.layout, tree, titles, refs, self.queue)
-            MapStatus.load(self.layout).save(self.topic)
+            status = MapStatus.load(self.layout)
+            # What waited for this backfill (a job's source while there was no tree) and is now
+            # cut and placed is mapped, in the pilot as in the whole run.
+            placed = set(tree.assignments)
+            for doc, entry in list(status.pending.items()):
+                if entry.get("reason") == REASON_BUILDING and self._placed(doc, placed):
+                    status.resolve(doc)
+            status.save(self.topic)
             return run_check(self.topic)
+
+    def _placed(self, doc: str, placed: set[str]) -> bool:
+        if doc not in set(self.topic.documents()) or not is_mapped(self.layout, self.topic, doc):
+            return False
+        data = load_document_sections(self.layout, doc) or {}
+        ok = {f"{doc}#{s['id']}" for s in data.get("sections", []) if s.get("status") == STATUS_OK}
+        return ok <= placed
 
     # ---- pauses ----------------------------------------------------------------------------
 

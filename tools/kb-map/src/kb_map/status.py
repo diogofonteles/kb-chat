@@ -30,6 +30,8 @@ MAX_ATTEMPTS = 3
 class MapStatus:
     layout: MapLayout
     pending: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Resolved in this run: a failure later in the same run keeps counting its attempts.
+    _resolved: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
 
     @staticmethod
     def load(layout: MapLayout) -> "MapStatus":
@@ -39,7 +41,7 @@ class MapStatus:
 
     def mark_pending(self, doc: str, reason: str, failed_on: str | None = None) -> None:
         """`failed_on`: the body hash of a content that failed by itself (counted)."""
-        before = self.pending.get(doc) or {}
+        before = self.pending.get(doc) or self._resolved.get(doc) or {}
         entry: dict[str, Any] = {
             "reason": " ".join(reason.split())[:300],
             "since": before.get("since") or now(),
@@ -61,7 +63,9 @@ class MapStatus:
         )
 
     def resolve(self, doc: str) -> None:
-        self.pending.pop(doc, None)
+        entry = self.pending.pop(doc, None)
+        if entry is not None:
+            self._resolved[doc] = entry
 
     def is_pending(self, doc: str) -> bool:
         return doc in self.pending

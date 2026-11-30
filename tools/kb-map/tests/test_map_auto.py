@@ -76,12 +76,15 @@ def _without_concepts(vault):
 
 def test_a_collection_without_concepts_gets_a_whole_map_from_its_first_update(vault, model, capsys):
     topic = _without_concepts(vault)
+    first, *others = topic.documents()
 
-    assert _update(vault, "--catch-up", "--json") == 0
+    # As a job does it: its own source, then the catch-up (a small collection is built whole).
+    assert _update(vault, "--doc", first, "--catch-up", "--json") == 0
 
     result = _json(capsys)
-    assert sorted(result["mapped"]) == topic.documents()
-    assert result["pending"] == {}
+    assert result["mapped"] == [first]
+    assert sorted(result["catch_up"]["mapped"]) == others
+    assert result["pending"] == {} and result["catch_up"]["pending"] == {}
     layout = MapLayout(topic)
     tree = Tree.load(layout)
     roots = tree.roots()
@@ -140,7 +143,9 @@ def test_catch_up_maps_what_an_earlier_run_never_recorded_after_the_named_source
 
     assert _update(vault, "--doc", named, "--catch-up", "--json") == 0
 
-    assert set(_json(capsys)["mapped"]) == {named, missed}
+    result = _json(capsys)
+    assert result["mapped"] == [named]
+    assert result["catch_up"]["mapped"] == [missed]
     asked = [c.payload["document"]["id"] for c in model.fake.calls if c.task == "sections"]
     assert asked == [named, missed]
     assert run_check(topic) == []
@@ -216,7 +221,8 @@ def test_a_source_that_keeps_failing_is_left_alone_until_it_changes_or_is_named(
 
     assert _update(vault, "--catch-up", "--json") == 0
     assert len(_sections_asked(model, bad)) == tried  # not again by itself
-    assert bad in _json(capsys)["pending"]
+    assert bad not in _json(capsys)["catch_up"]["pending"]
+    assert bad in read_json(MapLayout(topic).status_file)["pending"]
 
     assert _update(vault, "--doc", bad, "--json") == 0
     assert len(_sections_asked(model, bad)) > tried  # named, it is tried
@@ -224,7 +230,7 @@ def test_a_source_that_keeps_failing_is_left_alone_until_it_changes_or_is_named(
     write_doc(vault, bad, POLARIDADE + "\nMais um parágrafo.\n", title="O Caibalion", **OTHER)
     monkeypatch.setattr(_common, "provider_factory", lambda args, vault: model.fake)
     assert _update(vault, "--catch-up", "--json") == 0
-    assert bad in _json(capsys)["mapped"]  # a new content: tried and mapped
+    assert bad in _json(capsys)["catch_up"]["mapped"]  # a new content: tried and mapped
 
 
 def test_a_file_with_bytes_that_are_not_utf8_never_stops_the_update(vault, model, capsys):
@@ -323,12 +329,203 @@ def test_what_waited_for_the_backfill_is_mapped_when_it_ends(vault, model, capsy
     state = BackfillState.load(layout)
     state.data["pilot"] = {"docs": [], "finished_at": "x", "approved_at": "2026-11-29"}
     state.save()
-    assert _update(vault, "--catch-up", "--json") == 0  # the transcriber, mid-backfill
-    assert set(_json(capsys)["pending"]) == set(topic.documents())
+    doc = "raw/articles/ritmo-ml.md"
+    model.fake.calls.clear()
+    # The transcriber, mid-backfill: its own source waits, the catch-up touches nothing.
+    assert _update(vault, "--doc", doc, "--catch-up", "--json") == 0
+    result = _json(capsys)
+    assert "backfill" in result["pending"][doc]
+    assert result["catch_up"]["skipped"] and result["catch_up"]["pending"] == {}
+    assert model.fake.calls == []
 
     Backfill(topic, Ledger(model.provider()), say=lambda _line: None).run(pilot=False, subject=None)
 
     status = read_json(layout.status_file)
     assert status["pending"] == {}
     assert set(status["mapped"]) == set(topic.documents())
+    assert run_check(topic) == []
+
+
+def test_the_pilot_never_leaves_a_source_it_mapped_pending(vault, model, capsys):
+    topic = build_corpus(vault, with_recipe=False)
+    layout = MapLayout(topic)
+    doc = "raw/articles/ritmo-ml.md"
+    # The pilot has cut this source and has no tree yet when a job asks for it.
+    BackfillState.load(layout).save()
+    from kb_map.extract import extract_document
+    from kb_map.layout import ReviewQueue
+
+    extract_document(topic, Ledger(model.provider()), ReviewQueue(layout), doc)
+    assert _update(vault, "--doc", doc, "--json") == 0
+    assert doc not in _json(capsys)["pending"]  # already cut: not marked
+    other = "raw/articles/polaridade.md"
+    assert _update(vault, "--doc", other, "--json") == 0
+    assert "backfill" in _json(capsys)["pending"][other]
+
+    Backfill(topic, Ledger(model.provider()), say=lambda _line: None).run(
+        pilot=True, subject=None, pilot_docs=3
+    )
+
+    status = read_json(layout.status_file)
+    assert other not in status["pending"]  # the pilot mapped it: no longer pending
+    assert set(status["mapped"]) == set(topic.documents())
+
+
+# ---- the review's round 1: what a job pays, and for how long ------------------------------------
+
+
+def _many(vault, count, start=0):
+    return [
+        write_doc(
+            vault,
+            f"raw/articles/extra-{n:02d}.md",
+            f"# Extra {n}\n\nO ritmo e o pêndulo, parte {n}.\n",
+            title=f"Extra {n}",
+            **ML,
+        )
+        for n in range(start, start + count)
+    ]
+
+
+def test_a_retry_that_answers_is_no_failure_of_the_tree(vault, model, capsys):
+    build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    calls = {"n": 0}
+    real = model.assign
+
+    def once_down(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            from kb_map.providers import ProviderError
+
+            raise ProviderError("OpenRouter answered HTTP 502")
+        return real(request)
+
+    model.fake.handlers["assign"] = once_down
+    capsys.readouterr()
+
+    assert _update(vault, "--doc", doc, "--json") == 0
+
+    result = _json(capsys)
+    assert result["mapped"] == [doc] and result["pending"] == {}
+
+
+@pytest.mark.parametrize("task", ["assign", "dossier"])
+def test_a_source_whose_placement_or_dossier_keeps_failing_stops_being_paid_for(
+    vault, model, capsys, task
+):
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+
+    def down(_request):
+        from kb_map.providers import ProviderError
+
+        raise ProviderError("OpenRouter could not be reached")
+
+    model.fake.handlers[task] = down
+    assert _update(vault, "--doc", doc, "--json") == 0  # the job
+    for _ in range(MAX_ATTEMPTS - 1):
+        assert _update(vault, "--catch-up", "--json") == 0  # the next jobs' catch-up
+    status = read_json(MapLayout(topic).status_file)["pending"][doc]
+    assert status["attempts"] == MAX_ATTEMPTS
+    model.fake.calls.clear()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    assert model.fake.calls == []  # never paid for again by itself
+    assert run_check(topic) == []
+
+
+def test_the_catch_up_takes_a_few_sources_per_job_and_leaves_the_rest_untouched(
+    vault, model, capsys
+):
+    from kb_map.update import CATCH_UP_MAX_DOCS
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    extra = _many(vault, CATCH_UP_MAX_DOCS + 5)
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    caught = _json(capsys)["catch_up"]
+    assert len(caught["mapped"]) == CATCH_UP_MAX_DOCS
+    status = read_json(MapLayout(topic).status_file)
+    assert not set(extra) & set(status["pending"])  # the rest is untouched, not marked
+    assert _update(vault, "--catch-up", "--json") == 0
+    assert len(_json(capsys)["catch_up"]["mapped"]) == 5
+
+
+def test_the_catch_up_starts_nothing_once_its_time_is_over(vault, model):
+    from kb_map.update import run_catch_up
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    _many(vault, 3)
+    model.fake.calls.clear()
+
+    report = run_catch_up(topic, Ledger(model.fake), seconds=0)
+
+    assert model.fake.calls == []
+    assert report.mapped == [] and report.pending == {}
+
+
+def test_a_large_collection_without_a_map_is_never_built_by_a_job(vault, model, capsys):
+    from kb_map.update import BOOTSTRAP_MAX_SOURCES, REASON_AWAITS_BACKFILL
+
+    _without_concepts(vault)
+    extra = _many(vault, BOOTSTRAP_MAX_SOURCES)
+    doc = extra[0]
+    model.fake.calls.clear()
+
+    assert _update(vault, "--doc", doc, "--catch-up", "--json") == 0
+    assert _update(vault, "--doc", doc, "--catch-up", "--json") == 0  # the next job
+
+    result = _json(capsys)
+    assert result["pending"] == {doc: REASON_AWAITS_BACKFILL}
+    assert result["catch_up"]["skipped"]
+    assert model.fake.calls == []
+    log = (vault / TOPIC / "log.md").read_text(encoding="utf-8")
+    assert log.count(f"- pendente: {doc}") == 1  # said once, not on every job
+
+
+def test_the_catch_up_pays_from_its_own_ceiling_never_the_jobs(vault, model, capsys):
+    build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    named = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    _many(vault, 10)
+    capsys.readouterr()
+
+    code = _update(vault, "--doc", named, "--catch-up", "--catch-up-max-usd", "0.003", "--json")
+
+    assert code == 0  # the catch-up's ceiling never makes the job's update fail
+    result = _json(capsys)
+    assert result["mapped"] == [named]
+    named_calls = 3  # sections, assign, one dossier
+    assert result["spent_usd"] == pytest.approx(0.001 * named_calls)
+    assert 0 < result["catch_up"]["spent_usd"] <= 0.004
+    assert len(result["catch_up"]["mapped"]) < 10
+
+
+def test_a_first_build_stopped_by_the_budget_keeps_what_it_placed(vault, model, monkeypatch):
+    from kb_map import tree as tree_module
+
+    monkeypatch.setattr(tree_module, "ASSIGN_BATCH", 2)
+    topic = build_corpus(vault, with_recipe=False)
+    layout = MapLayout(topic)
+    sections = 3  # one call per source
+    assert _update(vault, "--max-usd", f"{0.001 * (sections + 2):.4f}") == 3
+
+    placed = set(Tree.load(layout).assignments)
+    assert placed  # the batches paid for are kept
+    model.fake.calls.clear()
+
+    assert _update(vault) == 0
+
+    asked = {
+        s["key"] for c in model.fake.calls if c.task == "assign" for s in c.payload["sections"]
+    }
+    assert not asked & placed  # never paid for twice
     assert run_check(topic) == []

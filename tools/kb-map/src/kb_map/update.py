@@ -1,6 +1,6 @@
 """KBC-142: a source that comes in, changes or goes away updates the map, touching only its nodes.
 
-In order, for the sources given (plus those an earlier run left pending, BR-3):
+In order, for the sources given:
 1. a deleted source leaves the tree and every dossier, by code (BR-4);
 2. a new or changed source is cut into sections (a changed one first loses its old sections);
 3. its sections are placed in the tree, new nodes going to the owner's review;
@@ -15,18 +15,21 @@ holds the map), the source is left out of the tree and the dossiers and marked p
 `status.json`. The map then says nothing about it rather than something old, the check still
 passes, and the next update tries it again.
 
-Nothing waits for a person:
-- the sources named come first, then those left pending, then (with `catch_up`) every source
-  the map is behind on, so a source a crashed or skipped run never recorded is found again;
-- a collection with no map yet, and no backfill building one, gets its whole map from its
-  first update (sections of every source, the tree, every dossier) within the budget; what
-  does not fit stays pending and the next update goes on. While a backfill builds the map
-  (`map/backfill.json` and no tree yet) the sources wait for it;
-- one source that breaks is marked pending with why and the others go on; after
-  `MAX_ATTEMPTS` failures on the same content it is no longer retried by itself;
-- a node whose dossier is missing or no longer exact is compiled again on every update.
+Nothing waits for a person, and nothing is paid for ever:
+- the transcriber's job maps its own sources with the job's budget, then a catch-up maps at most
+  `CATCH_UP_MAX_DOCS` other sources (those left pending first, then whatever the map is behind
+  on) within `CATCH_UP_MAX_SECONDS` and a ceiling of its own (`run_catch_up`); what is left
+  waits for the next job;
+- a collection with no tree is built by the update only when it has at most
+  `BOOTSTRAP_MAX_SOURCES` sources (a collection just made on the screen); a larger one waits
+  for the backfill, its sources pending with why, and so do all while a backfill builds it;
+- what a run paid is kept: sections per source, the tree saved after every placement batch,
+  every dossier compiled before a stop; the next run goes on from there;
+- one source that fails (its sections, its placement, its node's dossier) is pending with why;
+  after `MAX_ATTEMPTS` failures on the same content it is no longer retried by itself.
 """
 
+import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +50,15 @@ from .tree import Tree, TreeBuilder
 from .vault import EXCLUDED_SEGMENT, Topic, VaultError
 
 REASON_BUILDING = "o mapa ainda está sendo construído (backfill): entra quando ele terminar"
+REASON_AWAITS_BACKFILL = "o acervo espera o mapeamento completo (backfill)"
+# A job's catch-up: at most this many other sources, for at most this long (KBC-142).
+CATCH_UP_MAX_DOCS = 20
+CATCH_UP_MAX_SECONDS = 10 * 60
+# Its own ceiling, never taken from the job's (an inclusion's) budget.
+CATCH_UP_MAX_USD = 0.05
+# A collection with no tree is built by an update only up to this size; a larger one is the
+# backfill's (KBC-143).
+BOOTSTRAP_MAX_SOURCES = CATCH_UP_MAX_DOCS
 REASON_GAVE_UP = "falhou {n} vezes com este conteúdo: espera uma nova versão ou --doc"
 
 
@@ -61,6 +73,8 @@ class UpdateReport:
     problems: list[Problem] = field(default_factory=list)
     skipped: str = ""
     stopped: BudgetExceeded | UsageLimit | None = None
+    # Sources this run marked pending, or whose reason changed (what the log says).
+    newly_pending: dict[str, str] = field(default_factory=dict)
 
     def as_json(self, ledger: Ledger) -> dict[str, Any]:
         return {
@@ -148,7 +162,14 @@ def _snapshot(tree: Tree) -> _Snapshot:
 
 
 class Updater:
-    def __init__(self, topic: Topic, ledger: Ledger, min_mentions: int = MIN_MENTIONS) -> None:
+    def __init__(
+        self,
+        topic: Topic,
+        ledger: Ledger,
+        min_mentions: int = MIN_MENTIONS,
+        *,
+        deadline: float | None = None,
+    ) -> None:
         self.topic = topic
         self.layout = MapLayout(topic)
         self.ledger = ledger
@@ -157,6 +178,10 @@ class Updater:
         self.min_mentions = min_mentions
         self.report = UpdateReport()
         self.touched: set[str] = set()
+        # time.monotonic() after which no other source is started (the catch-up's limit).
+        self.deadline = deadline
+        self.prune_only = False
+        self.targets: list[str] = []
 
     # ---- the run ---------------------------------------------------------------------------
 
@@ -165,37 +190,34 @@ class Updater:
         docs: Collection[str] | None,
         prune_only: bool = False,
         catch_up: bool = False,
+        exclude: Collection[str] = (),
     ) -> UpdateReport:
+        """`docs`: these sources only. None: what waits and what the map is behind on (all of
+        it, or, with `catch_up`, at most `CATCH_UP_MAX_DOCS` of it, `exclude` left out)."""
+        self.prune_only = prune_only
         if prune_only and not self.layout.has_map():
             self.report.skipped = "this topic has no map yet"
             return self.report
         tree = Tree.load(self.layout)
-        building = not tree.nodes and self.layout.backfill_file.exists()
         documents = set(self.topic.documents())
-        given = list(dict.fromkeys(docs)) if docs is not None else []
-        if prune_only:
-            known = set(given) | _known_docs(self.layout, tree)
-            if docs is None:
-                known |= _changed_docs(self.topic, self.layout, tree)
-            targets = [d for d in sorted(known) if d not in documents]
-        else:
-            # Named first, then what waits, then whatever else the map is behind on: with a
-            # budget, the job's own sources are the ones mapped before it ends.
-            later = [d for d in sorted(self.status.pending) if d not in given]
-            if docs is None or catch_up or not tree.nodes:
-                behind = _changed_docs(self.topic, self.layout, tree)
-                later += sorted(behind - set(later) - set(given))
-            named = set(given)
-            targets = given + [d for d in later if not self._gave_up(d, named)]
+        if catch_up and not tree.nodes and self._backfill_reason(documents):
+            # The catch-up never builds a whole map, nor marks a whole collection pending:
+            # the job's own sources say why they wait.
+            self.report.skipped = "the collection waits for the backfill"
+            return self.report
+        targets = self._targets(tree, documents, docs, catch_up, exclude)
+        self.targets = targets
         removed = [d for d in targets if d not in documents]
         present = [d for d in targets if d in documents]
-        if building:
-            # A backfill is still cutting sections: the sources wait for it to finish.
+        reason = None if tree.nodes or prune_only else self._backfill_reason(documents)
+        if reason is not None:
+            # No model call: the backfill maps them. A source it already cut is not marked.
             for doc in present:
-                self._pending(doc, REASON_BUILDING)
+                if not _is_cut(self.topic, self.layout, doc):
+                    self._mark(doc, reason)
             self.status.save(self.topic)
-            self.report.pending = {d: str(v["reason"]) for d, v in self.status.pending.items()}
-            self.report.skipped = "the map has no tree yet (a backfill is building it)"
+            self.report.pending = self._pending_of(targets)
+            self.report.skipped = f"the map has no tree yet ({reason})"
             return self.report
         before = _snapshot(tree)
         aspects_before = _aspect_names(self.layout, tree.nodes)
@@ -203,15 +225,45 @@ class Updater:
         to_place = self._extract(tree, present)
         if self.report.stopped is not None:
             for doc in to_place:
-                self._leave_out(tree, doc, f"parou antes de mapear: {self.report.stopped}")
+                self._mark(doc, f"parou antes de mapear: {self.report.stopped}")
             tree.save(self.layout)
         elif to_place:
             self._place(to_place)
-        self._compile(before)
+        self._compile(before, catch_up or docs is None)
         self._finish(aspects_before)
         return self.report
 
     # ---- steps -----------------------------------------------------------------------------
+
+    def _backfill_reason(self, documents: set[str]) -> str | None:
+        """Why a collection with no tree waits instead of being built by this update."""
+        if self.layout.backfill_file.exists():
+            return REASON_BUILDING
+        if len(documents) > BOOTSTRAP_MAX_SOURCES:
+            return REASON_AWAITS_BACKFILL
+        return None
+
+    def _targets(
+        self,
+        tree: Tree,
+        documents: set[str],
+        docs: Collection[str] | None,
+        catch_up: bool,
+        exclude: Collection[str],
+    ) -> list[str]:
+        if self.prune_only:
+            known = set(docs or ()) | _known_docs(self.layout, tree)
+            if docs is None:
+                known |= _changed_docs(self.topic, self.layout, tree)
+            return [d for d in sorted(known) if d not in documents]
+        if docs is not None:
+            return list(dict.fromkeys(docs))
+        waiting = [d for d in sorted(self.status.pending) if not self._gave_up(d)]
+        behind = _changed_docs(self.topic, self.layout, tree) - set(waiting)
+        behind = {d for d in behind if not self._gave_up(d)}
+        left_out = set(exclude)
+        targets = [d for d in [*waiting, *sorted(behind)] if d not in left_out]
+        return targets[:CATCH_UP_MAX_DOCS] if catch_up else targets
 
     def _remove(self, tree: Tree, removed: list[str]) -> None:
         if not removed:
@@ -225,28 +277,29 @@ class Updater:
             self.status.resolve(doc)
             self.report.removed.append(doc)
 
-    def _gave_up(self, doc: str, named: set[str]) -> bool:
-        """A source that failed by itself too often on this content is left alone, unless the
-        caller names it (a person, or the job that brought a new version)."""
+    def _gave_up(self, doc: str) -> bool:
+        """A source that failed too often on this content is not retried by itself; naming it
+        (`--doc`: a person, or the job that brought a new version) tries it again."""
         entry = self.status.pending.get(doc) or {}
-        if doc in named or int(entry.get("attempts") or 0) < MAX_ATTEMPTS:
+        if int(entry.get("attempts") or 0) < MAX_ATTEMPTS:
             return False
         sha = _body_sha(self.topic, doc)
-        if sha is None or not self.status.gave_up(doc, sha):
-            return False
-        self.report.pending[doc] = str(self.status.pending[doc]["reason"])
-        return True
+        return sha is not None and self.status.gave_up(doc, sha)
 
     def _extract(self, tree: Tree, present: list[str]) -> list[str]:
         """Cuts the sources; returns those whose sections now wait to be placed."""
         to_place: list[str] = []
         for index, doc in enumerate(present):
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                # The catch-up's time is over: the rest is untouched, for the next job.
+                self.targets = [d for d in self.targets if d not in set(present[index:])]
+                break
             try:
                 outcome = extract_safely(self.topic, self.ledger, self.queue, doc)
             except (BudgetExceeded, UsageLimit) as err:
                 self.report.stopped = err
                 for left in present[index:]:
-                    self._leave_out(tree, left, f"parou antes de mapear: {err}")
+                    self._mark(left, f"parou antes de mapear: {err}")
                 break
             if outcome.state == "review":
                 self._leave_out(tree, doc, f"as seções falharam: {outcome.detail}", failed=True)
@@ -267,44 +320,53 @@ class Updater:
         self.queue.save()
         tree_file = self.layout.tree_file
         saved_tree = tree_file.read_bytes() if tree_file.exists() else None
-        failures = len(self.ledger.failures)
+        # Saved after every placement batch: what a run paid for stays when it stops.
+        builder = TreeBuilder(self.topic, self.ledger, self.queue, checkpoint_every=1)
         try:
-            builder = TreeBuilder(self.topic, self.ledger, self.queue)
             built = builder.build()
         except (BudgetExceeded, UsageLimit) as err:
+            # Stopped: the batches placed so far are kept; the sources wait, not failed.
             self.report.stopped = err
-            built = None
-        failed = self.ledger.failures[failures:]
-        if built is None or failed:
-            # The tree ran without the model: put it back and leave these sources out.
+            builder.tree.save(self.layout)
+            self.queue.save()
+            for doc in docs:
+                self._mark(doc, f"parou antes de mapear: {err}")
+            return
+        if built.failed_calls:
+            # The model never answered a batch (every retry failed): the tree goes back as it
+            # was, and the run's sources failed this time.
             if saved_tree is not None:
                 tree_file.write_bytes(saved_tree)
+            else:
+                tree_file.unlink(missing_ok=True)
             self.queue = ReviewQueue(self.layout)
             tree = Tree.load(self.layout)
-            why = failed[0] if failed else str(self.report.stopped)
+            why = (self.ledger.failures or ["sem resposta do modelo"])[-1]
             for doc in docs:
-                self._leave_out(tree, doc, f"a árvore falhou: {why}")
+                self._leave_out(tree, doc, f"a árvore falhou: {why}", failed=True)
             tree.save(self.layout)
             return
         tree = Tree.load(self.layout)
         for doc in docs:
             unplaced = self._ok_keys(doc) - set(tree.assignments)
             if unplaced:
-                self._leave_out(tree, doc, f"{len(unplaced)} trechos sem lugar na árvore")
+                reason = f"{len(unplaced)} trechos sem lugar na árvore"
+                self._leave_out(tree, doc, reason, failed=True)
             else:
                 self.status.resolve(doc)
                 self.report.mapped.append(doc)
         tree.save(self.layout)
 
-    def _compile(self, before: _Snapshot) -> None:
+    def _compile(self, before: _Snapshot, inexact_too: bool) -> None:
         tree = Tree.load(self.layout)
         after = _snapshot(tree)
         old, new = before.confirmed, after.confirmed
         changed = {n for n in old.keys() | new.keys() if old.get(n) != new.get(n)}
         changed |= self.touched
-        # A node left without an exact dossier by an earlier run (its compile failed, the run
-        # stopped) is compiled again now: nothing waits for a person to ask.
-        changed |= {n for n in tree.nodes if not self._exact(tree, n)}
+        if inexact_too and not self.prune_only:
+            # A node an earlier run left without an exact dossier (it stopped) is compiled now,
+            # by the catch-up: never with a job's budget.
+            changed |= {n for n in tree.nodes if not self._exact(tree, n)}
         pages = {n for n in changed if n in tree.nodes}
         for node_id in changed:
             # The parent's article lists its children and their counts.
@@ -315,23 +377,21 @@ class Updater:
             return
         self.report.nodes = sorted(changed)
         report = None
-        if self.report.stopped is None:
+        if self.report.stopped is None and not self.prune_only:
             try:
                 report = compile_dossiers(self.layout, self.ledger, self.queue, nodes=pages)
             except (BudgetExceeded, UsageLimit) as err:
+                # What was compiled before the stop is written; the rest waits for the next
+                # run (the check holds this collection's map back until then).
                 self.report.stopped = err
-        failed = list(report.review) if report else []
-        if report is None:
-            # No model: the touched nodes keep their dossier only if it is still exact.
-            failed = [n for n in sorted(pages) if not self._exact(tree, n)]
-        if not failed and report is not None:
-            return
-        self._undo_new(tree, failed)
-        # The stripped dossiers' pages are re-rendered from them, with no model call; a node
-        # still inexact is left as it is, and the check names it (the sync then holds the map).
+        if report is not None and report.review:
+            self._undo_new(tree, list(report.review))
+        if self.report.stopped is not None:
+            self._wait_for_dossiers()
+        # The pages of exact dossiers (and of nodes left with no section) are re-rendered with
+        # no model call.
         tree = Tree.load(self.layout)
         for node_id in sorted(pages):
-            # An exact dossier, or a node left with no section, needs no model call.
             if node_id in tree.nodes and (
                 self._exact(tree, node_id) or not tree.confirmed(node_id)
             ):
@@ -341,22 +401,37 @@ class Updater:
                     continue
 
     def _undo_new(self, tree: Tree, failed: list[str]) -> None:
-        """A node whose dossier could not be compiled: the sources this run placed in it are
-        taken out again and left pending, so its previous dossier is exact once more."""
-        new_docs = set(self.report.mapped)
-        culprits = {
-            doc_of(key)
-            for node_id in failed
-            if node_id in tree.nodes
-            for key in tree.confirmed(node_id)
-            if doc_of(key) in new_docs
-        }
-        for doc in sorted(culprits):
-            self.report.mapped.remove(doc)
-            self._leave_out(tree, doc, "o dossiê não pôde ser compilado agora")
+        """A node whose dossier could not be compiled: the sources not in its last dossier are
+        taken out again, failed, so the node is exact once more (or empty)."""
+        culprits: set[str] = set()
         for node_id in failed:
+            if node_id not in tree.nodes:
+                continue
+            dossier = read_json(self.layout.dossier_file(node_id)) or {}
+            kept = set(dossier.get("sections") or [])
+            culprits |= {doc_of(k) for k in tree.confirmed(node_id) if k not in kept}
+        for doc in sorted(culprits):
+            if doc in self.report.mapped:
+                self.report.mapped.remove(doc)
+            if doc in self.report.unchanged:
+                self.report.unchanged.remove(doc)
+            self._leave_out(tree, doc, "o dossiê não pôde ser compilado", failed=True)
+        for node_id in failed:
+            # Exact again (its last dossier, or empty): nothing waits for a person there.
             self.queue.drop("dossier", node_id)
         tree.save(self.layout)
+
+    def _wait_for_dossiers(self) -> None:
+        """Placed, but a node they are in was not compiled before the stop: these sources are
+        pending (kept in the tree, nothing paid is lost) until a run compiles it."""
+        tree = Tree.load(self.layout)
+        inexact = {n for n in tree.nodes if not self._exact(tree, n)}
+        for doc in [*self.report.mapped, *self.report.unchanged]:
+            nodes = {n for k in self._ok_keys(doc) for n in tree.assignments.get(k, _NO).nodes}
+            if nodes & inexact:
+                self._mark(doc, f"parou antes de compilar o dossiê: {self.report.stopped}")
+        self.report.mapped = [d for d in self.report.mapped if d not in self.status.pending]
+        self.report.unchanged = [d for d in self.report.unchanged if d not in self.status.pending]
 
     def _exact(self, tree: Tree, node_id: str) -> bool:
         dossier = read_json(self.layout.dossier_file(node_id))
@@ -379,16 +454,31 @@ class Updater:
                     "removed": sorted(old - new),
                 }
         self.status.save(self.topic)
-        self.report.pending = {d: str(v["reason"]) for d, v in self.status.pending.items()}
+        self.report.pending = self._pending_of(self.targets)
         self.report.problems = run_check(self.topic)
 
     # ---- helpers ---------------------------------------------------------------------------
+
+    def _pending_of(self, docs: Collection[str]) -> dict[str, str]:
+        return {d: str(self.status.pending[d]["reason"]) for d in docs if d in self.status.pending}
 
     def _ok_keys(self, doc: str) -> set[str]:
         data = load_document_sections(self.layout, doc) or {}
         return {
             f"{doc}#{s['id']}" for s in data.get("sections", []) if s.get("status") == STATUS_OK
         }
+
+    def _mark(self, doc: str, reason: str, failed_on: str | None = None) -> None:
+        """Pending with why; a reason new for this source is what the log says (not the list
+        of every pending source again)."""
+        before = (self.status.pending.get(doc) or {}).get("reason")
+        self.status.mark_pending(doc, reason, failed_on=failed_on)
+        if failed_on and self.status.gave_up(doc, failed_on):
+            note = REASON_GAVE_UP.format(n=MAX_ATTEMPTS)
+            self.status.pending[doc]["reason"] = f"{note} · {' '.join(reason.split())}"[:300]
+        after = self.status.pending[doc]["reason"]
+        if after != before:
+            self.report.newly_pending[doc] = str(after)
 
     def _leave_out(self, tree: Tree, doc: str, reason: str, failed: bool = False) -> None:
         """The map says nothing about `doc`: out of the tree and the dossiers, pending."""
@@ -397,14 +487,31 @@ class Updater:
         sha = _body_sha(self.topic, doc)
         if data and data.get("body_sha256") != sha:
             self.layout.sections_file(doc).unlink()  # sections of an older content
-        failed_on = sha if failed and sha is not None else None
-        self.status.mark_pending(doc, reason, failed_on=failed_on)
-        if failed_on and self.status.gave_up(doc, failed_on):
-            note = REASON_GAVE_UP.format(n=MAX_ATTEMPTS)
-            self.status.pending[doc]["reason"] = f"{note} · {' '.join(reason.split())}"[:300]
+        self._mark(doc, reason, sha if failed and sha is not None else None)
 
-    def _pending(self, doc: str, reason: str) -> None:
-        self.status.mark_pending(doc, reason)
+
+def run_catch_up(
+    topic: Topic,
+    ledger: Ledger,
+    exclude: Collection[str] = (),
+    seconds: float = CATCH_UP_MAX_SECONDS,
+) -> UpdateReport:
+    """The job's catch-up: at most `CATCH_UP_MAX_DOCS` other sources, for at most `seconds`,
+    with its own ledger (never the job's)."""
+    updater = Updater(topic, ledger, deadline=time.monotonic() + seconds)
+    return updater.run(None, catch_up=True, exclude=exclude)
+
+
+class _NoAssignment:
+    nodes: tuple[str, ...] = ()
+
+
+_NO = _NoAssignment()
+
+
+def _is_cut(topic: Topic, layout: MapLayout, doc: str) -> bool:
+    data = load_document_sections(layout, doc)
+    return bool(data) and data.get("body_sha256") == _body_sha(topic, doc)
 
 
 class _NoModel(Ledger):
