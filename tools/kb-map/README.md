@@ -32,11 +32,13 @@ update tries it again. The transcriber's kb-publish job runs the update for ever
 (after `kb link`, before the last `kb index`), and so does the doc-ingest job for a document or
 link sent from the app, and for one taken out or brought back; the API reads `map/status.json`
 to tell the research agent which sources are mapped. Both pass `--catch-up`: after the job's
-sources and the pending ones, whatever the map is behind on. A collection with no map (and no
-backfill building one) is mapped whole by its first update; a collection with no kb concept
-gets the collection itself as its root (`origin: collection`, page in `wiki/subjects/`). A
-source that breaks is marked pending with why and the run goes on; after three failures on the
-same content it waits for a new version or `--doc` (ADR 0039 §12).
+own sources (the job's budget), at most 20 other sources in 10 minutes with a ceiling of their
+own (`--catch-up-max-usd`, US$ 0.05), never booked on the job. A collection with no tree is built
+by an update only up to 20 sources; a larger one waits for the backfill. A collection with no kb
+concept gets the collection itself as its root (`origin: collection`, page in `wiki/subjects/`).
+A source that fails is marked pending with why and the run goes on; after three failures on the
+same content it waits for a new version or `--doc`. `kb-map hold <topic>... -- <command>` runs
+a command holding those maps' locks: the sync runs under it (ADR 0039 §12).
 
 ```bash
 uv sync --project tools/kb-map
