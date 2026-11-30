@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from ..extract import DocOutcome, extract_document
+from ..extract import DocOutcome, extract_safely
 from ..log import append_log
 from ..providers import BudgetExceeded
 from ._common import add_provider, add_topic, make_ledger, open_topic, with_map_lock
@@ -29,7 +29,7 @@ def run(args: argparse.Namespace) -> int:
     stopped: BudgetExceeded | None = None
     try:
         for doc in docs:
-            outcome = extract_document(ctx.topic, ledger, ctx.queue, doc, force=args.force)
+            outcome = extract_safely(ctx.topic, ledger, ctx.queue, doc, force=args.force)
             outcomes.append(outcome)
             detail = f" ({outcome.detail})" if outcome.detail else ""
             print(f"{outcome.state:9} {doc}{detail}")

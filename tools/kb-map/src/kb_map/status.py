@@ -9,6 +9,11 @@
 
 A pending source has no section in the tree or in any dossier: the map says nothing about it
 rather than something old.
+
+A source that fails on its own (its sections cannot be cut, it breaks the tool) counts its
+`attempts` against the content it failed on. After `MAX_ATTEMPTS` the automatic retries leave
+it alone, still pending with why, so one bad file never spends every job's budget; a new
+content, or naming it with `--doc`, tries it again.
 """
 
 from dataclasses import dataclass, field
@@ -17,6 +22,8 @@ from typing import Any
 from .layout import FORMAT_VERSION, MapLayout, now, read_json, write_json
 from .sectionsdb import load_document_sections
 from .vault import Topic
+
+MAX_ATTEMPTS = 3
 
 
 @dataclass
@@ -30,9 +37,28 @@ class MapStatus:
         pending = data.get("pending") if isinstance(data.get("pending"), dict) else {}
         return MapStatus(layout, dict(pending))
 
-    def mark_pending(self, doc: str, reason: str) -> None:
-        since = (self.pending.get(doc) or {}).get("since") or now()
-        self.pending[doc] = {"reason": " ".join(reason.split())[:300], "since": since}
+    def mark_pending(self, doc: str, reason: str, failed_on: str | None = None) -> None:
+        """`failed_on`: the body hash of a content that failed by itself (counted)."""
+        before = self.pending.get(doc) or {}
+        entry: dict[str, Any] = {
+            "reason": " ".join(reason.split())[:300],
+            "since": before.get("since") or now(),
+        }
+        attempts = int(before.get("attempts") or 0)
+        if failed_on is not None:
+            same = before.get("body_sha256") == failed_on
+            entry.update(attempts=attempts + 1 if same else 1, body_sha256=failed_on)
+        elif attempts:
+            entry.update(attempts=attempts, body_sha256=before.get("body_sha256"))
+        self.pending[doc] = entry
+
+    def gave_up(self, doc: str, body_sha256: str) -> bool:
+        """It failed by itself `MAX_ATTEMPTS` times on this very content."""
+        entry = self.pending.get(doc) or {}
+        return (
+            int(entry.get("attempts") or 0) >= MAX_ATTEMPTS
+            and entry.get("body_sha256") == body_sha256
+        )
 
     def resolve(self, doc: str) -> None:
         self.pending.pop(doc, None)
@@ -49,7 +75,11 @@ class MapStatus:
             data = load_document_sections(self.layout, doc)
             if not data:
                 continue
-            if data.get("body_sha256") == topic.read(doc).body_sha256:
+            try:
+                current = topic.read(doc).body_sha256
+            except OSError:
+                continue  # gone since it was listed: the next run takes it out
+            if data.get("body_sha256") == current:
                 mapped[doc] = data["body_sha256"]
         value = {
             "format": FORMAT_VERSION,

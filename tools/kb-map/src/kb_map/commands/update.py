@@ -2,7 +2,10 @@
 
 `--doc` names the sources (repeatable; a deleted one by its old path); without it every source
 the map is behind on is taken. Sources a previous run left pending are always tried again.
+`--catch-up` also takes, after those, every source the map is behind on (what the transcriber
+passes, so a source a skipped or crashed run never recorded is found again).
 `--prune` only takes deleted sources out, with no model call (what the sync runs first).
+A collection with no map and no backfill building one gets its whole map from its first update.
 `--json` prints the result for the transcriber's kb-publish job (KBC-142 FR-2).
 """
 
@@ -28,6 +31,11 @@ def register(sub) -> None:
     )
     parser.add_argument(
         "--prune", action="store_true", help="only take deleted sources out (no model call)"
+    )
+    parser.add_argument(
+        "--catch-up",
+        action="store_true",
+        help="after the named and pending sources, every source the map is behind on",
     )
     parser.add_argument(
         "--lock-wait", type=float, default=120.0, help="seconds to wait for another kb-map run"
@@ -67,7 +75,9 @@ def run(args: argparse.Namespace) -> int:
     ledger = Ledger(_NoProvider(), max_usd=0.0) if args.prune else make_ledger(args, ctx.vault)
     try:
         with map_lock(ctx.topic, args.lock_wait):
-            report = Updater(ctx.topic, ledger).run(docs, prune_only=args.prune)
+            report = Updater(ctx.topic, ledger).run(
+                docs, prune_only=args.prune, catch_up=args.catch_up
+            )
     except MapBusy as err:
         # Another run holds the map: these sources wait for the next update (BR-3).
         report = UpdateReport(skipped=str(err))

@@ -2,7 +2,10 @@
 
 - The roots are kb's concepts (`wiki/concepts/*.md`); subjects below them come from grouping
   the sections' propositions (the model names each group and gives its description,
-  synonyms and criterion).
+  synonyms and criterion). A collection with no concept (UDV, one made on the screen) gets
+  one root that is the collection itself (`origin: collection`, its id the slug of its
+  title): every section is placed in it by code, and the first split names the subjects
+  below it, so such a collection still gets a whole map.
 - A node holds 3 to 300 sections (BR-2): a larger node is split, a smaller one merged into its
   largest sibling, unless the owner pinned it.
 - Every `ok` section is in at least one leaf, or `review` (a-revisar) on the nearest node, with
@@ -73,6 +76,8 @@ class Node:
     parent: str | None = None
     concept: str | None = None  # wiki/concepts/<file> for a root
     match_names: list[str] = field(default_factory=list)
+    # "collection" for the root of a collection with no concept; None otherwise.
+    origin: str | None = None
 
 
 @dataclass
@@ -304,6 +309,22 @@ def concept_roots(topic: Topic) -> list[Node]:
     return roots
 
 
+COLLECTION_ORIGIN = "collection"
+
+
+def collection_root(topic: Topic) -> Node:
+    """The root of a collection with no concept: the collection itself, its id stable (the
+    slug of its title, kept in `tree.json` once made)."""
+    return Node(
+        id=slugify(topic.title) or slugify(topic.slug),
+        name=topic.title,
+        description=f"Tudo o que o acervo {topic.title} reúne",
+        criterion=f"Qualquer trecho do acervo {topic.title}",
+        origin=COLLECTION_ORIGIN,
+        match_names=[topic.title],
+    )
+
+
 @dataclass
 class BuildReport:
     sections: int = 0
@@ -370,7 +391,8 @@ class TreeBuilder:
         return self.report
 
     def _sync_roots(self) -> None:
-        for root in concept_roots(self.topic):
+        concepts = concept_roots(self.topic)
+        for root in concepts:
             existing = self.tree.nodes.get(root.id)
             if existing is None:
                 self.tree.nodes[root.id] = root
@@ -378,6 +400,9 @@ class TreeBuilder:
                 existing.concept = root.concept
                 existing.criterion = existing.criterion or root.criterion
                 existing.synonyms = list(dict.fromkeys([*existing.synonyms, *root.synonyms]))
+        if not concepts and not self.tree.roots():
+            root = collection_root(self.topic)
+            self.tree.nodes[root.id] = root
 
     def _clean_assignments(self) -> None:
         for key in list(self.tree.assignments):
@@ -414,6 +439,11 @@ class TreeBuilder:
         if not keys or not candidates:
             for key in keys:
                 self._unplaced(key, fallback, None)
+            return
+        if len(candidates) == 1 and self.tree.nodes[candidates[0]].origin == COLLECTION_ORIGIN:
+            # The collection itself holds every one of its sections: no model to ask.
+            for key in keys:
+                self.tree.place(key, candidates)
             return
         allowed = set(candidates)
         batches = [

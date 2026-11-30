@@ -280,20 +280,28 @@ def test_ac7_a_corrected_transcript_redoes_its_sections_and_the_touched_dossier(
     assert run_check(topic) == []
 
 
-def test_a_topic_without_a_map_is_skipped_and_one_being_built_leaves_sources_pending(
+def test_a_topic_without_a_map_gets_it_whole_and_one_a_backfill_builds_leaves_sources_pending(
     vault, model, capsys
 ):
     topic = build_corpus(vault, with_recipe=False)
     assert _update(vault, "--json") == 0
-    assert json.loads(capsys.readouterr().out)["skipped"] == "this topic has no map yet"
+    result = json.loads(capsys.readouterr().out)
+    assert result["skipped"] is None
+    assert result["pending"] == {}
+    assert sorted(result["mapped"]) == topic.documents()
+    assert run_check(topic) == []
 
-    extract_all(topic, model)  # a backfill that has cut sections but built no tree yet
-    doc = write_doc(vault, "raw/articles/ritmo-pratica.md", NEW_RITMO, title="Prática", **ML)
+    other = vault / "other"
+    (other / "raw").mkdir(parents=True)
+    (other / "topic.yaml").write_text("slug: other\ntitle: Outro\n", encoding="utf-8")
+    (other / "raw" / "a.md").write_text("---\ntitle: A\n---\n# A\n\nO ritmo.\n", "utf-8")
+    (other / "map").mkdir()
+    (other / "map" / "backfill.json").write_text("{}", encoding="utf-8")
     model.fake.calls.clear()
-    assert _update(vault, "--doc", doc, "--json") == 0
+    assert cli.main(["--vault", str(vault), "update", "other", "--doc", "raw/a.md", "--json"]) == 0
 
     result = json.loads(capsys.readouterr().out)
-    assert "backfill" in result["pending"][doc]
+    assert "backfill" in result["pending"]["raw/a.md"]
     assert model.fake.calls == []
 
 

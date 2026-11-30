@@ -137,7 +137,9 @@ class Topic:
 
     def read(self, doc_id: str) -> Document:
         path = self.resolve(doc_id)
-        text = path.read_text(encoding="utf-8")
+        # A byte that is not UTF-8 reads as U+FFFD, as the API's reader does: one bad file is
+        # mapped (or marked) like any other, never the end of a run.
+        text = path.read_text(encoding="utf-8", errors="replace")
         split = split_frontmatter(text)
         return Document(doc_id, path, split.data, unicodedata.normalize("NFC", split.body))
 

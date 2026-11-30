@@ -442,6 +442,12 @@ def _build_all(
             return builder.build(tree, node_id)
         except DossierIncomplete as err:
             return err
+        except (UsageLimit, BudgetExceeded):
+            raise
+        except Exception as err:
+            # One node that breaks in a way nobody foresaw goes to the review queue with why;
+            # the other nodes are compiled (and the update compiles it again next time).
+            return DossierIncomplete(f"{type(err).__name__}: {err}")
 
     if workers <= 1:
         for node_id in stale:

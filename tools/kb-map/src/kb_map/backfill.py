@@ -23,7 +23,7 @@ from typing import Any
 from .check import run_check
 from .dossier import compile_dossiers
 from .entities import compile_entities, write_affects
-from .extract import STATUS_OK, extract_document
+from .extract import STATUS_OK, extract_safely
 from .index_md import write_index
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
 from .lock import map_lock
@@ -283,7 +283,7 @@ class Backfill:
 
         def cut(doc: str):
             begun = time.monotonic()
-            return extract_document(self.topic, self.ledger, self.queue, doc), begun
+            return extract_safely(self.topic, self.ledger, self.queue, doc), begun
 
         stop: BaseException | None = None
         with map_lock(self.topic, LOCK_WAIT_S):
@@ -306,7 +306,7 @@ class Backfill:
     def _extract(self, doc: str):
         with map_lock(self.topic, LOCK_WAIT_S):
             try:
-                return extract_document(self.topic, self.ledger, self.queue, doc)
+                return extract_safely(self.topic, self.ledger, self.queue, doc)
             finally:
                 self.queue.save()
 

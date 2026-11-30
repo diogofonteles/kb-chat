@@ -13,7 +13,7 @@ from typing import Any
 from .authorship import default_speaker, group_of
 from .convert.converters import GENERATED_HEADING
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request, UsageLimit
+from .providers import BudgetExceeded, Ledger, ProviderError, Request, UsageLimit
 from .splitter import Block, Window, blocks_of, windows_of
 from .textutil import one_line
 from .vault import Document, Topic
@@ -250,6 +250,23 @@ def extract_document(
     )
     partial.clear()
     return DocOutcome(doc_id, "written" if blocks else "empty")
+
+
+def extract_safely(
+    topic: Topic, ledger: Ledger, queue: ReviewQueue, doc_id: str, force: bool = False
+) -> DocOutcome:
+    """`extract_document`, where one source that breaks in any unforeseen way (a file gone, an
+    answer of a shape nobody expected) goes to the review queue with why, and the run goes on
+    with the next one. A usage limit or the budget still stops the run: they are not the
+    source's fault, and the next run resumes."""
+    try:
+        return extract_document(topic, ledger, queue, doc_id, force=force)
+    except (UsageLimit, BudgetExceeded):
+        raise
+    except Exception as err:
+        detail = one_line(f"{type(err).__name__}: {err}")[:300]
+        queue.put("sections", doc_id, doc=doc_id, reason=detail)
+        return DocOutcome(doc_id, "review", detail)
 
 
 class _Partial:
