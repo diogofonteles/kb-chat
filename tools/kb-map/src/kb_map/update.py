@@ -500,27 +500,42 @@ class Updater:
                 # Still with no exact dossier (a split's child whose own sections fail): it
                 # stays in the queue, counted against its sections, and after `MAX_ATTEMPTS`
                 # it gives up: what did not close goes to review, so the check is green.
-                if self._count_node_failure(tree, node_id) >= MAX_ATTEMPTS:
-                    self._give_up(tree, node_id, (failures or {}).get(node_id))
+                failure = (failures or {}).get(node_id)
+                if self._count_node_failure(tree, node_id, failure) >= MAX_ATTEMPTS:
+                    self._give_up(tree, node_id)
                 continue
             # Exact again (its last dossier, or empty): nothing waits for a person there.
             self.queue.drop("dossier", node_id)
         tree.save(self.layout)
 
-    def _count_node_failure(self, tree: Tree, node_id: str) -> int:
+    def _count_node_failure(
+        self, tree: Tree, node_id: str, failure: DossierIncomplete | None = None
+    ) -> int:
+        """Counts a failure of the node's own sections and keeps, with the count, what did not
+        close and the rest's dossier (from this failure, or from the last one counted on the
+        same sections when a stop cut this one short)."""
         signature = _signature(tree.confirmed(node_id))
         last = self._node_failures.get(node_id) or {}
-        attempts = int(last.get("attempts") or 0) + 1 if last.get("signature") == signature else 1
+        same = last.get("signature") == signature
+        attempts = int(last.get("attempts") or 0) + 1 if same else 1
         item = next(
             (i for i in self.queue.items("dossier") if i["key"] == f"dossier:{node_id}"), {}
         )
+        if failure is not None:
+            unclosed, partial = failure.unclosed, failure.partial
+        elif same:
+            unclosed, partial = last.get("unclosed") or [], last.get("partial")
+        else:
+            unclosed, partial = [], None
         self.queue.put(
             "dossier",
             node_id,
             node=node_id,
-            reason=item.get("reason") or "o dossiê não pôde ser compilado",
+            reason=item.get("reason") or last.get("reason") or "o dossiê não pôde ser compilado",
             attempts=attempts,
             signature=signature,
+            **({"unclosed": unclosed} if unclosed else {}),
+            **({"partial": partial} if partial else {}),
         )
         return attempts
 
@@ -538,25 +553,31 @@ class Updater:
             ):
                 continue
             if self._count_node_failure(tree, node_id) >= MAX_ATTEMPTS:
-                self._give_up(tree, node_id, None)
+                self._give_up(tree, node_id)
         tree.save(self.layout)
 
-    def _give_up(self, tree: Tree, node_id: str, failure: DossierIncomplete | None) -> None:
+    def _give_up(self, tree: Tree, node_id: str) -> None:
         """A node whose own sections failed `MAX_ATTEMPTS` times never holds the collection's
-        map back (the sync sends it only with the check green): the sections that did not close
-        go to review on the node, as the tree does with a section that fits nowhere, and the
-        rest's dossier, built with no further call, is written. When that is not known, the
-        whole node goes to review on its parent and gets an empty dossier."""
+        map back (the sync sends it only with the check green). With the record of its failures
+        (what did not close, the rest's dossier): only what did not close goes to review on the
+        node, as the tree does with a section that fits nowhere, and the rest's dossier, built
+        with no further call, is written when it is still exact (else the rest, a set changed,
+        is compiled by the next run). What closed never goes to review. With no record, or when
+        nothing closed, the whole node goes to review on its parent and gets an empty dossier."""
+        record = next(
+            (i for i in self.queue.items("dossier") if i["key"] == f"dossier:{node_id}"), {}
+        )
         confirmed = tree.confirmed(node_id)
-        unclosed = set(failure.unclosed) if failure else set()
-        partial = failure.partial if failure else None
+        unclosed = set(record.get("unclosed") or []) & set(confirmed)
         rest = [k for k in confirmed if k not in unclosed]
         node = tree.nodes[node_id]
-        if partial and unclosed and rest and partial.get("sections") == rest:
-            for key in sorted(unclosed & set(confirmed)):
+        if unclosed and rest:
+            for key in sorted(unclosed):
                 _to_review(tree, key, node_id, at=node_id)
-            write_json(self.layout.dossier_file(node_id), partial)
-            self._propose(node_id, None, sorted(unclosed & set(confirmed)))
+            partial = record.get("partial")
+            if partial and partial.get("sections") == rest and self._hashes_current(partial):
+                write_json(self.layout.dossier_file(node_id), partial)
+            self._propose(node_id, None, sorted(unclosed))
         else:
             parent = node.parent or node_id
             for key in confirmed:
@@ -564,6 +585,13 @@ class Updater:
             self._propose(parent, node.name, confirmed)
         self.queue.drop("dossier", node_id)
         tree.save(self.layout)
+
+    def _hashes_current(self, dossier: dict[str, Any]) -> bool:
+        """The dossier was compiled from the sources as they are now."""
+        for doc, digest in (dossier.get("source_hashes") or {}).items():
+            if (load_document_sections(self.layout, doc) or {}).get("body_sha256") != digest:
+                return False
+        return True
 
     def _propose(self, closest: str, name: str | None, keys: list[str]) -> None:
         """A proposal in the review queue for sections waiting on `closest` (as KBC-140)."""

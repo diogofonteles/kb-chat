@@ -542,6 +542,40 @@ def test_qa7_a_failing_child_cut_short_by_the_ceiling_round_after_round_stops_be
     assert run_check(topic) == []
 
 
+def test_qa10_a_child_that_gives_up_after_stops_keeps_what_closed_before(
+    vault, model, capsys, monkeypatch
+):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+    real = model.fake.handlers["dossier"]
+    forgotten: list[str] = []
+
+    def forgets_its_first(request):
+        if request.payload["subject"]["name"] == "Pêndulo":
+            forgotten[:] = forgotten or [request.payload["sections"][0]["key"]]
+            request.payload["sections"] = [
+                s for s in request.payload["sections"] if s["key"] not in forgotten
+            ]
+        return real(request)
+
+    model.fake.handlers["dossier"] = forgets_its_first
+    model.fill_forgets = True  # one section never closes: the job fails once on it
+    assert _update(vault, "--doc", doc, "--json") == 0
+    monkeypatch.setattr(update, "CATCH_UP_MAX_CALLS", 1)  # each round stops inside the child
+    for _ in range(4):
+        assert _update(vault, "--catch-up", "--json") == 0
+
+    tree = Tree.load(layout)
+    in_review = {k for k, a in tree.assignments.items() if a.review}
+    assert in_review == set(forgotten)  # what closed before never goes to review
+    compiled = read_json(layout.dossier_file("pendulo"))
+    assert compiled["sections"] == tree.confirmed("pendulo") != []
+    assert run_check(topic) == []
+
+
 def test_qa8_a_split_cut_once_then_answered_with_no_effect_is_compiled_in_parts(vault):
     model = Model()
     _topic, layout = _tree_with_ritmo(vault, model)
