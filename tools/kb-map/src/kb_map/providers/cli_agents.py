@@ -6,6 +6,7 @@ subscription), which the ledger counts; Codex reports none, so `--max-usd` canno
 """
 
 import json
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -22,6 +23,19 @@ def _prompt(request: Request) -> str:
     return (
         f"{request.system}\n\nDo not use any tool. Read the input and answer.\n\n{request.prompt()}"
     )
+
+
+# What a command line says when its API failed, not the content: an outage (KBC-142).
+_API_FAILED = re.compile(
+    r"API Error|overloaded|\b5\d\d\b|rate.?limit|/login|log ?in\b|authenticat|unauthori"
+    r"|credential|network|ECONN|timed? ?out",
+    re.IGNORECASE,
+)
+
+
+def _raise_api_failure(said: str, tool: str) -> None:
+    if _API_FAILED.search(said):
+        raise ProviderUnavailable(f"{tool}: its API failed: {said.strip()[:200]}")
 
 
 def _raise_limit(output: str) -> None:
@@ -67,6 +81,7 @@ class ClaudeCliProvider:
             raise ProviderError("claude did not answer its JSON envelope") from None
         if answer.get("is_error"):
             _raise_limit(str(answer.get("result", "")))
+            _raise_api_failure(str(answer.get("result", "")), "claude")
             raise ProviderError(f"claude failed: {str(answer.get('result', ''))[:200]}")
         return Reply(
             text=str(answer.get("result", "")),
@@ -115,4 +130,7 @@ class CodexCliProvider:
                     f"codex exited {done.returncode}: {done.stderr.strip()[:200]}"
                 )
             text = last.read_text(encoding="utf-8") if last.exists() else done.stdout
+        if "{" not in text:
+            # No JSON at all: an API failure it printed in place of the answer is an outage.
+            _raise_api_failure(text, "codex")
         return Reply(text=text, usd=0.0, model=self.model or "codex")

@@ -295,3 +295,45 @@ def test_no_connection_and_an_error_object_are_classified_too():
     with pytest.raises(ProviderError) as err:
         Ledger(OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=empty)).ask_json(REQUEST)
     assert not isinstance(err.value, ProviderUnavailable)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "API Error: 529 overloaded_error",
+        "API Error: 500 Internal server error",
+        "Rate limit exceeded, try again",
+        "Invalid API key · Please run /login",
+        "authentication_error: OAuth token has expired",
+    ],
+)
+def test_a_cli_that_says_its_api_failed_with_exit_zero_is_an_outage(said):
+    from kb_map.providers import ProviderUnavailable
+
+    def claude(command, **kwargs):
+        envelope = {"result": said, "is_error": True}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    with pytest.raises(ProviderUnavailable):
+        Ledger(ClaudeCliProvider(runner=claude)).ask_json(REQUEST)
+
+    def codex(command, **kwargs):
+        last = command[command.index("--output-last-message") + 1]
+        with open(last, "w", encoding="utf-8") as out:
+            out.write(said)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    with pytest.raises(ProviderUnavailable):
+        Ledger(CodexCliProvider(runner=codex)).ask_json(REQUEST)
+
+
+def test_a_cli_error_about_the_content_still_counts():
+    from kb_map.providers import ProviderUnavailable
+
+    def claude(command, **kwargs):
+        envelope = {"result": "I cannot help with that request.", "is_error": True}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    with pytest.raises(ProviderError) as err:
+        Ledger(ClaudeCliProvider(runner=claude)).ask_json(REQUEST)
+    assert not isinstance(err.value, ProviderUnavailable)
