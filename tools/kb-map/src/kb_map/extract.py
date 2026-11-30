@@ -7,6 +7,9 @@ from the window's first to its last character, every heading honoured. One retry
 a second failure sends the document to the review queue and writes nothing for it.
 """
 
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any
 
@@ -204,7 +207,13 @@ def _out_of_map(section: dict[str, Any], reason: str) -> dict[str, Any]:
 
 
 def extract_document(
-    topic: Topic, ledger: Ledger, queue: ReviewQueue, doc_id: str, force: bool = False
+    topic: Topic,
+    ledger: Ledger,
+    queue: ReviewQueue,
+    doc_id: str,
+    *,
+    force: bool = False,
+    window_workers: int = 1,
 ) -> DocOutcome:
     layout = MapLayout(topic)
     doc = topic.read(doc_id)
@@ -218,35 +227,41 @@ def extract_document(
     ):
         return DocOutcome(doc_id, "unchanged")
     blocks = blocks_of(doc.body)
-    sections: list[dict[str, Any]] = []
     partial = _Partial(layout, doc)
-    for window in windows_of(blocks):
+    windows = windows_of(blocks)
+    results: dict[int, _WindowResult] = {}
+    todo: list[int] = []
+    for n, window in enumerate(windows):
         done = partial.window(window)
         if done is not None:
-            sections.extend(done)
-            continue
-        problem = ""
-        outage = False
-        for _attempt in range(ATTEMPTS):
-            request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window))
-            try:
-                found = validate_window(window, ledger.ask_json(request), doc)
-                sections.extend(found)
-                partial.save(window, found)
-                problem = ""
-                break
-            except UsageLimit:
-                raise
-            except ProviderUnavailable as err:
-                # No answer at all: no fault of this source, and nothing for a person.
-                problem, outage = str(err), True
-            except (InvalidSections, ProviderError) as err:
-                problem, outage = str(err), False
-        if problem and outage:
-            return DocOutcome(doc_id, "unavailable", problem)
-        if problem:
-            queue.put("sections", doc_id, doc=doc_id, reason=problem, body_sha256=doc.body_sha256)
-            return DocOutcome(doc_id, "review", problem)
+            results[n] = _WindowResult(done)
+        else:
+            todo.append(n)
+
+    def read(n: int) -> _WindowResult:
+        result = _read_window(ledger, doc, windows[n])
+        if result.sections is not None:
+            partial.save(windows[n], result.sections)
+        return result
+
+    if window_workers <= 1:
+        for n in todo:
+            results[n] = read(n)
+            if results[n].sections is None:
+                break  # one at a time, as before: the source stops at its first bad window
+    else:
+        results.update(_read_at_once(todo, read, window_workers))
+    failed = [results[n] for n in sorted(results) if results[n].sections is None]
+    content = [r for r in failed if not r.outage]
+    if content:
+        problem = content[0].problem
+        queue.put("sections", doc_id, doc=doc_id, reason=problem, body_sha256=doc.body_sha256)
+        return DocOutcome(doc_id, "review", problem)
+    if failed:
+        return DocOutcome(doc_id, "unavailable", failed[0].problem)
+    sections: list[dict[str, Any]] = []
+    for n in range(len(windows)):
+        sections.extend(results[n].sections or [])
     queue.drop("sections", doc_id)
     write_json(
         target,
@@ -268,15 +283,71 @@ def extract_document(
     return DocOutcome(doc_id, "written" if blocks else "empty")
 
 
+@dataclass
+class _WindowResult:
+    sections: list[dict[str, Any]] | None
+    problem: str = ""
+    outage: bool = False
+
+
+def _read_window(ledger: Ledger, doc: Document, window: Window) -> _WindowResult:
+    """One window with its tries: its sections, or why not (an outage is no fault of the
+    source and nothing for a person). A usage limit or the budget goes up to the run."""
+    problem, outage = "", False
+    for _attempt in range(ATTEMPTS):
+        request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window))
+        try:
+            return _WindowResult(validate_window(window, ledger.ask_json(request), doc))
+        except UsageLimit:
+            raise
+        except ProviderUnavailable as err:
+            problem, outage = str(err), True
+        except (InvalidSections, ProviderError) as err:
+            problem, outage = str(err), False
+    return _WindowResult(None, problem, outage)
+
+
+def _read_at_once(
+    todo: list[int], read: Callable[[int], _WindowResult], workers: int
+) -> dict[int, _WindowResult]:
+    """The windows of one long source asked at once (KBC-199): each is independent and kept
+    as soon as it is valid. A usage limit or the budget lets no new window leave; the ones in
+    flight end and are kept, then the stop goes up and the next run resumes."""
+    results: dict[int, _WindowResult] = {}
+    stop: BaseException | None = None
+    with ThreadPoolExecutor(max_workers=min(workers, max(1, len(todo)))) as pool:
+        futures = {pool.submit(read, n): n for n in todo}
+        for future in as_completed(futures):
+            if future.cancelled():
+                continue  # never left: the next run asks it
+            try:
+                results[futures[future]] = future.result()
+            except (UsageLimit, BudgetExceeded) as err:
+                stop = stop or err
+                for other in futures:
+                    other.cancel()
+    if stop is not None:
+        raise stop
+    return results
+
+
 def extract_safely(
-    topic: Topic, ledger: Ledger, queue: ReviewQueue, doc_id: str, force: bool = False
+    topic: Topic,
+    ledger: Ledger,
+    queue: ReviewQueue,
+    doc_id: str,
+    *,
+    force: bool = False,
+    window_workers: int = 1,
 ) -> DocOutcome:
     """`extract_document`, where one source that breaks in any unforeseen way (a file gone, an
     answer of a shape nobody expected) goes to the review queue with why, and the run goes on
     with the next one. A usage limit or the budget still stops the run: they are not the
     source's fault, and the next run resumes."""
     try:
-        return extract_document(topic, ledger, queue, doc_id, force=force)
+        return extract_document(
+            topic, ledger, queue, doc_id, force=force, window_workers=window_workers
+        )
     except (UsageLimit, BudgetExceeded):
         raise
     except Exception as err:
@@ -297,6 +368,7 @@ class _Partial:
         data = read_json(self._path) or {}
         same = all(data.get(key) == value for key, value in self._stamp.items())
         self._windows: dict[str, list[dict[str, Any]]] = data.get("windows", {}) if same else {}
+        self._lock = threading.Lock()  # windows read at once save here at once (KBC-199)
 
     @staticmethod
     def _key(window: Window) -> str:
@@ -306,8 +378,9 @@ class _Partial:
         return self._windows.get(self._key(window))
 
     def save(self, window: Window, sections: list[dict[str, Any]]) -> None:
-        self._windows[self._key(window)] = sections
-        write_json(self._path, {**self._stamp, "windows": self._windows})
+        with self._lock:
+            self._windows[self._key(window)] = sections
+            write_json(self._path, {**self._stamp, "windows": dict(self._windows)})
 
     def clear(self) -> None:
         self._path.unlink(missing_ok=True)

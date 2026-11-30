@@ -149,8 +149,10 @@ class Backfill:
         say: Say = print,
         max_pauses: int = MAX_PAUSES,
         workers: int = 1,
+        window_workers: int = 1,
     ) -> None:
         self.workers = max(1, workers)
+        self.window_workers = max(1, window_workers)
         self.topic = topic
         self.layout = MapLayout(topic)
         self.ledger = ledger
@@ -286,7 +288,16 @@ class Backfill:
 
         def cut(doc: str):
             begun = time.monotonic()
-            return extract_safely(self.topic, self.ledger, self.queue, doc), begun
+            return (
+                extract_safely(
+                    self.topic,
+                    self.ledger,
+                    self.queue,
+                    doc,
+                    window_workers=self.window_workers,
+                ),
+                begun,
+            )
 
         stop: BaseException | None = None
         with map_lock(self.topic, LOCK_WAIT_S):
@@ -309,7 +320,9 @@ class Backfill:
     def _extract(self, doc: str):
         with map_lock(self.topic, LOCK_WAIT_S):
             try:
-                return extract_safely(self.topic, self.ledger, self.queue, doc)
+                return extract_safely(
+                    self.topic, self.ledger, self.queue, doc, window_workers=self.window_workers
+                )
             finally:
                 self.queue.save()
 
