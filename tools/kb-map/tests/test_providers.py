@@ -237,6 +237,8 @@ def _http(code, message="detail"):
         (503, "Unavailable", True),
         (401, "No auth credentials found", True),
         (403, "Invalid API key", True),
+        (404, "No endpoints found for meta-llama/x:free.", True),
+        (400, "foo/bar is not a valid model ID", True),
         (400, "This model's maximum context length is exceeded", False),
         (403, "Your input was flagged by moderation", False),
         (413, "Payload too large", False),
@@ -253,6 +255,10 @@ def test_an_outage_is_told_apart_from_a_fault_of_the_content(code, message, outa
     assert str(code) in str(err.value)
     if code in (401, 403) and outage:
         assert "key" in str(err.value).lower()  # says why: the key, a configuration
+    if code in (400, 404) and outage:
+        # A model that left OpenRouter, or a wrong id: configuration, said as such.
+        assert "não está disponível no OpenRouter" in str(err.value)
+        assert "kb.toml" in str(err.value)
 
 
 def test_no_connection_and_an_error_object_are_classified_too():

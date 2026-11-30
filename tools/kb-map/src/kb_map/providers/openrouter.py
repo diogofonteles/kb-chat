@@ -69,7 +69,7 @@ class OpenRouterProvider:
             with self._opener(http, TIMEOUT_S) as response:
                 answer = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
-            raise _http_error(err.code, _reason(err)) from None
+            raise _http_error(err.code, _reason(err), model=self.model) from None
         except (urllib.error.URLError, TimeoutError, OSError) as err:
             raise ProviderUnavailable(f"OpenRouter could not be reached: {err}") from None
         except json.JSONDecodeError:
@@ -78,7 +78,8 @@ class OpenRouterProvider:
         if answer.get("error"):
             error = answer["error"]
             code = error.get("code") if isinstance(error, dict) else None
-            raise _http_error(code if isinstance(code, int) else 0, _message(error), "error")
+            code = code if isinstance(code, int) else 0
+            raise _http_error(code, _message(error), "error", model=self.model)
         try:
             choice = answer["choices"][0]
             text = choice["message"]["content"] or ""
@@ -99,14 +100,20 @@ OUTAGE_CODES = frozenset({402, 408, 429})
 KEY_WORDS = ("key", "auth", "credential", "unauthori")
 
 
-def _http_error(code: int, reason: str, kind: str = "HTTP") -> ProviderError:
+def _http_error(code: int, reason: str, kind: str = "HTTP", model: str = "") -> ProviderError:
     said = f"OpenRouter answered {kind} {code}: {reason}"
+    if code == 404 or (code == 400 and "valid model" in reason.lower()):
+        # A model that left OpenRouter (common with the free ones) or a wrong id: configuration,
+        # never the content; the sources wait until the model is set right.
+        return ProviderUnavailable(
+            f"o modelo {model} não está disponível no OpenRouter: confira o kb.toml ({said})"
+        )
     if code == 401 or (code == 403 and any(w in reason.lower() for w in KEY_WORDS)):
         # A refused key is configuration: the source waits until the key is set right.
         return ProviderUnavailable(f"{said} (the OpenRouter key was refused: check it)")
     if code in OUTAGE_CODES or code >= 500:
         return ProviderUnavailable(said)
-    # 400, 403 (moderation), 404, 413, 422, an error object about the input: the content.
+    # 400, 403 (moderation), 413, 422, an error object about the input: the content.
     return ProviderError(said)
 
 
