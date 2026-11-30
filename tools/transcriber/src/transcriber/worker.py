@@ -33,7 +33,7 @@ from .config import (
     UNAUTHORIZED_BACKOFF_S,
 )
 from .diarize import Diarizer, separate
-from .doc_ingest import DocIngester, DocIngestFailed, LeaseLost
+from .doc_ingest import DocIngester, DocIngestFailed, LeaseLost, RecordingPort
 from .kb_keys import KEY_MISSING, REQUIRED_KEY, is_configuration_error
 from .kb_publish import KbPublisher, KbStepFailed, UnsafePath, VaultBusy
 from .map_upkeep import MapUpkeep
@@ -77,9 +77,10 @@ class _JobStop:
 @dataclass
 class Worker:
     api: ApiClient
-    model: WhisperModel
-    find_speech: SpeechFinder
-    decode: Callable[[Path], np.ndarray]
+    # None on the server (KBC-198): it only publishes, and never asks for a transcription.
+    model: WhisperModel | None
+    find_speech: SpeechFinder | None
+    decode: Callable[[Path], np.ndarray] | None
     stop: threading.Event = field(default_factory=threading.Event)
     heartbeat_s: float = HEARTBEAT_S
     poll_s: float = POLL_S
@@ -99,6 +100,11 @@ class Worker:
     upkeep: MapUpkeep | None = None
     # The API answered 400 to doc-ingest (an API from before KBC-149): not asked again.
     _docs_refused: bool = field(default=False, init=False, repr=False)
+    # KBC-198 (ADR 0042): the sound of recording links, for a server that writes the vault and
+    # that the video sites refuse; this Mac downloads it and writes nothing in the vault.
+    links: RecordingPort | None = None
+    # The API answered 400 to link-audio (an API from before KBC-198): not asked again.
+    _links_refused: bool = field(default=False, init=False, repr=False)
     # The automatic sync with production (KBC-100): without a host, the owner syncs by hand.
     sync: VaultSync | None = None
     # The sign of life the app shows to masters (KBC-114): kept always, sent with a reporter.
@@ -139,10 +145,24 @@ class Worker:
             self.reporter.send(self.status)
 
     @property
+    def transcribes(self) -> bool:
+        return self.model is not None
+
+    @property
     def kinds(self) -> tuple[str, ...]:
-        kinds = ("transcribe", "diarize") if self.diarizer else ("transcribe",)
-        kinds = (*kinds, "voice-profile") if self.embedder else kinds
+        kinds: tuple[str, ...] = ()
+        if self.transcribes:
+            kinds = ("transcribe", "diarize") if self.diarizer else ("transcribe",)
+            kinds = (*kinds, "voice-profile") if self.embedder else kinds
+            if self._recordings() is not None and not self._links_refused:
+                kinds = (*kinds, "link-audio")
         return (*kinds, "kb-publish") if self._publishes() else kinds
+
+    def _recordings(self) -> RecordingPort | None:
+        """yt-dlp: the publisher's own, or the one this Mac downloads links with."""
+        if self.docs is not None and self.docs.recordings is not None:
+            return self.docs.recordings
+        return self.links
 
     def _publishes(self) -> bool:
         blocked = any(one["kind"] == "kb-publish" for one in self.unavailable)
@@ -230,21 +250,17 @@ class Worker:
         self._recheck_keys()
         kinds = self._kinds_now()
         asked = self._lease_kinds(kinds)
+        # Nothing to ask for now (the vault busy on a server that only publishes): the API
+        # would answer 400 to an empty list, so this turn only looks after the map.
         try:
-            job = self.api.lease(asked)
+            job = self.api.lease(asked) if asked else None
         except (Unauthorized, TokenError) as err:
             message = REVOKED if isinstance(err, Unauthorized) else str(err)
             log.error(message)
             self._say("error", message)
             return "revoked"
         except ApiError as err:
-            if err.status == 400 and "doc-ingest" in asked:
-                # An API from before KBC-149 does not know the kind: the rest goes on.
-                log.warning("the API does not take doc-ingest yet: not asked again")
-                self._docs_refused = True
-                return "lease-error"
-            log.warning("could not lease a job: %s", err)
-            self._say("error", f"sem resposta da API: {err}")
+            self._lease_failed(err, asked)
             return "lease-error"
         if job is None:
             if self._upkeep_map():
@@ -259,6 +275,22 @@ class Worker:
                 self._say("idle")
             return "idle"
         return self._run_job(job)
+
+    def _lease_failed(self, err: ApiError, asked: tuple[str, ...]) -> None:
+        """An API from before a kind (400) is not asked for it again; the rest goes on."""
+        if err.status == 400 and "link-audio" in asked:
+            # KBC-198: an API from before it.
+            log.warning("the API does not take link-audio yet: not asked again")
+            self._links_refused = True
+            self.status.kinds = self.kinds
+            return
+        if err.status == 400 and "doc-ingest" in asked:
+            # KBC-149: an API from before it.
+            log.warning("the API does not take doc-ingest yet: not asked again")
+            self._docs_refused = True
+            return
+        log.warning("could not lease a job: %s", err)
+        self._say("error", f"sem resposta da API: {err}")
 
     def _upkeep_map(self) -> bool:
         """One behind collection map's round, under the vault's lock; False when there is none
@@ -441,7 +473,8 @@ class Worker:
 
     def _doc_ingest(self, job: dict, work: Path, progress: dict, stop: _JobStop) -> None:
         """A sent document or link into the collection, step by step (KBC-149 FR-2)."""
-        if self.docs is None or self.publisher is None:
+        downloads = job["source"]["kind"] in ("recording", "list")
+        if not downloads and (self.docs is None or self.publisher is None):
             raise RuntimeError("leased a doc-ingest job without kb-map, a vault and kb")
         try:
             done = self._do_ingest(self.publisher, job, work, progress)
@@ -463,7 +496,7 @@ class Worker:
                 self._ingested(job, progress, *done)
 
     def _do_ingest(
-        self, publisher: KbPublisher, job: dict, work: Path, progress: dict
+        self, publisher: KbPublisher | None, job: dict, work: Path, progress: dict
     ) -> tuple[dict, float] | None:
         """What ended in the vault; None for what goes another way (a recording, a list)."""
         # A download may take long and writes nothing in the vault: it holds no lock.
@@ -474,6 +507,8 @@ class Worker:
         if kind == "list":
             self._list(job)
             return None
+        if publisher is None:
+            raise RuntimeError("leased a document without a vault")
         with publisher.locked():
             return self._ingest_document(job, work, progress)
 
@@ -542,9 +577,10 @@ class Worker:
 
     def _list(self, job: dict) -> None:
         """A channel or playlist: what it holds, for the person to choose (KBC-186 R7)."""
-        if self.docs is None or self.docs.recordings is None:
+        recordings = self._recordings()
+        if recordings is None:
             raise DocIngestFailed("conversion-failed", "yt-dlp is not on this Mac")
-        entries = self.docs.recordings.entries(job["source"]["url"])
+        entries = recordings.entries(job["source"]["url"])
         if self.api.doc_entries(job, entries):
             log.info("job %s: a list of %d recordings", job["id"], len(entries))
         else:
@@ -552,9 +588,10 @@ class Worker:
 
     def _recording(self, job: dict, work: Path) -> None:
         """KBC-142 BR-5: the link's audio goes to the API and takes the media path."""
-        if self.docs is None or self.docs.recordings is None:
+        recordings = self._recordings()
+        if recordings is None:
             raise DocIngestFailed("conversion-failed", "yt-dlp is not on this Mac")
-        audio = self.docs.recordings.download(job["source"]["url"], work)
+        audio = recordings.download(job["source"]["url"], work)
         media_id = self.api.upload_recording_audio(job, audio)
         if media_id:
             log.info("job %s: its audio is the recording %s", job["id"], media_id)

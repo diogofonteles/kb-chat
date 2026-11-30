@@ -15,8 +15,15 @@ from pathlib import Path
 from .config import PROFILE_ENV, of_profile, profile
 from .secret import CachedToken, TokenError, load_token, save_keychain
 
+# KBC-198: the server's container keeps this state in a volume of its own.
 CONFIG_FILE = (
-    Path.home() / "Library" / "Application Support" / "nova-alexandria-transcriber" / "config.json"
+    Path(os.environ["KB_CHAT_TRANSCRIBER_DIR"]) / "config.json"
+    if os.environ.get("KB_CHAT_TRANSCRIBER_DIR")
+    else Path.home()
+    / "Library"
+    / "Application Support"
+    / "nova-alexandria-transcriber"
+    / "config.json"
 )
 # What the automatic sync left pending, and when it last ran (KBC-100 FR-4).
 # What the service runs with: `uv run` installs a missing extra by itself before the worker
@@ -159,6 +166,8 @@ def run(args: argparse.Namespace) -> int:
         publisher=publisher,
         # KBC-149: documents and links sent from the app, with kb-map next to this tool.
         docs=docs_of(publisher, env),
+        # KBC-198: recording links for a server that writes the vault, with yt-dlp here.
+        links=links_of(),
         # KBC-114: what this Mac is doing, shown to masters in the app.
         status=status,
         reporter=reporter,
@@ -230,6 +239,80 @@ def docs_of(publisher, env: dict | None = None):
     yt_dlp = shutil.which("yt-dlp")
     recordings = YtDlp(yt_dlp, node_or_none()) if yt_dlp else None
     return DocIngester(publisher, kb_map, recordings)
+
+
+def links_of():
+    """yt-dlp on this Mac, for the recording links the server cannot download (KBC-198)."""
+    from .doc_ingest import YtDlp, node_or_none
+
+    yt_dlp = shutil.which("yt-dlp")
+    return YtDlp(yt_dlp, node_or_none()) if yt_dlp else None
+
+
+def serve_vault(args: argparse.Namespace) -> int:
+    """`transcriber serve-vault`: the server's own worker (KBC-198, ADR 0042). The vault on the
+    server is the original: this publishes track documents, ingests what is sent from the app,
+    keeps the collection maps current and hands the index to the API, and never transcribes.
+    Everything comes from its container's environment: the API, the token, the vault, kb's keys."""
+    from .api import ApiClient
+    from .index_install import IndexInstallError, index_install_of
+    from .kb_keys import EnvKeys, kb_env, kb_problems
+    from .status import StatusReporter
+    from .worker import Worker
+
+    api_url = os.environ.get("KB_CHAT_API_URL")
+    vault = os.environ.get("KB_CHAT_VAULT")
+    live = os.environ.get("KB_CHAT_LIVE_INDEX")
+    if not api_url or not vault or not live:
+        print(
+            "serve-vault precisa de KB_CHAT_API_URL, KB_CHAT_VAULT e KB_CHAT_LIVE_INDEX",
+            file=sys.stderr,
+        )
+        return 2
+    name = (os.environ.get("KB_CHAT_TRANSCRIBER_NAME") or "servidor")[:100]
+    try:
+        api = ApiClient(api_url, CachedToken(load_token), name)
+        load_token()
+    except (TokenError, ValueError) as err:
+        print(str(err), file=sys.stderr)
+        return 2
+    env = kb_env(EnvKeys())
+    args.no_kb_publish = False
+    publisher = publisher_of(args, vault, env)
+    if publisher is None:
+        print(f"serve-vault: sem kb no PATH ou sem acervo em {vault}", file=sys.stderr)
+        return 2
+    install = index_install_of(
+        publisher.vault, live=Path(live), state_file=profiled(SYNC_STATE_FILE)
+    )
+    try:
+        if install.installer is not None and install.installer.seed():
+            logging.getLogger("transcriber").info("working index started from the API's")
+    except (OSError, IndexInstallError) as err:
+        print(f"serve-vault: {err}", file=sys.stderr)
+        return 2
+    status = status_of(publisher)
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    worker = Worker(
+        api=api,
+        model=None,
+        find_speech=None,
+        decode=None,
+        stop=stop,
+        publisher=publisher,
+        docs=docs_of(publisher, env),
+        status=status,
+        reporter=StatusReporter(api),
+        unavailable=kb_problems(vault, publisher, env),
+        reload_kb_env=lambda: kb_env(EnvKeys()),
+    )
+    if args.poll:
+        worker.poll_s = args.poll
+    worker.sync = install
+    worker.upkeep = upkeep_of(publisher)
+    return worker.run()
 
 
 def upkeep_of(publisher, state_file: Path | None = None):
@@ -466,6 +549,12 @@ def main(argv: list[str] | None = None) -> int:
         help="never sync the vault with production by itself (KBC-100)",
     )
     running.set_defaults(handler=run)
+    server = commands.add_parser(
+        "serve-vault",
+        help="the server's worker: publishes into the vault it holds, never transcribes (KBC-198)",
+    )
+    server.add_argument("--poll", type=float, help="seconds between leases when idle (30)")
+    server.set_defaults(handler=serve_vault)
     background = commands.add_parser(
         "service",
         parents=[profiled_parser],

@@ -96,6 +96,17 @@ this tool, the worker asks for them with `kb-publish` and, under the same vault 
 The first run installs the converters (Docling brings torch), once. An API from before
 KBC-149 answers 400 to `doc-ingest`: the worker then stops asking for it until restarted.
 
+## On the server: the vault's only writer (KBC-198, ADR 0042)
+
+In production the vault's original is on the VM. The `vault-worker` service there runs `transcriber serve-vault`. It publishes track documents, converts and ingests what is sent from the app, keeps the collection maps current, and hands each new index to the API. It never transcribes. Everything comes from its container's environment:
+
+- `KB_CHAT_API_URL` with `KB_CHAT_API_INTERNAL_HOSTS`;
+- `KB_CHAT_TRANSCRIBER_TOKEN`, which is the API's `KB_CHAT_VAULT_WORKER_TOKEN`;
+- `KB_CHAT_VAULT`, `KB_CHAT_LIVE_INDEX` and `KB_MAP_PROJECT`;
+- kb's keys.
+
+See `deploy/compose.yml` and runbook 7d. With the server holding the vault, no Mac may publish. A Mac that transcribes and has `yt-dlp` on PATH also asks for `link-audio`: it downloads the sound of recording links (the video sites refuse the VM) and writes no vault.
+
 ## The kb's AI keys (KBC-117)
 
 `kb classify` and `kb link` need `OPENROUTER_API_KEY` (and read `ANTHROPIC_API_KEY` and
