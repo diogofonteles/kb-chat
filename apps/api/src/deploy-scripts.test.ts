@@ -545,6 +545,27 @@ describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
     expect(await calls(dry.log)).not.toContain(' update ');
   });
 
+  it('KBC-142: a sub-collection with a map is checked and held back on its own', async () => {
+    const mac = await aMacWithMap('fails');
+    const nested = join(mac.env.KB_VAULT, 'udv', 'palavra-do-mestre');
+    await mkdir(join(nested, 'map'), { recursive: true });
+    await writeFile(join(mac.env.KB_VAULT, 'udv', 'topic.yaml'), 'title: UDV\n');
+    await writeFile(join(nested, 'topic.yaml'), 'title: Palavra\n');
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm', '--dry-run'],
+      env: mac.env,
+    });
+
+    expect(done.code, done.output).toBe(0);
+    expect(done.output).toContain(
+      'kb-map check failed for udv/palavra-do-mestre',
+    );
+    const log = await calls(mac.log);
+    // udv itself has no map: kb-map never runs for it.
+    expect(log).not.toMatch(/check udv\n/);
+    expect(log).toContain('[--exclude=/udv/palavra-do-mestre/map/]');
+  });
+
   it('a topic without a map never runs kb-map', async () => {
     const mac = await aMac();
     const done = await run(join(SCRIPTS, 'sync-vault.sh'), {

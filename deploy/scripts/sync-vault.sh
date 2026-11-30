@@ -13,7 +13,7 @@
 #                      what the transcriber runs by itself after a publication (KBC-100).
 #                      Refused, with nothing sent, when the VM's install-index.sh has none
 #   --dry-run          list the changes, send nothing
-# The collection map (ADR 0039, KBC-141 FR-3): every topic with a map/ folder runs
+# The collection map (ADR 0039, KBC-141 FR-3): every topic (and sub-topic) with a map/ folder runs
 # `kb-map check` first; when it fails, the paths kb-map owns in that topic (`kb-map paths`) are
 # held back, so production keeps its previous map, and the rest of the vault is sent. Before the
 # check, a real run takes deleted sources out of the map (`kb-map update --prune`, no model call,
@@ -102,28 +102,30 @@ else
   KB_MAP_CMD=(uv run --quiet --project "$REPO_ROOT/tools/kb-map" kb-map)
 fi
 MAP_EXCLUDES=()
-for topic_dir in "$VAULT"/*/; do
-  topic="$(basename "$topic_dir")"
-  case "$topic" in _* | .*) continue ;; esac
-  [ -f "$topic_dir/topic.yaml" ] && [ -d "$topic_dir/map" ] || continue
+# Collections and sub-collections (`udv/palavra-do-mestre`, two levels as the API reads them).
+while IFS= read -r topic_yaml; do
+  topic_dir="$(dirname "$topic_yaml")"
+  topic="${topic_dir#"$VAULT"/}"
+  [ -d "$topic_dir/map" ] || continue
   if [ "$DRY_RUN" -eq 0 ]; then
-    if ! prune="$("${KB_MAP_CMD[@]}" --vault "$VAULT" update "$topic" --prune 2>&1)"; then
+    if ! prune="$("${KB_MAP_CMD[@]}" --vault "$VAULT" update "$topic" --prune </dev/null 2>&1)"; then
       echo "sync-vault: kb-map update --prune failed for $topic (the check decides what is sent):" >&2
       tail -n 5 <<<"$prune" | sed 's/^/  /' >&2
     fi
   fi
-  if check="$("${KB_MAP_CMD[@]}" --vault "$VAULT" check "$topic" 2>&1)"; then
+  if check="$("${KB_MAP_CMD[@]}" --vault "$VAULT" check "$topic" </dev/null 2>&1)"; then
     echo "sync-vault: kb-map check $topic: ok"
     continue
   fi
   echo "sync-vault: kb-map check failed for $topic; its map is not sent and production keeps the previous one:" >&2
   tail -n 20 <<<"$check" | sed 's/^/  /' >&2
-  owned="$("${KB_MAP_CMD[@]}" --vault "$VAULT" paths "$topic")" ||
+  owned="$("${KB_MAP_CMD[@]}" --vault "$VAULT" paths "$topic" </dev/null)" ||
     die "could not list the paths kb-map owns in $topic; nothing was sent"
   while IFS= read -r path; do
     [ -n "$path" ] && MAP_EXCLUDES+=("--exclude=/$topic/$path")
   done <<<"$owned"
-done
+done < <(find "$VAULT" -mindepth 2 -maxdepth 3 -name topic.yaml \
+  -not -path "$VAULT/_*" -not -path "$VAULT/.*" -not -path '*/raw/*' | LC_ALL=C sort)
 
 RSYNC=(rsync -az --human-readable --itemize-changes --partial)
 # The VM's rsync runs holding the deploy lock: a deploy and a sync never run together.
