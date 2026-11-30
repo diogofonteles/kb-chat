@@ -16,6 +16,7 @@ it alone, still pending with why, so one bad file never spends every job's budge
 content, or naming it with `--doc`, tries it again.
 """
 
+import fcntl
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,6 +33,8 @@ class MapStatus:
     pending: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Resolved in this run: a failure later in the same run keeps counting its attempts.
     _resolved: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+    # Every source this run marked or resolved: what it says about the others on disk is kept.
+    _touched: set[str] = field(default_factory=set, repr=False)
 
     @staticmethod
     def load(layout: MapLayout) -> "MapStatus":
@@ -41,6 +44,7 @@ class MapStatus:
 
     def mark_pending(self, doc: str, reason: str, failed_on: str | None = None) -> None:
         """`failed_on`: the body hash of a content that failed by itself (counted)."""
+        self._touched.add(doc)
         before = self.pending.get(doc) or self._resolved.get(doc) or {}
         entry: dict[str, Any] = {
             "reason": " ".join(reason.split())[:300],
@@ -65,6 +69,7 @@ class MapStatus:
         )
 
     def resolve(self, doc: str) -> None:
+        self._touched.add(doc)
         entry = self.pending.pop(doc, None)
         if entry is not None:
             self._resolved[doc] = entry
@@ -73,7 +78,20 @@ class MapStatus:
         return doc in self.pending
 
     def save(self, topic: Topic) -> dict[str, Any]:
-        """Writes the file: every source with current sections is mapped unless pending."""
+        """Writes the file under a short lock of its own: a run that could not get the map's
+        lock still records its sources as pending, and what another run marked about sources
+        this one never touched is kept."""
+        lock = self.layout.topic.vault / f".kb-map.{topic.slug.replace('/', '__')}.status.lock"
+        self.layout.root.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            on_disk = read_json(self.layout.status_file, default={}) or {}
+            for doc, entry in (on_disk.get("pending") or {}).items():
+                if doc not in self._touched and doc not in self.pending:
+                    self.pending[doc] = entry
+            return self._write(topic)
+
+    def _write(self, topic: Topic) -> dict[str, Any]:
         documents = set(topic.documents())
         self.pending = {doc: why for doc, why in self.pending.items() if doc in documents}
         mapped: dict[str, str] = {}

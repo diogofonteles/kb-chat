@@ -31,6 +31,7 @@ def test_every_subcommand_is_registered_by_discovery():
     assert register_all(sub) == [
         "add",
         "backfill",
+        "behind",
         "check",
         "convert",
         "dossier",

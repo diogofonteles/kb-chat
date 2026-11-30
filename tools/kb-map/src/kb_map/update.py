@@ -88,6 +88,7 @@ class UpdateReport:
             "aspects": self.aspects,
             "problems": [str(p) for p in self.problems],
             "skipped": self.skipped or None,
+            "newly_pending": self.newly_pending,
             "spent_usd": round(ledger.spent_usd, 6),
             "calls": ledger.calls,
         }
@@ -214,9 +215,16 @@ class Updater:
         reason = None if tree.nodes or prune_only else self._backfill_reason(documents)
         if reason is not None:
             # No model call: the backfill maps them. A source it already cut is not marked.
-            for doc in present:
-                if not _is_cut(self.topic, self.layout, doc):
-                    self._mark(doc, reason)
+            waiting = present
+            if reason == REASON_AWAITS_BACKFILL:
+                # Every source not mapped yet waits for it, said once (ADR 0039 §12).
+                waiting = sorted(documents)
+            for doc in waiting:
+                if _is_cut(self.topic, self.layout, doc):
+                    continue
+                if (self.status.pending.get(doc) or {}).get("reason") == reason:
+                    continue  # already said: the file is not written again
+                self._mark(doc, reason)
             self.status.save(self.topic)
             self.report.pending = self._pending_of(targets)
             self.report.skipped = f"the map has no tree yet ({reason})"
@@ -322,8 +330,10 @@ class Updater:
                 self.touched |= retract(self.layout, tree, {doc})
             ok_keys = self._ok_keys(doc)
             if outcome.state == "unchanged" and ok_keys <= set(tree.assignments):
+                # Pending until now (a run stopped before its dossier): mapped by this run.
+                was_pending = self.status.is_pending(doc)
                 self.status.resolve(doc)
-                self.report.unchanged.append(doc)
+                (self.report.mapped if was_pending else self.report.unchanged).append(doc)
                 continue
             to_place.append(doc)
         tree.save(self.layout)

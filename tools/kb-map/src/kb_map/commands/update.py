@@ -18,6 +18,7 @@ import json
 from ..lock import MapBusy, map_lock
 from ..log import append_log
 from ..providers import BudgetExceeded, Ledger, UsageLimit
+from ..status import MapStatus
 from ..update import CATCH_UP_MAX_USD, Updater, UpdateReport, run_catch_up, target_id
 from ._common import add_provider, add_topic, make_ledger, open_topic
 
@@ -110,9 +111,16 @@ def run(args: argparse.Namespace) -> int:
             if catching_up:
                 caught = run_catch_up(ctx.topic, caught_ledger, exclude=docs or ())
     except MapBusy as err:
-        # Another run holds the map: these sources wait for the next job's catch-up (BR-3).
+        # Another run holds the map: these sources wait for the next catch-up (BR-3), and say
+        # so in status.json (written under its own short lock, never the map's).
         report = UpdateReport(skipped=str(err))
         report.pending = {doc: str(err) for doc in docs or []}
+        if docs and not args.prune:
+            status = MapStatus.load(ctx.layout)
+            for doc in docs:
+                status.mark_pending(doc, str(err))
+            status.save(ctx.topic)
+            report.newly_pending = dict(report.pending)
     _log(ctx, "kb-map update", report)
     if caught is not None:
         _log(ctx, "kb-map update (catch-up)", caught)

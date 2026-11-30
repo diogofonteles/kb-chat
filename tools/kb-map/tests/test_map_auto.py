@@ -877,3 +877,106 @@ def test_an_ok_section_with_no_context_is_out_of_the_map_too():
         "status": "fora-do-mapa",
         "reason": "sem ensinamento",
     }
+
+
+# ---- QA's F-1, F-3, F-4 and the idle worker's check ------------------------------------------
+
+
+def test_a_pending_source_mapped_by_a_later_run_counts_as_mapped(vault, model, monkeypatch, capsys):
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    # Cut and placed, then the run's calls end before its dossier: placed, pending.
+    from kb_map.update import Updater
+
+    Updater(topic, Ledger(model.fake, max_calls=2)).run([doc])
+    assert doc in read_json(MapLayout(topic).status_file)["pending"]
+    assert any(k.startswith(doc) for k in Tree.load(MapLayout(topic)).assignments)
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    assert doc in _json(capsys)["catch_up"]["mapped"]
+    log = (vault / TOPIC / "log.md").read_text(encoding="utf-8")
+    assert log.count(f"- mapeado: {doc}") == 1
+    assert run_check(topic) == []
+
+
+def test_a_busy_map_still_records_the_jobs_sources_as_pending(vault, model, capsys):
+    import subprocess
+    import sys
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import time,fcntl,sys; f=open(sys.argv[1],'a+'); "
+            "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(5)",
+            str(vault / f".kb-map.{TOPIC}.lock"),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout.readline().strip() == "held"
+    try:
+        assert _update(vault, "--doc", doc, "--lock-wait", "0.2", "--json") == 0
+    finally:
+        holder.kill()
+
+    status = read_json(MapLayout(topic).status_file)
+    assert "another kb-map run" in status["pending"][doc]["reason"]
+    assert set(status["mapped"]) == set(topic.documents()) - {doc}
+
+
+def test_a_large_collection_without_a_tree_names_every_unmapped_source_once(vault, model, capsys):
+    from kb_map.update import BOOTSTRAP_MAX_SOURCES, REASON_AWAITS_BACKFILL
+
+    topic = _without_concepts(vault)
+    extra = _many(vault, BOOTSTRAP_MAX_SOURCES)
+    model.fake.calls.clear()
+
+    assert _update(vault, "--doc", extra[0], "--json") == 0
+
+    layout = MapLayout(topic)
+    pending = read_json(layout.status_file)["pending"]
+    assert set(pending) == set(topic.documents())
+    assert {e["reason"] for e in pending.values()} == {REASON_AWAITS_BACKFILL}
+    assert model.fake.calls == []
+    written = layout.status_file.stat().st_mtime_ns
+    import time as clock
+
+    clock.sleep(0.01)
+    assert _update(vault, "--doc", extra[1], "--json") == 0
+    assert layout.status_file.stat().st_mtime_ns == written  # nothing new: not written again
+
+
+def test_behind_tells_cheaply_whether_a_collection_needs_a_catch_up(vault, model, capsys):
+    from kb_map.update import BOOTSTRAP_MAX_SOURCES
+
+    build_corpus(vault, with_recipe=False)
+
+    def behind():
+        capsys.readouterr()
+        assert cli.main(["--vault", str(vault), "behind", TOPIC]) == 0
+        return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+    assert behind()["behind"] is True  # a small collection with no map yet
+    assert _update(vault, "--json") == 0
+    model.fake.calls.clear()
+    assert behind()["behind"] is False
+    write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    assert behind()["behind"] is True
+    assert model.fake.calls == []  # never a model call
+
+    big = vault / "grande"
+    (big / "raw").mkdir(parents=True)
+    (big / "topic.yaml").write_text("slug: grande\ntitle: Grande\n", encoding="utf-8")
+    for n in range(BOOTSTRAP_MAX_SOURCES + 1):
+        (big / "raw" / f"{n}.md").write_text(f"---\ntitle: {n}\n---\n# {n}\n\nO ritmo.\n", "utf-8")
+    capsys.readouterr()
+    assert cli.main(["--vault", str(vault), "behind", "grande"]) == 0
+    answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert answer["behind"] is False and "backfill" in answer["why"]
