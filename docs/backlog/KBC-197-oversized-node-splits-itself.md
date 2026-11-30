@@ -28,8 +28,9 @@ No backfill da UDV (30/11, 350 fontes, deepseek-v4-flash do `kb.toml`), os dossi
 - BR-1: um dossiê cuja resposta é cortada no `max_tokens` nas duas tentativas (16.000 e 32.000) divide o nó pelo caminho de refinamento da árvore, com os ids estáveis e as edições do dono respeitadas, e compila o nó e os filhos na mesma execução, dentro do orçamento, do teto de chamadas e do prazo da execução.
 - BR-2: um nó tem no máximo `MAX_SIZE` (100) trechos. O update divide só o nó que recebeu seções suas e passou do limite; um nó que ele não tocou nunca é dividido às custas do job.
 - BR-3: um nó fixado pelo dono (`pin`) nunca é dividido sozinho, nem no `tree build`.
-- BR-4: um nó que não pode ser dividido (fixado, na profundidade máxima, com menos de 6 trechos, ou cuja divisão não tirou nada dele) é compilado por partes: lotes de 100 trechos, um pedido por lote, os aspectos juntados pelo nome num só artigo; um lote ainda cortado é dividido ao meio. O dossiê guarda `parts`, e a próxima compilação desse nó vai direto por partes, sem pagar de novo os dois cortes.
-- BR-5: um trecho sozinho que não cabe numa resposta faz o dossiê falhar com o motivo; no update isso conta como falha do conteúdo (limite de 3), e o nó deixa de ser pago em todo job.
+- BR-4: um nó que não pode ser dividido (fixado, na profundidade máxima, com menos de 6 trechos, ou cuja divisão respondida não tirou nada dele) é compilado por partes: lotes de 100 trechos, um pedido por lote, os aspectos juntados pelo nome (sem diferença de maiúsculas e acentos) num só artigo; um lote ainda cortado é dividido ao meio. O dossiê guarda `parts`, o lote que coube (`part_size`) e o motivo (`unsplit`); enquanto o nó continuar indivisível, a próxima compilação vai direto por partes nesse tamanho, sem pagar de novo os cortes.
+- BR-4a: uma divisão cuja chamada falhou não prova nada sobre o nó: uma queda do provedor deixa o nó indisponível (sem revisão, sem contar tentativa, divide de novo na próxima execução); uma resposta inaproveitável é falha do nó. Nenhuma das duas vai para partes.
+- BR-5: um trecho sozinho que não cabe numa resposta faz o dossiê falhar com o motivo. No update, só as fontes da própria execução são culpadas: num filho criado pela divisão, os trechos que já estavam no mapa continuam mapeados e nunca vão para a revisão; um filho cujos próprios trechos falham sempre espera na fila de revisão com o motivo, contado sobre o seu conjunto de trechos, e depois de 3 tentativas com o mesmo conjunto nenhum job paga por ele de novo.
 - BR-6: uma parada por orçamento ou por limite de uso durante a divisão não manda o nó para a revisão: a próxima execução continua de onde parou.
 
 ## Acceptance criteria
@@ -39,6 +40,8 @@ No backfill da UDV (30/11, 350 fontes, deepseek-v4-flash do `kb.toml`), os dossi
 - AC-4 (BR-2, negativo): Given um nó acima do limite, When um update coloca seções só em outro nó, Then não há chamada de divisão.
 - AC-5 (BR-3, BR-4): Given um nó fixado grande demais, When o dossiê roda, Then ele é compilado em 2 partes, e a recompilação vai direto por partes, sem cortes.
 - AC-6 (BR-5): Given um trecho que sozinho não cabe, When o dossiê roda, Then vai para a revisão com o motivo, com chamadas limitadas; no update, depois de 3 falhas, nenhum job paga de novo.
+- AC-8 (BR-5): Given um filho recém-criado pela divisão que falha, When o update roda, Then só a fonte nova fica pendente, as antigas continuam no artigo, nada vai a-revisar, e o check fecha verde quando o filho compila; se ele falhar sempre, depois de 3 tentativas nenhum catch-up paga por ele.
+- AC-9 (BR-4a): Given uma queda no pedido de divisão, When o dossiê roda, Then o nó fica indisponível, sem `parts`, e a próxima execução o divide.
 - AC-7 (BR-6): Given o teto de chamadas atingido antes da divisão, When o dossiê para, Then o nó não vai para a revisão e a próxima execução o divide.
 
 ## Test strategy
