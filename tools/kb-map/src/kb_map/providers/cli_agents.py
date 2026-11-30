@@ -6,6 +6,7 @@ subscription), which the ledger counts; Codex reports none, so `--max-usd` canno
 """
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -53,7 +54,8 @@ class ClaudeCliProvider:
         self._run = runner
 
     def ask(self, request: Request) -> Reply:
-        command = ["claude", "-p", "--output-format", "json"]
+        # No tool at all: a second turn can then only be the CLI going on past its limit.
+        command = ["claude", "-p", "--output-format", "json", "--tools", ""]
         if self.model:
             command += ["--model", self.model]
         with tempfile.TemporaryDirectory(prefix="kb-map-claude-") as empty:
@@ -66,6 +68,9 @@ class ClaudeCliProvider:
                     check=False,
                     cwd=empty,
                     timeout=TIMEOUT_S,
+                    # The request's budget, as OpenRouter gets it: a cut answer asked again
+                    # with more room really gets more (KBC-197).
+                    env={**os.environ, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(request.max_tokens)},
                 )
             except (FileNotFoundError, subprocess.TimeoutExpired) as err:
                 raise ProviderUnavailable(f"claude could not run: {err}") from None
@@ -87,6 +92,10 @@ class ClaudeCliProvider:
             text=str(answer.get("result", "")),
             usd=float(answer.get("total_cost_usd") or 0.0),
             model=self.model or "claude",
+            # Past its output limit `claude -p` goes on in more turns and answers only the
+            # last piece (stop_reason still "end_turn"). No tool is allowed, so a second turn
+            # means the answer was cut: the dossier then splits its node (KBC-197).
+            truncated=int(answer.get("num_turns") or 1) > 1,
         )
 
 

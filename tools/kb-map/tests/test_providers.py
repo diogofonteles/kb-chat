@@ -164,9 +164,77 @@ def test_claude_gets_the_prompt_on_stdin_and_reports_its_cost():
 
     reply = ClaudeCliProvider(model="haiku", runner=runner).ask(REQUEST)
     assert reply.usd == 0.02
-    assert seen["command"] == ["claude", "-p", "--output-format", "json", "--model", "haiku"]
+    assert seen["command"] == [
+        "claude",
+        "-p",
+        "--output-format",
+        "json",
+        "--tools",
+        "",
+        "--model",
+        "haiku",
+    ]
     assert '"blocks"' in seen["input"]
     assert "kb-map-claude-" in seen["cwd"]
+
+
+def test_claude_answers_within_the_requests_token_budget(monkeypatch):
+    # The CLI ignores a budget it is not told: without it a larger second try of a cut dossier
+    # or split would get the same room again (KBC-197).
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "999")
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen["env"] = kwargs["env"]
+        envelope = {"result": "{}", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    ClaudeCliProvider(runner=runner).ask(REQUEST)
+    assert seen["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "100"
+    assert seen["env"]["PATH"] == "/usr/bin:/bin"
+
+
+def test_a_claude_answer_that_ran_past_its_output_limit_is_a_truncated_answer():
+    # Measured on claude 2026-11-30: past its output limit, `claude -p` goes on by itself in
+    # more turns and answers only the last piece, with `stop_reason: end_turn`. With no tool
+    # allowed, a second turn can only be that, so the broken JSON is a cut, not the content.
+    def runner(command, **kwargs):
+        envelope = {
+            "result": '9, "text": "fim"}]}',
+            "total_cost_usd": 0.4,
+            "is_error": False,
+            "stop_reason": "end_turn",
+            "num_turns": 4,
+        }
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    provider = ClaudeCliProvider(model="sonnet", runner=runner)
+    assert provider.ask(REQUEST).truncated is True
+    ledger = Ledger(provider)
+    with pytest.raises(TruncatedAnswer, match=r"cut at max_tokens"):
+        ledger.ask_json(REQUEST)
+    assert ledger.spent_usd == pytest.approx(0.4)
+
+
+def test_a_valid_claude_answer_after_more_turns_is_still_taken():
+    def runner(command, **kwargs):
+        envelope = {"result": '{"ok": true}', "is_error": False, "num_turns": 2}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    assert Ledger(ClaudeCliProvider(runner=runner)).ask_json(REQUEST) == {"ok": True}
+
+
+def test_a_claude_answer_in_one_turn_is_not_called_truncated():
+    def runner(command, **kwargs):
+        envelope = {"result": "no json", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    provider = ClaudeCliProvider(runner=runner)
+    assert provider.ask(REQUEST).truncated is False
+    with pytest.raises(ProviderError) as err:
+        Ledger(provider).ask_json(REQUEST)
+    assert not isinstance(err.value, TruncatedAnswer)
 
 
 def test_codex_reads_its_last_message_and_costs_nothing_known():

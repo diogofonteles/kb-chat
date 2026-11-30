@@ -55,6 +55,9 @@ class Model:
         self.mixed_statement = True
         # A task answered cut (finish `length`) while its `max_tokens` is below this budget.
         self.cut_below: dict[str, int] = {}
+        # A task answered cut whatever its budget while its payload holds more sections than
+        # this (a subject too large for one answer, KBC-197).
+        self.cut_above: dict[str, int] = {}
 
     # ---- sections ----------------------------------------------------------------------------
 
@@ -220,7 +223,10 @@ class Model:
 
     def _cutting(self, task: str, handler: Callable[[Request], dict[str, Any]]):
         def answer(request: Request) -> dict[str, Any] | Reply:
-            if request.max_tokens < self.cut_below.get(task, 0):
+            too_many = len(request.payload.get("sections") or []) > self.cut_above.get(
+                task, 1 << 30
+            )
+            if request.max_tokens < self.cut_below.get(task, 0) or too_many:
                 return Reply(text='{"cut": [', usd=0.0, model="fake-model", truncated=True)
             return handler(request)
 
