@@ -148,7 +148,8 @@ class Ledger:
     # (the tree retries, the dossier queues) can still be told it ran without the model.
     failures: list[str] = field(default_factory=list)
     # Workers share one ledger (`backfill --workers`): the check and the charge are atomic, the
-    # call itself is not, so n calls in flight may pass the ceiling by at most n calls.
+    # call itself is not, so n calls in flight (workers x window workers) may pass the ceiling
+    # by at most n calls.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def _projected(self, chars: int) -> float:

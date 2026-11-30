@@ -315,17 +315,31 @@ def _read_at_once(
     flight end and are kept, then the stop goes up and the next run resumes."""
     results: dict[int, _WindowResult] = {}
     stop: BaseException | None = None
+    halt = threading.Event()
+
+    def one(n: int) -> _WindowResult | None:
+        return None if halt.is_set() else read(n)  # nothing new leaves after a stop
+
     with ThreadPoolExecutor(max_workers=min(workers, max(1, len(todo)))) as pool:
-        futures = {pool.submit(read, n): n for n in todo}
+        futures = {pool.submit(one, n): n for n in todo}
         for future in as_completed(futures):
             if future.cancelled():
                 continue  # never left: the next run asks it
             try:
-                results[futures[future]] = future.result()
-            except (UsageLimit, BudgetExceeded) as err:
-                stop = stop or err
+                result = future.result()
+            except BaseException as err:
+                halt.set()
                 for other in futures:
                     other.cancel()
+                # A usage limit or the budget wins over another window's bug: the run pauses.
+                if stop is None or (
+                    isinstance(err, (UsageLimit, BudgetExceeded))
+                    and not isinstance(stop, (UsageLimit, BudgetExceeded))
+                ):
+                    stop = err
+                continue
+            if result is not None:
+                results[futures[future]] = result
     if stop is not None:
         raise stop
     return results
