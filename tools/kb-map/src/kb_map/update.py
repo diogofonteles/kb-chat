@@ -78,6 +78,10 @@ class UpdateReport:
     # Sources this run marked pending, or whose reason changed (what the log says).
     newly_pending: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def progress(self) -> bool:
+        return bool(self.mapped or self.removed or self.nodes)
+
     def as_json(self, ledger: Ledger) -> dict[str, Any]:
         return {
             "mapped": self.mapped,
@@ -89,6 +93,9 @@ class UpdateReport:
             "problems": [str(p) for p in self.problems],
             "skipped": self.skipped or None,
             "newly_pending": self.newly_pending,
+            # Real progress: a source mapped or removed, a dossier written differently. What an
+            # idle round judges by (QA U-1), never the mere presence of keys.
+            "progress": self.progress,
             "spent_usd": round(ledger.spent_usd, 6),
             "calls": ledger.calls,
         }
@@ -185,6 +192,10 @@ class Updater:
         self.deadline = deadline
         self.prune_only = False
         self.targets: list[str] = []
+        # What the status said before this run: a reason is "new" only against it.
+        self._start_reasons = {d: e.get("reason") for d, e in self.status.pending.items()}
+        # Each node's dossier as it was: a node counts as touched only if it is written anew.
+        self._dossiers_before = self._dossier_bytes()
 
     # ---- the run ---------------------------------------------------------------------------
 
@@ -391,7 +402,6 @@ class Updater:
                 pages.add(parent)
         if not pages:
             return
-        self.report.nodes = sorted(changed)
         report = None
         if self.report.stopped is None and not self.prune_only:
             try:
@@ -456,7 +466,21 @@ class Updater:
         dossier = read_json(self.layout.dossier_file(node_id))
         return bool(dossier) and dossier.get("sections") == tree.confirmed(node_id)
 
+    def _dossier_bytes(self) -> dict[str, bytes]:
+        folder = self.layout.dossiers_dir
+        if not folder.is_dir():
+            return {}
+        return {path.stem: path.read_bytes() for path in folder.glob("*.json")}
+
     def _finish(self, aspects_before: dict[str, list[str]]) -> None:
+        # The nodes this run really wrote (compiled, or changed by a source leaving): a node
+        # only listed as inexact, and not compiled, is no change.
+        after_bytes = self._dossier_bytes()
+        self.report.nodes = sorted(
+            n
+            for n in self._dossiers_before.keys() | after_bytes.keys()
+            if self._dossiers_before.get(n) != after_bytes.get(n)
+        )
         tree = Tree.load(self.layout)
         refs = load_sections(self.layout)
         titles = page_titles(self.layout, tree)
@@ -490,7 +514,7 @@ class Updater:
     def _mark(self, doc: str, reason: str, failed_on: str | None = None) -> None:
         """Pending with why; a reason new for this source is what the log says (not the list
         of every pending source again)."""
-        before = (self.status.pending.get(doc) or {}).get("reason")
+        before = self._start_reasons.get(doc)
         self.status.mark_pending(doc, reason, failed_on=failed_on)
         if failed_on and self.status.gave_up(doc, failed_on):
             note = REASON_GAVE_UP.format(n=MAX_ATTEMPTS)
@@ -498,6 +522,8 @@ class Updater:
         after = self.status.pending[doc]["reason"]
         if after != before:
             self.report.newly_pending[doc] = str(after)
+        else:
+            self.report.newly_pending.pop(doc, None)
 
     def _leave_out(self, tree: Tree, doc: str, reason: str, failed: bool = False) -> None:
         """The map says nothing about `doc`: out of the tree and the dossiers, pending."""

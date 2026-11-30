@@ -980,3 +980,123 @@ def test_behind_tells_cheaply_whether_a_collection_needs_a_catch_up(vault, model
     assert cli.main(["--vault", str(vault), "behind", "grande"]) == 0
     answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert answer["behind"] is False and "backfill" in answer["why"]
+
+
+# ---- QA (upkeep): progress, not the presence of keys --------------------------------------------
+
+
+class _Raising:
+    def __init__(self, inner, err):
+        self.inner, self.err, self.name, self.calls = inner, err, inner.name, inner.calls
+
+    def ask(self, request):
+        self.calls.append(request)
+        raise self.err
+
+
+def _left_inexact(vault, model):
+    """A source placed whose node's dossier a stopped run never compiled."""
+    from kb_map.update import Updater
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    Updater(topic, Ledger(model.fake, max_calls=2)).run([doc])
+    return topic, doc
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "usage",
+        "budget",
+    ],
+)
+def test_a_catch_up_stopped_again_and_again_reports_no_progress(
+    vault, model, monkeypatch, capsys, error
+):
+    from kb_map.providers import BudgetExceeded, UsageLimit
+
+    topic, doc = _left_inexact(vault, model)
+    err = UsageLimit("usage window") if error == "usage" else BudgetExceeded("100 calls")
+    monkeypatch.setattr(_common, "provider_factory", lambda a, v: _Raising(model.fake, err))
+    log_before = None
+    rounds = []
+    for _ in range(3):
+        capsys.readouterr()
+        assert _update(vault, "--catch-up", "--json") == 0
+        rounds.append(_json(capsys)["catch_up"])
+        log = (vault / TOPIC / "log.md").read_text(encoding="utf-8")
+        if log_before is not None:
+            assert log == log_before  # no line repeated round after round
+        log_before = log
+
+    for caught in rounds:
+        assert caught["progress"] is False
+        assert caught["nodes"] == [] and caught["mapped"] == []
+    # The first round says why it stopped (a new reason); the next ones say nothing new.
+    assert [c["newly_pending"] for c in rounds[1:]] == [{}, {}]
+    assert doc in read_json(MapLayout(topic).status_file)["pending"]
+
+
+def test_an_outage_round_on_a_left_inexact_node_converges(vault, model, monkeypatch, capsys):
+    from kb_map.providers import ProviderUnavailable
+
+    _left_inexact(vault, model)
+    err = ProviderUnavailable("HTTP 503")
+    monkeypatch.setattr(_common, "provider_factory", lambda a, v: _Raising(model.fake, err))
+    progress = []
+    for _ in range(3):
+        capsys.readouterr()
+        assert _update(vault, "--catch-up", "--json") == 0
+        progress.append(_json(capsys)["catch_up"]["progress"])
+    assert progress[1:] == [False, False]
+
+
+def test_a_catch_up_that_compiles_the_left_node_is_progress(vault, model, capsys):
+    _topic, doc = _left_inexact(vault, model)
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    caught = _json(capsys)["catch_up"]
+    assert caught["progress"] is True
+    assert caught["mapped"] == [doc] and "ritmo" in caught["nodes"]
+
+
+def test_status_keeps_what_another_run_marked_on_sources_it_never_touched(vault, model):
+    """F-3 (mutation M1): two runs' saves never erase each other's pending sources."""
+    from kb_map.status import MapStatus
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    layout = MapLayout(topic)
+    first = MapStatus.load(layout)  # the run holding the map
+    other = MapStatus.load(layout)  # a run that found the map busy
+    other.mark_pending("raw/articles/ritmo-ml.md", "another kb-map run is writing the map")
+    other.save(topic)
+    first.mark_pending("raw/articles/polaridade.md", "parou antes de mapear")
+    first.save(topic)
+
+    pending = read_json(layout.status_file)["pending"]
+    assert set(pending) == {"raw/articles/ritmo-ml.md", "raw/articles/polaridade.md"}
+
+
+def test_behind_leaves_out_a_source_that_gave_up(vault, model, capsys):
+    """Mutation M8: a source that failed three times on its content is not a reason to run."""
+    from kb_map.status import MapStatus
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    layout = MapLayout(topic)
+    doc = "raw/articles/ritmo-ml.md"
+    status = MapStatus.load(layout)
+    sha = topic.read(doc).body_sha256
+    for _ in range(MAX_ATTEMPTS):
+        status.mark_pending(doc, "as seções falharam", failed_on=sha)
+    status.save(topic)
+    capsys.readouterr()
+
+    assert cli.main(["--vault", str(vault), "behind", TOPIC]) == 0
+    answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert answer["retryable"] == 0
