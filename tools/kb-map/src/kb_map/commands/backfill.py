@@ -60,6 +60,12 @@ def register(sub) -> None:
         "--workers", type=int, default=1, help="sources cut at once (the model calls in flight)"
     )
     parser.add_argument(
+        "--window-workers",
+        type=int,
+        default=1,
+        help="windows of one long source read at once (KBC-199; calls in flight: workers x this)",
+    )
+    parser.add_argument(
         "--group",
         action="append",
         default=[],
@@ -104,7 +110,13 @@ def run(args: argparse.Namespace) -> int:
         return 1
     ledger = _ledger(args, ctx.vault)
     try:
-        return Backfill(ctx.topic, ledger, max_pauses=args.max_pauses, workers=args.workers).run(
+        return Backfill(
+            ctx.topic,
+            ledger,
+            max_pauses=args.max_pauses,
+            workers=args.workers,
+            window_workers=args.window_workers,
+        ).run(
             pilot=args.pilot,
             subject=args.pilot_subject,
             pilot_docs=args.pilot_docs,
