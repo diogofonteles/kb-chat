@@ -529,3 +529,20 @@ def test_a_first_build_stopped_by_the_budget_keeps_what_it_placed(vault, model, 
     }
     assert not asked & placed  # never paid for twice
     assert run_check(topic) == []
+
+
+# The same file hashed here and by the API (apps/api/src/modules/catalog/map-status.test.ts):
+# CRLF and decomposed accents. Change both or neither.
+BODY_HASH_GOLDEN = "6d631a29c9cdbb097198049d6373bacb5e67e23513900d713337e9ac747e5736"
+
+
+def test_the_body_hash_is_the_one_the_api_computes_for_the_same_file(vault):
+    from pathlib import Path
+
+    source = Path(__file__).parent / "fixtures" / "body-hash-golden.md"
+    assert b"\r\n" in source.read_bytes()  # kept as it is by .gitattributes
+    target = vault / TOPIC / "raw" / "golden.md"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(source.read_bytes())
+
+    assert Vault(vault).topic(TOPIC).read("raw/golden.md").body_sha256 == BODY_HASH_GOLDEN

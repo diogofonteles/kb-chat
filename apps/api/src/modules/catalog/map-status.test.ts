@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FsVaultAdapter } from '../../adapters/fs-vault-adapter.js';
 import { CatalogRegistry } from './catalog.js';
+import { splitFrontmatter } from './frontmatter.js';
 import { mapStateOf, parseMapStatus } from './map-status.js';
 
 const sha = (text: string): string =>
@@ -120,5 +122,23 @@ describe('the collection map state in the catalog (KBC-142 FR-3)', () => {
     expect(mapStateOf(status, 'raw/a.md', 'Outra coisa\n')).toBe('pending');
     expect(mapStateOf(null, 'raw/a.md', 'x')).toBeUndefined();
     expect(parseMapStatus('[1, 2]')).toBeNull();
+  });
+
+  it('hashes the same file as kb-map does (golden: CRLF, decomposed accents)', async () => {
+    // tools/kb-map/tests/test_map_auto.py holds the same hash for the same file.
+    const golden =
+      '6d631a29c9cdbb097198049d6373bacb5e67e23513900d713337e9ac747e5736';
+    const here = dirname(fileURLToPath(import.meta.url));
+    const file = join(
+      here,
+      '../../../../../tools/kb-map/tests/fixtures/body-hash-golden.md',
+    );
+    const text = await readFile(file, 'utf8');
+    expect(text).toContain('\r\n');
+    const status = parseMapStatus(
+      JSON.stringify({ mapped: { 'raw/golden.md': golden } }),
+    );
+    const { body } = splitFrontmatter(text);
+    expect(mapStateOf(status, 'raw/golden.md', body)).toBe('mapped');
   });
 });

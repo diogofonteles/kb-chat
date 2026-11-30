@@ -1,0 +1,2 @@
+# A fixture whose bytes are the test: CRLF, decomposed accents (KBC-142 body hash).
+tools/kb-map/tests/fixtures/body-hash-golden.md -text
