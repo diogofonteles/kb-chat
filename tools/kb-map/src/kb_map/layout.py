@@ -217,9 +217,13 @@ class ReviewQueue:
         with open(self._lock, "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             on_disk = {item["key"]: item for item in read_json(self._path, default=[])}
+            dropped_any = any(key in on_disk for key in self._dropped)
             for key in self._dropped:
                 on_disk.pop(key, None)
+            unchanged = dict(on_disk)
             on_disk.update(self._put)
             self._items = on_disk
             self._put, self._dropped = {}, set()
+            if self._path.exists() and on_disk == unchanged and not dropped_any:
+                return  # nothing new: not written again (nor sent again by the sync)
             write_json(self._path, sorted(on_disk.values(), key=lambda item: item["key"]))

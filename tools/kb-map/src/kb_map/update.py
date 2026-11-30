@@ -77,6 +77,9 @@ class UpdateReport:
     stopped: BudgetExceeded | UsageLimit | None = None
     # Sources this run marked pending, or whose reason changed (what the log says).
     newly_pending: dict[str, str] = field(default_factory=dict)
+    # Any file of the map written (tree, status, dossiers, pages, index, queue): what the sync
+    # must take, progress or not (QA R-1).
+    wrote: bool = False
 
     @property
     def progress(self) -> bool:
@@ -96,6 +99,7 @@ class UpdateReport:
             # Real progress: a source mapped or removed, a dossier written differently. What an
             # idle round judges by (QA U-1), never the mere presence of keys.
             "progress": self.progress,
+            "wrote": self.wrote,
             "spent_usd": round(ledger.spent_usd, 6),
             "calls": ledger.calls,
         }
@@ -196,6 +200,7 @@ class Updater:
         self._start_reasons = {d: e.get("reason") for d, e in self.status.pending.items()}
         # Each node's dossier as it was: a node counts as touched only if it is written anew.
         self._dossiers_before = self._dossier_bytes()
+        self._files_before = map_files(topic)
 
     # ---- the run ---------------------------------------------------------------------------
 
@@ -237,6 +242,7 @@ class Updater:
                     continue  # already said: the file is not written again
                 self._mark(doc, reason)
             self.status.save(self.topic)
+            self.report.wrote = map_files(self.topic) != self._files_before
             self.report.pending = self._pending_of(targets)
             self.report.skipped = f"the map has no tree yet ({reason})"
             return self.report
@@ -499,6 +505,7 @@ class Updater:
         self.status.save(self.topic)
         self.report.pending = self._pending_of(self.targets)
         self.report.problems = run_check(self.topic)
+        self.report.wrote = map_files(self.topic) != self._files_before
 
     # ---- helpers ---------------------------------------------------------------------------
 
@@ -533,6 +540,19 @@ class Updater:
         if data and data.get("body_sha256") != sha:
             self.layout.sections_file(doc).unlink()  # sections of an older content
         self._mark(doc, reason, sha if failed and sha is not None else None)
+
+
+def map_files(topic: Topic) -> dict[str, tuple[int, int]]:
+    """Every file kb-map may write in the topic, by size and time: `map/`, the wiki, `index.md`
+    (cheap: a walk, no read). A file written with the same content keeps its time."""
+    found: dict[str, tuple[int, int]] = {}
+    index = topic.dir / "index.md"
+    roots = [topic.dir / "map", topic.dir / "wiki"]
+    paths = [p for root in roots if root.is_dir() for p in root.rglob("*") if p.is_file()]
+    for path in [*paths, *([index] if index.is_file() else [])]:
+        info = path.stat()
+        found[str(path)] = (info.st_size, info.st_mtime_ns)
+    return found
 
 
 def run_catch_up(

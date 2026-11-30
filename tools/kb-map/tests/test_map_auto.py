@@ -1122,3 +1122,52 @@ def test_the_leftovers_of_a_backfill_by_group_are_behind_for_the_idle_worker(vau
 
     answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert answer["behind"] is True and answer["retryable"] == 1
+
+
+# ---- QA re-check R-1 / R-2: a map file written is for the sync; progress is for the wait --------
+
+
+def test_an_outage_round_that_turns_the_check_green_says_it_wrote_without_progress(
+    vault, model, monkeypatch, capsys
+):
+    """QA R-1 (`test_outage_round_turns_check_green_without_progress`): no progress, so the
+    idle worker waits; but the map changed, so the sync must take it."""
+    from kb_map.providers import ProviderUnavailable
+
+    topic, _doc = _left_inexact(vault, model)
+    assert run_check(topic)  # the node left without its dossier
+    err = ProviderUnavailable("HTTP 503")
+    monkeypatch.setattr(_common, "provider_factory", lambda a, v: _Raising(model.fake, err))
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    caught = _json(capsys)["catch_up"]
+    assert run_check(topic) == []
+    assert caught["progress"] is False
+    assert caught["wrote"] is True
+
+
+def test_a_catch_up_with_nothing_to_do_writes_nothing(vault, model, capsys):
+    build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    caught = _json(capsys)["catch_up"]
+    assert caught["wrote"] is False and caught["progress"] is False
+
+
+def test_a_dossier_compiled_anew_with_no_source_mapped_is_progress(vault, model, capsys):
+    """QA mutation N1b: progress counts the dossiers written, not only sources."""
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    MapLayout(topic).dossier_file("ritmo").unlink()  # left inexact, every source mapped
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    caught = _json(capsys)["catch_up"]
+    assert caught["mapped"] == [] and caught["removed"] == []
+    assert caught["nodes"] == ["ritmo"] and caught["progress"] is True

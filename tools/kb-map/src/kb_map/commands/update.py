@@ -119,8 +119,10 @@ def run(args: argparse.Namespace) -> int:
             status = MapStatus.load(ctx.layout)
             for doc in docs:
                 status.mark_pending(doc, str(err))
+            before = ctx.layout.status_file.read_bytes() if ctx.layout.status_file.exists() else b""
             status.save(ctx.topic)
             report.newly_pending = dict(report.pending)
+            report.wrote = ctx.layout.status_file.read_bytes() != before
     _log(ctx, "kb-map update", report)
     if caught is not None:
         _log(ctx, "kb-map update (catch-up)", caught)
