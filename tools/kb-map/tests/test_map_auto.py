@@ -803,3 +803,19 @@ def test_the_pilot_resolves_what_awaited_the_backfill(vault, model, capsys):
 
     status = read_json(MapLayout(topic).status_file)
     assert doc not in status["pending"] and doc in status["mapped"]
+
+
+def test_an_update_that_changes_nothing_writes_no_map_file_again(vault, model):
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault) == 0
+    layout = MapLayout(topic)
+    files = [layout.entities_file, layout.affects_file, layout.tree_file, layout.status_file]
+    before = {f: f.stat().st_mtime_ns for f in files}
+    import time as clock
+
+    clock.sleep(0.01)
+
+    assert _update(vault, "--prune") == 0
+    assert _update(vault) == 0
+
+    assert {f: f.stat().st_mtime_ns for f in files} == before

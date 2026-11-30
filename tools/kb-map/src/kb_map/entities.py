@@ -132,9 +132,7 @@ def compile_entities(
                 "sections": sorted(entity.sections),
             }
     _remove_gone(layout, sidecar)
-    write_json(
-        layout.entities_file, {"format": FORMAT_VERSION, "generated_at": now(), "entities": sidecar}
-    )
+    _write_if_changed(layout.entities_file, "entities", sidecar)
     return pages, sidecar
 
 
@@ -171,7 +169,13 @@ def write_affects(
             if key in refs:
                 affects[refs[key].doc].add(entity["page"])
     result = {doc: sorted(pages) for doc, pages in sorted(affects.items())}
-    write_json(
-        layout.affects_file, {"format": FORMAT_VERSION, "generated_at": now(), "affects": result}
-    )
+    _write_if_changed(layout.affects_file, "affects", result)
     return result
+
+
+def _write_if_changed(path, key: str, value) -> None:
+    """Written only when its content changes: the sync does not send it again for nothing."""
+    current = read_json(path, default=None) or {}
+    if current.get("format") == FORMAT_VERSION and current.get(key) == value:
+        return
+    write_json(path, {"format": FORMAT_VERSION, "generated_at": now(), key: value})
