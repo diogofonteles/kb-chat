@@ -663,3 +663,98 @@ def test_the_catch_up_goes_round_and_a_stuck_head_never_blocks_the_rest(vault, m
     assert _update(vault, "--catch-up", "--json") == 0
 
     assert late in _json(capsys)["catch_up"]["mapped"]  # reached despite 25 stuck before it
+
+
+OTHER_DOC = "# O pêndulo novo\n\nO ritmo do pêndulo, outra vez.\n"
+
+
+def test_a_source_that_gave_up_is_never_placed_at_another_jobs_expense(vault, model, capsys):
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    bad = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    real = model.fake.handlers["assign"]
+
+    def bad_for_tardio(request):
+        if any("tardio" in s["key"] for s in request.payload["sections"]):
+            return "not json at all"
+        return real(request)
+
+    model.fake.handlers["assign"] = bad_for_tardio
+    assert _update(vault, "--doc", bad, "--json") == 0
+    for _ in range(MAX_ATTEMPTS - 1):
+        assert _update(vault, "--catch-up", "--json") == 0
+    assert read_json(MapLayout(topic).status_file)["pending"][bad]["attempts"] == MAX_ATTEMPTS
+    capsys.readouterr()
+    model.fake.calls.clear()
+    good = write_doc(vault, "raw/articles/novo.md", OTHER_DOC, title="Novo", **ML)
+
+    assert _update(vault, "--doc", good, "--json") == 0
+
+    result = _json(capsys)
+    asked = [
+        s["key"] for c in model.fake.calls if c.task == "assign" for s in c.payload["sections"]
+    ]
+    assert not any("tardio" in k for k in asked)  # not paid for again
+    assert result["mapped"] == [good] and result["pending"] == {}
+    assert good not in read_json(MapLayout(topic).status_file)["pending"]
+    assert run_check(topic) == []
+
+
+def test_the_job_never_pays_to_place_a_source_an_outage_left_out(vault, model, capsys):
+    from kb_map.providers import ProviderUnavailable
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    left = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    real = model.fake.handlers["assign"]
+
+    def down(_request):
+        raise ProviderUnavailable("OpenRouter answered HTTP 503")
+
+    model.fake.handlers["assign"] = down
+    assert _update(vault, "--doc", left, "--json") == 0
+    model.fake.handlers["assign"] = real
+    model.fake.calls.clear()
+    capsys.readouterr()
+    good = write_doc(vault, "raw/articles/novo.md", OTHER_DOC, title="Novo", **ML)
+
+    assert _update(vault, "--doc", good, "--json") == 0  # a job, no catch-up
+
+    asked = [
+        s["key"] for c in model.fake.calls if c.task == "assign" for s in c.payload["sections"]
+    ]
+    assert asked and all(k.startswith(good) for k in asked)
+    result = _json(capsys)
+    assert result["mapped"] == [good]
+    tree = Tree.load(MapLayout(topic))
+    assert not any(k.startswith(left) for k in tree.assignments)  # still waits, unplaced
+    assert left in read_json(MapLayout(topic).status_file)["pending"]
+    assert run_check(topic) == []
+
+
+def test_a_batch_that_fails_takes_out_only_the_sources_it_held(vault, model, monkeypatch, capsys):
+    from kb_map import tree as tree_module
+
+    monkeypatch.setattr(tree_module, "ASSIGN_BATCH", 1)
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    bad = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    good = write_doc(vault, "raw/articles/novo.md", OTHER_DOC, title="Novo", **ML)
+    real = model.fake.handlers["assign"]
+
+    def bad_for_tardio(request):
+        if any("tardio" in s["key"] for s in request.payload["sections"]):
+            return "not json at all"
+        return real(request)
+
+    model.fake.handlers["assign"] = bad_for_tardio
+    capsys.readouterr()
+
+    assert _update(vault, "--doc", bad, "--doc", good, "--json") == 0
+
+    result = _json(capsys)
+    assert result["mapped"] == [good]  # its good batch is kept
+    status = read_json(MapLayout(topic).status_file)["pending"]
+    assert status[bad]["attempts"] == 1
+    assert good not in status
+    assert run_check(topic) == []

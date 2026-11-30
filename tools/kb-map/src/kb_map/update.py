@@ -329,10 +329,10 @@ class Updater:
 
     def _place(self, docs: list[str]) -> None:
         self.queue.save()
-        tree_file = self.layout.tree_file
-        saved_tree = tree_file.read_bytes() if tree_file.exists() else None
-        # Saved after every placement batch: what a run paid for stays when it stops.
-        builder = TreeBuilder(self.topic, self.ledger, self.queue, checkpoint_every=1)
+        keys = {key for doc in docs for key in self._ok_keys(doc)}
+        # Only this run's sections, saved after every placement batch: what a run paid for
+        # stays when it stops, and no other source is placed at this run's expense.
+        builder = TreeBuilder(self.topic, self.ledger, self.queue, checkpoint_every=1, only=keys)
         try:
             built = builder.build()
         except (BudgetExceeded, UsageLimit) as err:
@@ -343,30 +343,22 @@ class Updater:
             for doc in docs:
                 self._mark(doc, f"parou antes de mapear: {err}")
             return
-        if built.failed_calls or built.unavailable_calls:
-            # A batch never got a usable answer: the tree goes back as it was. An outage is no
-            # fault of the sources (pending, not counted); a bad answer for them is.
-            if saved_tree is not None:
-                tree_file.write_bytes(saved_tree)
-            else:
-                tree_file.unlink(missing_ok=True)
-            self.queue = ReviewQueue(self.layout)
-            tree = Tree.load(self.layout)
-            why = (self.ledger.failures or ["sem resposta do modelo"])[-1]
-            content = not built.unavailable_calls
-            for doc in docs:
-                self._leave_out(tree, doc, f"a árvore falhou: {why}", failed=content)
-            tree.save(self.layout)
-            return
         tree = Tree.load(self.layout)
+        why = (self.ledger.failures or ["sem resposta do modelo"])[-1]
         for doc in docs:
             unplaced = self._ok_keys(doc) - set(tree.assignments)
-            if unplaced:
-                reason = f"{len(unplaced)} trechos sem lugar na árvore"
-                self._leave_out(tree, doc, reason, failed=True)
-            else:
+            if not unplaced:
                 self.status.resolve(doc)
                 self.report.mapped.append(doc)
+            elif unplaced & built.failed_keys:
+                # A batch of its own got an answer that cannot be used: its content, counted.
+                self._leave_out(tree, doc, f"a árvore falhou: {why}", failed=True)
+            elif unplaced <= built.unavailable_keys:
+                # Only an outage: pending, not counted; the next job or catch-up asks again.
+                self._leave_out(tree, doc, f"a árvore falhou: o provedor não respondeu: {why}")
+            else:
+                reason = f"{len(unplaced)} trechos sem lugar na árvore"
+                self._leave_out(tree, doc, reason, failed=True)
         tree.save(self.layout)
 
     def _compile(self, before: _Snapshot, inexact_too: bool) -> None:

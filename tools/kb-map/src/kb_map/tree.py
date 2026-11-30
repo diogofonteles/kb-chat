@@ -351,6 +351,9 @@ class BuildReport:
     failed_calls: int = 0
     # Batches the provider never answered at all (an outage): no fault of the sources.
     unavailable_calls: int = 0
+    # The sections of those batches, left out of the tree (never sent to review on a guess).
+    failed_keys: set[str] = field(default_factory=set)
+    unavailable_keys: set[str] = field(default_factory=set)
 
 
 class TreeBuilder:
@@ -365,8 +368,12 @@ class TreeBuilder:
         seed: int = 0,
         checkpoint_every: int = 0,
         workers: int = 1,
+        only: Iterable[str] | None = None,
     ) -> None:
         self.topic = topic
+        # The update places only its own sources' sections (KBC-142): another source's sections
+        # out of the tree (one that gave up, one an outage left out) are never paid for here.
+        self.only = set(only) if only is not None else None
         # Placement batches asked at once (the backfill's --workers); answers apply in order.
         self.workers = max(1, workers)
         # Saves the tree every n batches of the first placement, so a long build stopped by a
@@ -393,7 +400,11 @@ class TreeBuilder:
         self._sync_roots()
         apply_owner_edits(self.tree, self.edits)
         self._clean_assignments()
-        pending = [key for key in self.sections if key not in self.tree.assignments]
+        pending = [
+            key
+            for key in self.sections
+            if key not in self.tree.assignments and (self.only is None or key in self.only)
+        ]
         self.report.assigned_now = len(pending)
         self._assign(
             pending, [node.id for node in self.tree.nodes.values()], fallback=None, checkpoint=True
@@ -466,10 +477,19 @@ class TreeBuilder:
         batches = [
             keys[start : start + ASSIGN_BATCH] for start in range(0, len(keys), ASSIGN_BATCH)
         ]
+        placed_before = len(self.tree.assignments)
         for number, (batch, answers) in enumerate(self._answers(batches, candidates), start=1):
-            if checkpoint and self.checkpoint_every and number % self.checkpoint_every == 0:
+            due = checkpoint and self.checkpoint_every and number % self.checkpoint_every == 0
+            # Only once something was placed: a run that placed nothing leaves the file as it was.
+            if due and len(self.tree.assignments) != placed_before:
                 self.tree.save(self.layout)
+                placed_before = len(self.tree.assignments)
             for key in batch:
+                if (
+                    key not in answers
+                    and key in self.report.failed_keys | self.report.unavailable_keys
+                ):
+                    continue  # its batch never got a usable answer: left as it was
                 answer = answers.get(key) or {}
                 chosen = [self.edits.resolve(str(i)) for i in answer.get("subjects") or []]
                 chosen = [i for i in chosen if i in allowed]
@@ -530,8 +550,10 @@ class TreeBuilder:
                 break
         if outages and outages + errors == 2:
             self.report.unavailable_calls += 1
+            self.report.unavailable_keys.update(missing)
         elif errors == 2:
             self.report.failed_calls += 1
+            self.report.failed_keys.update(missing)
         return answers
 
     def _unplaced(self, key: str, closest: str | None, proposal: dict[str, Any] | None) -> None:
