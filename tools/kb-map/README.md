@@ -29,8 +29,14 @@ teaching before the other authors' books); the other sources are listed as pendi
 A source the update cannot map (the model down, the budget, the map busy) is left out of the tree
 and the dossiers and listed as pending in `map/status.json`; the check accepts it and the next
 update tries it again. The transcriber's kb-publish job runs the update for every published track
-(after `kb link`, before the last `kb index`); the API reads `map/status.json` to tell the
-research agent which sources are mapped.
+(after `kb link`, before the last `kb index`), and so does the doc-ingest job for a document or
+link sent from the app, and for one taken out or brought back; the API reads `map/status.json`
+to tell the research agent which sources are mapped. Both pass `--catch-up`: after the job's
+sources and the pending ones, whatever the map is behind on. A collection with no map (and no
+backfill building one) is mapped whole by its first update; a collection with no kb concept
+gets the collection itself as its root (`origin: collection`, page in `wiki/subjects/`). A
+source that breaks is marked pending with why and the run goes on; after three failures on the
+same content it waits for a new version or `--doc` (ADR 0039 §12).
 
 ```bash
 uv sync --project tools/kb-map

@@ -1,7 +1,7 @@
 ---
 id: KBC-142
 title: "Mapa do acervo (4): todo documento que entra (texto ou faixa) compõe o mapa sozinho, junto com os outros"
-status: ready
+status: in-review
 slice: complete-answers
 outcome: o mapa nunca fica para trás: ao inserir um texto ou publicar uma faixa, as seções, os assuntos e os dossiês tocados são atualizados antes de a produção receber o documento
 depends_on: [KBC-141]
@@ -64,6 +64,13 @@ Como dono, quando insiro um documento novo no Hermetismo, quero que ele entre no
 
 ## Decisões assumidas (o dono pode mudar)
 - Uma falha do mapa não segura a entrada do documento: ele entra pendente, e o Profundo o procura pela busca até ser mapeado.
+
+## Decisões (2026-11-29, pedido do dono: inserir conteúdo não pede nenhum passo a mais)
+- **Documento ou link enviado pelo app (`doc-ingest`, KBC-149)** recebe o mesmo `kb-map update` da faixa, depois do `link`; o mapa nunca falha o job. Tirar um documento do acervo (ou trazê-lo de volta, KBC-187) o tira do mapa (ou o devolve) no mesmo job.
+- **Nada espera uma pessoa:** cada job passa `--catch-up` — primeiro os documentos do job, depois os pendentes, depois tudo o que o mapa ainda não cobre. Um nó sem dossiê exato é recompilado em todo update. Um arquivo que falha 3 vezes com o mesmo conteúdo para de ser tentado sozinho (fica pendente com o motivo); uma versão nova ou `--doc` tenta de novo.
+- **Acervo sem mapa** ganha o mapa inteiro no primeiro update (dentro do orçamento do job); com um backfill em andamento (`map/backfill.json`), espera o backfill.
+- **Acervo sem conceitos (UDV, Palavra do Mestre, acervo criado na tela):** a raiz da árvore é o próprio acervo (`origin: collection`), com o artigo em `wiki/subjects/`; os assuntos vêm do primeiro refinamento. Hermetismo segue com os conceitos como raízes. Se o dono quiser conceitos do kb nesses acervos: `kb topic vocabulary <acervo> --draft` e `--accept` (ADR 0039 §12).
+- **Um arquivo com problema não trava** `update`, `sections`, `backfill` nem a pasta arrastada no "Adicionar conteúdo": é marcado com o motivo e a fila segue.
 
 ## Definition of ready
 - [x] Story, scope and outcome stated
