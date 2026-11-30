@@ -304,6 +304,10 @@ class Updater:
             if outcome.state == "review":
                 self._leave_out(tree, doc, f"as seções falharam: {outcome.detail}", failed=True)
                 continue
+            if outcome.state == "unavailable":
+                # An outage: pending, not counted; the next job or catch-up asks again.
+                self._leave_out(tree, doc, f"o provedor não respondeu: {outcome.detail}")
+                continue
             if outcome.state == "written":
                 # The old sections of a changed source leave before the new ones are placed.
                 self.touched |= retract(self.layout, tree, {doc})
@@ -332,9 +336,9 @@ class Updater:
             for doc in docs:
                 self._mark(doc, f"parou antes de mapear: {err}")
             return
-        if built.failed_calls:
-            # The model never answered a batch (every retry failed): the tree goes back as it
-            # was, and the run's sources failed this time.
+        if built.failed_calls or built.unavailable_calls:
+            # A batch never got a usable answer: the tree goes back as it was. An outage is no
+            # fault of the sources (pending, not counted); a bad answer for them is.
             if saved_tree is not None:
                 tree_file.write_bytes(saved_tree)
             else:
@@ -342,8 +346,9 @@ class Updater:
             self.queue = ReviewQueue(self.layout)
             tree = Tree.load(self.layout)
             why = (self.ledger.failures or ["sem resposta do modelo"])[-1]
+            content = not built.unavailable_calls
             for doc in docs:
-                self._leave_out(tree, doc, f"a árvore falhou: {why}", failed=True)
+                self._leave_out(tree, doc, f"a árvore falhou: {why}", failed=content)
             tree.save(self.layout)
             return
         tree = Tree.load(self.layout)
@@ -386,6 +391,8 @@ class Updater:
                 self.report.stopped = err
         if report is not None and report.review:
             self._undo_new(tree, list(report.review))
+        if report is not None and report.unavailable:
+            self._undo_new(tree, list(report.unavailable), counted=False)
         if self.report.stopped is not None:
             self._wait_for_dossiers()
         # The pages of exact dossiers (and of nodes left with no section) are re-rendered with
@@ -400,7 +407,7 @@ class Updater:
                 except BudgetExceeded:
                     continue
 
-    def _undo_new(self, tree: Tree, failed: list[str]) -> None:
+    def _undo_new(self, tree: Tree, failed: list[str], *, counted: bool = True) -> None:
         """A node whose dossier could not be compiled: the sources not in its last dossier are
         taken out again, failed, so the node is exact once more (or empty)."""
         culprits: set[str] = set()
@@ -415,7 +422,8 @@ class Updater:
                 self.report.mapped.remove(doc)
             if doc in self.report.unchanged:
                 self.report.unchanged.remove(doc)
-            self._leave_out(tree, doc, "o dossiê não pôde ser compilado", failed=True)
+            reason = "o dossiê não pôde ser compilado" if counted else "o provedor não respondeu"
+            self._leave_out(tree, doc, reason, failed=counted)
         for node_id in failed:
             # Exact again (its last dossier, or empty): nothing waits for a person there.
             self.queue.drop("dossier", node_id)

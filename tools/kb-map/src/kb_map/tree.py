@@ -23,7 +23,14 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request, TruncatedAnswer, UsageLimit
+from .providers import (
+    Ledger,
+    ProviderError,
+    ProviderUnavailable,
+    Request,
+    TruncatedAnswer,
+    UsageLimit,
+)
 from .sectionsdb import SectionRef, load_sections
 from .textutil import contains_folded, fold, slugify
 from .vault import Topic, split_frontmatter
@@ -342,6 +349,8 @@ class BuildReport:
     # Placement batches the model never answered (every retry failed): a retry that answered
     # is not a failure.
     failed_calls: int = 0
+    # Batches the provider never answered at all (an outage): no fault of the sources.
+    unavailable_calls: int = 0
 
 
 class TreeBuilder:
@@ -495,6 +504,7 @@ class TreeBuilder:
         answers: dict[str, dict[str, Any]] = {}
         missing = list(batch)
         errors = 0
+        outages = 0
         for _attempt in range(2):
             payload = {
                 "subjects": self._catalog(candidates),
@@ -506,6 +516,9 @@ class TreeBuilder:
                 )
             except UsageLimit:
                 raise
+            except ProviderUnavailable:
+                outages += 1
+                continue
             except ProviderError:
                 errors += 1
                 continue
@@ -515,7 +528,9 @@ class TreeBuilder:
             missing = [key for key in missing if key not in answers]
             if not missing:
                 break
-        if errors == 2:
+        if outages and outages + errors == 2:
+            self.report.unavailable_calls += 1
+        elif errors == 2:
             self.report.failed_calls += 1
         return answers
 

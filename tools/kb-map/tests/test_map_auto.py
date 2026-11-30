@@ -411,20 +411,33 @@ def test_a_retry_that_answers_is_no_failure_of_the_tree(vault, model, capsys):
     assert result["mapped"] == [doc] and result["pending"] == {}
 
 
-@pytest.mark.parametrize("task", ["assign", "dossier"])
-def test_a_source_whose_placement_or_dossier_keeps_failing_stops_being_paid_for(
-    vault, model, capsys, task
-):
+def _bad_answer(task, model):
+    """What the model answers wrong for this content (not an outage): counted."""
+    if task == "assign":
+        return lambda _request: "not json at all"
+    if task == "dossier":
+        real = model.dossier
+
+        def forgets(request):
+            answer = real(request)
+            for aspect in answer["aspects"]:
+                aspect["sections"] = [k for k in aspect["sections"] if "tardio" not in k]
+                aspect["statements"] = [
+                    st for st in aspect["statements"] if not any("tardio" in c for c in st["cites"])
+                ]
+            return answer
+
+        model.fill_forgets = True
+        return forgets
+    return lambda _request: {"sections": [{"start": 0, "end": 1, "status": "ok"}]}
+
+
+@pytest.mark.parametrize("task", ["sections", "assign", "dossier"])
+def test_a_source_whose_content_keeps_failing_stops_being_paid_for(vault, model, capsys, task):
     topic = build_corpus(vault, with_recipe=False)
     assert _update(vault, "--json") == 0
     doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
-
-    def down(_request):
-        from kb_map.providers import ProviderError
-
-        raise ProviderError("OpenRouter could not be reached")
-
-    model.fake.handlers[task] = down
+    model.fake.handlers[task] = _bad_answer(task, model)
     assert _update(vault, "--doc", doc, "--json") == 0  # the job
     for _ in range(MAX_ATTEMPTS - 1):
         assert _update(vault, "--catch-up", "--json") == 0  # the next jobs' catch-up
@@ -436,6 +449,63 @@ def test_a_source_whose_placement_or_dossier_keeps_failing_stops_being_paid_for(
 
     assert model.fake.calls == []  # never paid for again by itself
     assert run_check(topic) == []
+
+
+@pytest.mark.parametrize("task", ["sections", "assign", "dossier"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        "OpenRouter could not be reached: timed out",
+        "OpenRouter answered HTTP 429: rate limited",
+        "OpenRouter answered HTTP 402: insufficient credits",
+        "OpenRouter answered HTTP 503",
+    ],
+)
+def test_an_outage_never_counts_and_the_next_job_tries_again(vault, model, capsys, task, error):
+    from kb_map.providers import ProviderError
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    real = model.fake.handlers[task]
+
+    def down(_request):
+        raise ProviderError(error)
+
+    model.fake.handlers[task] = down
+    assert _update(vault, "--doc", doc, "--json") == 0
+    for _ in range(MAX_ATTEMPTS + 2):
+        assert _update(vault, "--catch-up", "--json") == 0
+    entry = read_json(MapLayout(topic).status_file)["pending"][doc]
+    assert "attempts" not in entry  # an outage is no fault of the content
+    assert entry["reason"]
+
+    model.fake.handlers[task] = real  # the provider is back
+    capsys.readouterr()
+    assert _update(vault, "--catch-up", "--json") == 0
+    assert doc in _json(capsys)["catch_up"]["mapped"]
+    assert run_check(topic) == []
+
+
+def test_a_missing_key_is_an_outage_not_a_fault_of_the_content(vault, model, capsys, monkeypatch):
+    from kb_map.providers.keys import KeyMissing
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/articles/tardio.md", LATE, title="Tardio", **ML)
+    real = model.fake.handlers["sections"]
+
+    def no_key(_request):
+        raise KeyMissing("no OpenRouter key: store one with `transcriber keys set`")
+
+    model.fake.handlers["sections"] = no_key
+    for _ in range(MAX_ATTEMPTS + 1):
+        assert _update(vault, "--doc", doc, "--json") == 0
+    entry = read_json(MapLayout(topic).status_file)["pending"][doc]
+    assert "attempts" not in entry
+    model.fake.handlers["sections"] = real
+    assert _update(vault, "--catch-up", "--json") == 0
+    assert doc in read_json(MapLayout(topic).status_file)["mapped"]
 
 
 def test_the_catch_up_takes_a_few_sources_per_job_and_leaves_the_rest_untouched(

@@ -13,7 +13,14 @@ from typing import Any
 from .authorship import default_speaker, group_of
 from .convert.converters import GENERATED_HEADING
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import BudgetExceeded, Ledger, ProviderError, Request, UsageLimit
+from .providers import (
+    BudgetExceeded,
+    Ledger,
+    ProviderError,
+    ProviderUnavailable,
+    Request,
+    UsageLimit,
+)
 from .splitter import Block, Window, blocks_of, windows_of
 from .textutil import one_line
 from .vault import Document, Topic
@@ -64,7 +71,7 @@ class InvalidSections(Exception):
 @dataclass(frozen=True)
 class DocOutcome:
     doc: str
-    state: str  # "written" | "unchanged" | "review" | "empty"
+    state: str  # "written" | "unchanged" | "review" | "empty" | "unavailable"
     detail: str = ""
 
 
@@ -216,6 +223,7 @@ def extract_document(
             sections.extend(done)
             continue
         problem = ""
+        outage = False
         for _attempt in range(ATTEMPTS):
             request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window))
             try:
@@ -226,8 +234,13 @@ def extract_document(
                 break
             except UsageLimit:
                 raise
+            except ProviderUnavailable as err:
+                # No answer at all: no fault of this source, and nothing for a person.
+                problem, outage = str(err), True
             except (InvalidSections, ProviderError) as err:
-                problem = str(err)
+                problem, outage = str(err), False
+        if problem and outage:
+            return DocOutcome(doc_id, "unavailable", problem)
         if problem:
             queue.put("sections", doc_id, doc=doc_id, reason=problem, body_sha256=doc.body_sha256)
             return DocOutcome(doc_id, "review", problem)

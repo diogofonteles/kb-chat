@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .keys import KeyMissing
+
 PROVIDER_NAMES = ("openrouter", "claude", "codex")
 DEFAULT_PROVIDER = "openrouter"
 
@@ -53,6 +55,12 @@ class ProviderError(Exception):
 
 class TruncatedAnswer(ProviderError):
     """The model ran out of `max_tokens` before closing its JSON (a bigger budget may do)."""
+
+
+class ProviderUnavailable(ProviderError):
+    """The provider did not answer (no connection, timeout, HTTP 429/5xx, no credit, no key):
+    no fault of the content asked about, so it never counts toward a source's attempts, and
+    the call is not paid. The next run asks again."""
 
 
 class BudgetExceeded(Exception):
@@ -151,10 +159,19 @@ class Ledger:
                     raise BudgetExceeded(self._message())
         try:
             reply = self.provider.ask(request)
+        except UsageLimit:
+            raise
         except ProviderError as err:
             with self._lock:
                 self.failures.append(f"{request.task}: {err}")
-            raise
+            if isinstance(err, TruncatedAnswer | ProviderUnavailable):
+                raise
+            # Whatever the provider itself raised is an outage (the answer is judged below).
+            raise ProviderUnavailable(str(err)) from err
+        except KeyMissing as err:
+            with self._lock:
+                self.failures.append(f"{request.task}: {err}")
+            raise ProviderUnavailable(str(err)) from err
         with self._lock:
             self.calls += 1
             self.prompt_chars += prompt_chars

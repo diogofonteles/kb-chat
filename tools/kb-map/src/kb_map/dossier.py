@@ -21,6 +21,7 @@ from .providers import (
     BudgetExceeded,
     Ledger,
     ProviderError,
+    ProviderUnavailable,
     Request,
     TruncatedAnswer,
     UsageLimit,
@@ -65,6 +66,11 @@ Answer: {"placements": [{"key": str, "aspect": str}],
 
 class DossierIncomplete(Exception):
     """The model left sections out twice: nothing is written for the node."""
+
+
+class DossierUnavailable(DossierIncomplete):
+    """The provider never answered (an outage): nothing is written, and it is no fault of the
+    node's sources nor anything for a person."""
 
 
 @dataclass
@@ -150,6 +156,7 @@ class DossierBuilder:
 
     def _ask(self, task: str, instructions: str, payload: dict[str, Any]) -> dict[str, Any]:
         problem = ""
+        outage = False
         max_tokens = DOSSIER_TOKENS
         for _attempt in range(2):
             try:
@@ -161,8 +168,14 @@ class DossierBuilder:
             except TruncatedAnswer as err:
                 problem = str(err)
                 max_tokens = min(max_tokens * 2, DOSSIER_TOKENS_MAX)  # a large subject
+            except ProviderUnavailable as err:
+                problem, outage = str(err), True
+                continue
             except ProviderError as err:
                 problem = str(err)
+            outage = False
+        if outage:
+            raise DossierUnavailable(f"the provider did not answer: {problem}")
         raise DossierIncomplete(f"the model failed twice: {problem}")
 
     def _covered(self, aspects: dict[str, Aspect]) -> set[str]:
@@ -344,6 +357,8 @@ class DossierReport:
     written: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
     review: list[str] = field(default_factory=list)
+    # The provider never answered: not queued for a person; the next run compiles them.
+    unavailable: list[str] = field(default_factory=list)
     pages: list[PageWrite] = field(default_factory=list)
 
 
@@ -402,6 +417,9 @@ def compile_dossiers(
             continue  # stopped before it was built: the next run builds it
         else:
             dossier = built[node_id]
+            if isinstance(dossier, DossierUnavailable):
+                report.unavailable.append(node_id)
+                continue
             if isinstance(dossier, DossierIncomplete):
                 queue.put("dossier", node_id, node=node_id, reason=str(dossier))
                 report.review.append(node_id)
