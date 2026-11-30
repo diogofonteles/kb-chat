@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from . import ProviderError, Reply, Request, usage_limit_in
+from . import ProviderError, ProviderUnavailable, Reply, Request, usage_limit_in
 
 TIMEOUT_S = 900
 
@@ -54,10 +54,13 @@ class ClaudeCliProvider:
                     timeout=TIMEOUT_S,
                 )
             except (FileNotFoundError, subprocess.TimeoutExpired) as err:
-                raise ProviderError(f"claude could not run: {err}") from None
+                raise ProviderUnavailable(f"claude could not run: {err}") from None
         if done.returncode != 0:
             _raise_limit(done.stdout + "\n" + done.stderr)
-            raise ProviderError(f"claude exited {done.returncode}: {done.stderr.strip()[:200]}")
+            # The command line failed (signed out, offline): the tool, not the content.
+            raise ProviderUnavailable(
+                f"claude exited {done.returncode}: {done.stderr.strip()[:200]}"
+            )
         try:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError:
@@ -105,9 +108,11 @@ class CodexCliProvider:
                     timeout=TIMEOUT_S,
                 )
             except (FileNotFoundError, subprocess.TimeoutExpired) as err:
-                raise ProviderError(f"codex could not run: {err}") from None
+                raise ProviderUnavailable(f"codex could not run: {err}") from None
             if done.returncode != 0:
                 _raise_limit(done.stdout + "\n" + done.stderr)
-                raise ProviderError(f"codex exited {done.returncode}: {done.stderr.strip()[:200]}")
+                raise ProviderUnavailable(
+                    f"codex exited {done.returncode}: {done.stderr.strip()[:200]}"
+                )
             text = last.read_text(encoding="utf-8") if last.exists() else done.stdout
         return Reply(text=text, usd=0.0, model=self.model or "codex")

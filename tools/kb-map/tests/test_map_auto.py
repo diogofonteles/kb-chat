@@ -462,7 +462,8 @@ def test_a_source_whose_content_keeps_failing_stops_being_paid_for(vault, model,
     ],
 )
 def test_an_outage_never_counts_and_the_next_job_tries_again(vault, model, capsys, task, error):
-    from kb_map.providers import ProviderError
+    # The provider tells an outage apart (test_providers.py); here it says so.
+    from kb_map.providers import ProviderUnavailable
 
     topic = build_corpus(vault, with_recipe=False)
     assert _update(vault, "--json") == 0
@@ -470,7 +471,7 @@ def test_an_outage_never_counts_and_the_next_job_tries_again(vault, model, capsy
     real = model.fake.handlers[task]
 
     def down(_request):
-        raise ProviderError(error)
+        raise ProviderUnavailable(error)
 
     model.fake.handlers[task] = down
     assert _update(vault, "--doc", doc, "--json") == 0

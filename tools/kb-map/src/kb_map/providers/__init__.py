@@ -58,7 +58,8 @@ class TruncatedAnswer(ProviderError):
 
 
 class ProviderUnavailable(ProviderError):
-    """The provider did not answer (no connection, timeout, HTTP 429/5xx, no credit, no key):
+    """The provider did not answer (no connection, timeout, HTTP 408/429/5xx, no credit (402),
+    no key or a refused one, a command line that cannot run):
     no fault of the content asked about, so it never counts toward a source's attempts, and
     the call is not paid. The next run asks again."""
 
@@ -162,12 +163,11 @@ class Ledger:
         except UsageLimit:
             raise
         except ProviderError as err:
+            # The provider says which it is: ProviderUnavailable (an outage) or ProviderError
+            # (about the content, as a 400 or a moderation refusal).
             with self._lock:
                 self.failures.append(f"{request.task}: {err}")
-            if isinstance(err, TruncatedAnswer | ProviderUnavailable):
-                raise
-            # Whatever the provider itself raised is an outage (the answer is judged below).
-            raise ProviderUnavailable(str(err)) from err
+            raise
         except KeyMissing as err:
             with self._lock:
                 self.failures.append(f"{request.task}: {err}")

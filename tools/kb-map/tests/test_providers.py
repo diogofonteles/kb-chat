@@ -216,3 +216,76 @@ def test_a_zero_budget_makes_no_call_and_no_budget_has_no_ceiling():
         Ledger(provider, max_usd=0.0).ask_json(REQUEST)
     assert provider.calls == []
     assert Ledger(provider).ask_json(REQUEST) == {"ok": True}
+
+
+def _http(code, message="detail"):
+    def opener(request, timeout):
+        body = io.BytesIO(json.dumps({"error": {"message": message}}).encode())
+        raise urllib.error.HTTPError(request.full_url, code, "x", {}, body)
+
+    return opener
+
+
+@pytest.mark.parametrize(
+    ("code", "message", "outage"),
+    [
+        (402, "Insufficient credits", True),
+        (408, "Request timeout", True),
+        (429, "Rate limited", True),
+        (500, "Internal error", True),
+        (502, "Bad gateway", True),
+        (503, "Unavailable", True),
+        (401, "No auth credentials found", True),
+        (403, "Invalid API key", True),
+        (400, "This model's maximum context length is exceeded", False),
+        (403, "Your input was flagged by moderation", False),
+        (413, "Payload too large", False),
+        (422, "Unprocessable", False),
+    ],
+)
+def test_an_outage_is_told_apart_from_a_fault_of_the_content(code, message, outage):
+    from kb_map.providers import ProviderUnavailable
+
+    provider = OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=_http(code, message))
+    with pytest.raises(ProviderError) as err:
+        Ledger(provider).ask_json(REQUEST)
+    assert isinstance(err.value, ProviderUnavailable) is outage
+    assert str(code) in str(err.value)
+    if code in (401, 403) and outage:
+        assert "key" in str(err.value).lower()  # says why: the key, a configuration
+
+
+def test_no_connection_and_an_error_object_are_classified_too():
+    from kb_map.providers import ProviderUnavailable
+
+    def unreachable(request, timeout):
+        raise urllib.error.URLError("timed out")
+
+    provider = OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=unreachable)
+    with pytest.raises(ProviderUnavailable):
+        Ledger(provider).ask_json(REQUEST)
+
+    def answers(error):
+        def opener(request, timeout):
+            return _Response(json.dumps({"error": error}).encode())
+
+        return opener
+
+    busy = OpenRouterProvider(
+        "m", None, key=lambda: FAKE_KEY, opener=answers({"code": 429, "message": "busy"})
+    )
+    with pytest.raises(ProviderUnavailable):
+        Ledger(busy).ask_json(REQUEST)
+    bad = OpenRouterProvider(
+        "m", None, key=lambda: FAKE_KEY, opener=answers({"code": 400, "message": "bad input"})
+    )
+    with pytest.raises(ProviderError) as err:
+        Ledger(bad).ask_json(REQUEST)
+    assert not isinstance(err.value, ProviderUnavailable)
+
+    def empty(request, timeout):
+        return _Response(json.dumps({"choices": []}).encode())
+
+    with pytest.raises(ProviderError) as err:
+        Ledger(OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=empty)).ask_json(REQUEST)
+    assert not isinstance(err.value, ProviderUnavailable)
