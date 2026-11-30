@@ -353,3 +353,26 @@ def test_the_dossier_command_says_what_it_split(vault, model, capsys):
     assert code == 0
     assert "split    ritmo (too large for one answer) into " in out
     assert run_check(topic) == []
+
+
+def test_a_stop_while_compiling_the_children_keeps_the_split_and_the_next_run_ends_it(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    provider = model.provider()
+
+    with pytest.raises(BudgetExceeded):  # two cut answers, the split, one child
+        _compile(layout, model, ledger=Ledger(provider, max_calls=4), only="ritmo")
+
+    tree = Tree.load(layout)
+    kids = [child.id for child in tree.children("ritmo")]
+    assert len(kids) == 2
+    assert ReviewQueue(layout).items("dossier") == []
+
+    # The next run (a whole `dossier`, the catch-up's inexact nodes, the backfill).
+    report, provider = _compile(layout, model)
+
+    assert report.split == {}  # split once: the next run only compiles what is left
+    assert "refine" not in provider.tasks()
+    assert run_check(topic) == []
