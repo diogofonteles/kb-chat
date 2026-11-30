@@ -13,9 +13,13 @@
 #                      what the transcriber runs by itself after a publication (KBC-100).
 #                      Refused, with nothing sent, when the VM's install-index.sh has none
 #   --dry-run          list the changes, send nothing
-# The collection map (ADR 0039, KBC-141 FR-3): every topic with a map/ folder runs
+# The collection map (ADR 0039, KBC-141 FR-3): every topic (and sub-topic) with a map/ folder runs
 # `kb-map check` first; when it fails, the paths kb-map owns in that topic (`kb-map paths`) are
-# held back, so production keeps its previous map, and the rest of the vault is sent.
+# held back, so production keeps its previous map, and the rest of the vault is sent. Before the
+# check, a real run takes deleted sources out of the map (`kb-map update --prune`, no model call,
+# KBC-142 BR-4), so a deletion leaves every dossier in the same sync; --dry-run only checks.
+# The whole sync holds those maps' locks (`kb-map hold`), so nothing writes a map while it is
+# checked and sent; a map whose lock stays taken (a backfill) is held back this round.
 # KB_MAP overrides the kb-map command (default: uv run --project tools/kb-map kb-map).
 # Safeguards: the source must be a kb vault with at least one topic; deletions on the VM are
 # capped; the vault is written under the VM's deploy lock (deploy.sh's), so never during a
@@ -38,6 +42,7 @@ LOCK_WAIT_S="${KB_CHAT_LOCK_WAIT_S:-600}"
 
 die() { echo "sync-vault: $*" >&2; exit 1; }
 
+ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST="${2:-}"; shift 2 ;;
@@ -47,7 +52,7 @@ while [ $# -gt 0 ]; do
     --with-models) WITH_MODELS=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --hot) HOT=1; shift ;;
-    -h | --help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -58,6 +63,38 @@ VAULT="${VAULT%/}"
 [ -f "$VAULT/kb.toml" ] || die "$VAULT is not a kb vault (no kb.toml)"
 topics="$(find "$VAULT" -mindepth 2 -maxdepth 2 -name topic.yaml -not -path '*/_*' | wc -l | tr -d ' ')"
 [ "$topics" -gt 0 ] || die "$VAULT has no topic (no */topic.yaml); refusing to sync an empty vault"
+
+# The collection map (KBC-141 FR-3): kb-map runs from this checkout unless KB_MAP says.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ -n "${KB_MAP:-}" ]; then
+  KB_MAP_CMD=("$KB_MAP")
+else
+  KB_MAP_CMD=(uv run --quiet --project "$REPO_ROOT/tools/kb-map" kb-map)
+fi
+# Collections and sub-collections with a map (`udv/palavra-do-mestre`, two levels as the API
+# reads them).
+MAP_TOPICS=()
+while IFS= read -r topic_yaml; do
+  topic_dir="$(dirname "$topic_yaml")"
+  [ -d "$topic_dir/map" ] && MAP_TOPICS+=("${topic_dir#"$VAULT"/}")
+done < <(find "$VAULT" -mindepth 2 -maxdepth 3 -name topic.yaml \
+  -not -path "$VAULT/_*" -not -path "$VAULT/.*" -not -path '*/raw/*' | LC_ALL=C sort)
+# The whole sync runs holding those maps' locks (KBC-142), the ones the update and the backfill
+# take: a map is pruned, checked and sent while nothing writes it, never a new tree with old
+# dossiers. A map whose lock stays taken past MAP_LOCK_WAIT_S (a backfill's long step) is held
+# back this round, and the rest is sent.
+MAP_LOCK_WAIT_S="${KB_CHAT_MAP_LOCK_WAIT_S:-120}"
+if [ "${#MAP_TOPICS[@]}" -gt 0 ] && [ -z "${KB_MAP_SYNC_BUSY:-}" ]; then
+  busy_file="$(mktemp)"
+  KB_MAP_SYNC_BUSY="$busy_file" exec "${KB_MAP_CMD[@]}" --vault "$VAULT" hold \
+    --wait "$MAP_LOCK_WAIT_S" --busy-out "$busy_file" "${MAP_TOPICS[@]}" -- \
+    "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fi
+MAP_BUSY=""
+if [ -n "${KB_MAP_SYNC_BUSY:-}" ]; then
+  MAP_BUSY="$(cat "$KB_MAP_SYNC_BUSY" 2>/dev/null || true)"
+  rm -f "$KB_MAP_SYNC_BUSY"
+fi
 [ -f "$INDEX" ] || die "no QMD index at $INDEX (run qmd update && qmd embed)"
 command -v sqlite3 >/dev/null || die "sqlite3 is required for a consistent index snapshot"
 
@@ -93,28 +130,34 @@ if [ "$HOT" -eq 1 ]; then
 fi
 
 # The collection map: a topic whose `kb-map check` fails keeps production's map (KBC-141 FR-3).
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-if [ -n "${KB_MAP:-}" ]; then
-  KB_MAP_CMD=("$KB_MAP")
-else
-  KB_MAP_CMD=(uv run --quiet --project "$REPO_ROOT/tools/kb-map" kb-map)
-fi
 MAP_EXCLUDES=()
-for topic_dir in "$VAULT"/*/; do
-  topic="$(basename "$topic_dir")"
-  case "$topic" in _* | .*) continue ;; esac
-  [ -f "$topic_dir/topic.yaml" ] && [ -d "$topic_dir/map" ] || continue
-  if check="$("${KB_MAP_CMD[@]}" --vault "$VAULT" check "$topic" 2>&1)"; then
+hold_back() {
+  local owned path
+  owned="$("${KB_MAP_CMD[@]}" --vault "$VAULT" paths "$1" </dev/null)" ||
+    die "could not list the paths kb-map owns in $1; nothing was sent"
+  while IFS= read -r path; do
+    [ -n "$path" ] && MAP_EXCLUDES+=("--exclude=/$1/$path")
+  done <<<"$owned"
+}
+for topic in ${MAP_TOPICS[@]+"${MAP_TOPICS[@]}"}; do
+  if grep -qxF "$topic" <<<"$MAP_BUSY"; then
+    echo "sync-vault: the map of $topic is being written (its lock is taken); production keeps the previous one this round" >&2
+    hold_back "$topic"
+    continue
+  fi
+  if [ "$DRY_RUN" -eq 0 ]; then
+    if ! prune="$("${KB_MAP_CMD[@]}" --vault "$VAULT" update "$topic" --prune </dev/null 2>&1)"; then
+      echo "sync-vault: kb-map update --prune failed for $topic (the check decides what is sent):" >&2
+      tail -n 5 <<<"$prune" | sed 's/^/  /' >&2
+    fi
+  fi
+  if check="$("${KB_MAP_CMD[@]}" --vault "$VAULT" check "$topic" </dev/null 2>&1)"; then
     echo "sync-vault: kb-map check $topic: ok"
     continue
   fi
   echo "sync-vault: kb-map check failed for $topic; its map is not sent and production keeps the previous one:" >&2
   tail -n 20 <<<"$check" | sed 's/^/  /' >&2
-  owned="$("${KB_MAP_CMD[@]}" --vault "$VAULT" paths "$topic")" ||
-    die "could not list the paths kb-map owns in $topic; nothing was sent"
-  while IFS= read -r path; do
-    [ -n "$path" ] && MAP_EXCLUDES+=("--exclude=/$topic/$path")
-  done <<<"$owned"
+  hold_back "$topic"
 done
 
 RSYNC=(rsync -az --human-readable --itemize-changes --partial)

@@ -66,8 +66,8 @@ Ele é atualizado a cada documento que entra e montado localmente, com a assinat
 | [KBC-139](KBC-139-kb-map-sections-and-propositions.md) | Mapa (1): seções com os ensinamentos, o contexto e o autor | complete-answers | ready | KBC-138 |
 | [KBC-140](KBC-140-kb-map-subject-tree.md) | Mapa (2): árvore de assuntos com sinônimos, revisada pelo dono | complete-answers | ready | KBC-139 |
 | [KBC-141](KBC-141-kb-map-subject-dossiers-and-check.md) | Mapa (3): dossiê por assunto e a checagem de completude | complete-answers | ready | KBC-140 |
-| [KBC-142](KBC-142-kb-map-update-on-insert.md) | Mapa (4): todo documento que entra compõe o mapa sozinho | complete-answers | ready | KBC-141 |
-| [KBC-143](KBC-143-kb-map-local-backfill.md) | Mapa (5): mapear localmente o acervo existente com a assinatura e subir | complete-answers | ready | KBC-142 |
+| [KBC-142](KBC-142-kb-map-update-on-insert.md) | Mapa (4): todo documento que entra (faixa, documento ou link do app) compõe o mapa sozinho, sem travar em um arquivo | complete-answers | in-review | KBC-141 |
+| [KBC-143](KBC-143-kb-map-local-backfill.md) | Mapa (5): mapear localmente o acervo existente com a assinatura e subir | complete-answers | in-review | KBC-142 |
 | [KBC-144](KBC-144-deep-research-guided-by-the-map.md) | Profundo guiado pelo mapa, com cobertura por aspecto | complete-answers | ready | KBC-143, KBC-120 |
 | [KBC-145](KBC-145-citation-verification.md) | Verificação de citações | complete-answers | ready | KBC-144 |
 | [KBC-146](KBC-146-full-term-search.md) | Busca completa por termos na tela de Buscar | complete-answers | ready | — |

@@ -28,6 +28,7 @@ from transcriber.kb_publish import STEPS, KbPublisher, KbRun, KbStepFailed
 from transcriber.worker import Worker
 
 from .conftest import MEDIA_ID, TOKEN, FakeModel
+from .test_kb_map_publish import FakeMap
 from .test_kb_publish import FakeKb
 
 FILE_JOB = {
@@ -63,9 +64,7 @@ class FakeKbMap:
     def __init__(self, vault: Path, outcome: dict | None = None) -> None:
         self.vault = vault
         self.outcome = outcome
-        self.map_spend = 0.0
         self.converted: list[dict] = []
-        self.mapped: list[tuple[str, str, float]] = []
 
     def convert(self, topic, source, *, name, source_path, budget_usd, upload_id):
         self.converted.append(
@@ -86,10 +85,6 @@ class FakeKbMap:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("---\ntitle: O Caibalion\noriginal_sha256: x\n---\n# O Caibalion\n")
         return {"state": "converted", "source": source, "document": doc}
-
-    def map_document(self, topic, doc_id, budget_usd):
-        self.mapped.append((topic, doc_id, budget_usd))
-        return self.map_spend
 
 
 class FakeRecordings:
@@ -114,8 +109,8 @@ def vault(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def worker(api, vault, kb_map=None, kb=None, *, recordings=None, docs=True) -> Worker:
-    publisher = KbPublisher(vault, kb or FakeKb(vault))
+def worker(api, vault, kb_map=None, kb=None, *, recordings=None, docs=True, mapper=None) -> Worker:
+    publisher = KbPublisher(vault, kb or FakeKb(vault), map=mapper)
     ingester = DocIngester(publisher, kb_map or FakeKbMap(vault), recordings) if docs else None
     return Worker(
         api=ApiClient(api.url, lambda: TOKEN, "mac-test"),
@@ -139,15 +134,12 @@ def test_doc_ingest_is_asked_with_kb_publish_only_when_kb_map_is_here(fake_api, 
 
 
 def test_ac1_a_file_is_fetched_converted_classified_mapped_and_reported(fake_api, vault):
-    tree = vault / "hermetismo" / "map" / "tree.json"
-    tree.parent.mkdir()
-    tree.write_text("{}", encoding="utf-8")
     fake_api.jobs[:] = [dict(FILE_JOB)]
     kb_map = FakeKbMap(vault)
-    kb_map.map_spend = 0.05
     kb = FakeKb(vault)
+    mapper = FakeMap(kb, spend=0.05)
 
-    assert worker(fake_api, vault, kb_map, kb).step() == "job"
+    assert worker(fake_api, vault, kb_map, kb, mapper=mapper).step() == "job"
 
     (converted,) = kb_map.converted
     assert converted["bytes"] == fake_api.document
@@ -155,8 +147,15 @@ def test_ac1_a_file_is_fetched_converted_classified_mapped_and_reported(fake_api
     assert converted["source_path"] == "upload/O Caibalion.pdf"
     assert converted["budget"] == 0.5
     assert [one["state"] for one in fake_api.bodies("doc-state")] == ["classifying", "mapping"]
-    assert [step for step, _, _ in kb.calls] == ["classify", "index", "link", "index"]
-    assert kb_map.mapped == [("hermetismo", "raw/articles/o-caibalion.md", pytest.approx(0.4992))]
+    # The map's update after link and before the last index, as for a track (KBC-142 FR-2).
+    assert [step for step, _, _ in kb.calls] == [
+        "classify",
+        "index",
+        "link",
+        "kb-map update",
+        "index",
+    ]
+    assert mapper.calls == [("hermetismo", ["raw/articles/o-caibalion.md"], pytest.approx(0.4992))]
     (result,) = fake_api.bodies("doc-result")
     assert result["leaseId"] == FILE_JOB["leaseId"]
     assert result["outcome"] == {
@@ -168,16 +167,6 @@ def test_ac1_a_file_is_fetched_converted_classified_mapped_and_reported(fake_api
     assert result["spendUsd"] == pytest.approx(0.0508)
     assert converted["upload_id"] == FILE_JOB["id"]
     assert fake_api.bodies("fail") == []
-
-
-def test_a_collection_without_a_map_skips_the_map_step(fake_api, vault):
-    fake_api.jobs[:] = [dict(URL_JOB)]
-    kb_map = FakeKbMap(vault)
-    assert worker(fake_api, vault, kb_map).step() == "job"
-    assert kb_map.converted[0]["source"] == "https://example.org/artigo"
-    assert kb_map.converted[0]["source_path"] == "https://example.org/artigo"
-    assert [one["state"] for one in fake_api.bodies("doc-state")] == ["classifying"]
-    assert kb_map.mapped == []
 
 
 def test_ac3_a_document_already_there_is_reported_as_such_without_kb(fake_api, vault):
@@ -288,27 +277,21 @@ def test_a_conversion_that_fails_after_spending_reports_the_spend(fake_api, vaul
     assert result["spendUsd"] == pytest.approx(0.01)
 
 
-def test_a_map_folder_without_a_tree_turns_no_paid_step_on(fake_api, vault):
-    (vault / "hermetismo" / "map").mkdir()
+@pytest.mark.parametrize("crash", [False, True])
+def test_a_map_that_cannot_map_leaves_the_document_ready_and_pending(fake_api, vault, crash):
+    """KBC-142 BR-3: the map never fails the job; the document goes on pending in the map."""
     fake_api.jobs[:] = [dict(URL_JOB)]
-    kb_map = FakeKbMap(vault)
-    assert worker(fake_api, vault, kb_map).step() == "job"
-    assert kb_map.mapped == []
+    kb = FakeKb(vault)
+    why = {"raw/articles/o-caibalion.md": "as seções falharam: 502"}
+    mapper = FakeMap(kb, pending=why, spend=0.02, crash=crash)
 
+    assert worker(fake_api, vault, kb=kb, mapper=mapper).step() == "job"
 
-def test_a_map_step_that_fails_reports_all_that_was_spent(fake_api, vault):
-    tree = vault / "hermetismo" / "map" / "tree.json"
-    tree.parent.mkdir()
-    tree.write_text("{}", encoding="utf-8")
-    fake_api.jobs[:] = [dict(URL_JOB)]
-
-    class Failing(FakeKbMap):
-        def map_document(self, topic, doc_id, budget_usd):
-            raise KbStepFailed("kb-map sections", "502", 0.02)
-
-    assert worker(fake_api, vault, Failing(vault)).step() == "job"
-    (failed,) = fake_api.bodies("fail")
-    assert failed["spendUsd"] == pytest.approx(0.0208)
+    assert fake_api.bodies("fail") == []
+    (result,) = fake_api.bodies("doc-result")
+    assert result["outcome"]["state"] == "ready"
+    assert result["spendUsd"] == pytest.approx(0.0008 if crash else 0.0208)
+    assert [step for step, _, _ in kb.calls][-1] == "index"
 
 
 def test_what_this_upload_wrote_before_a_crash_goes_on_to_ready(fake_api, vault):
@@ -815,6 +798,32 @@ def test_a_document_goes_out_of_the_collection_and_back(fake_api, vault):
     assert [body["spendUsd"] for body in fake_api.bodies("doc-result")] == [0, 0]
 
 
+def test_a_document_taken_out_leaves_the_map_and_one_brought_back_returns(fake_api, vault):
+    """KBC-142 BR-4 on the KBC-187 path: the map follows the move before the index."""
+    a_document(vault)
+    kb = FakeKb(vault)
+    mapper = FakeMap(kb, spend=0.0)
+    for kind in ("remove", "restore"):
+        fake_api.jobs[:] = [move_job(kind, "raw/articles/o-caibalion.md")]
+        worker(fake_api, vault, kb=kb, mapper=mapper).step()
+    assert [step for step, *_ in kb.calls] == [
+        "accept",
+        "kb-map update",
+        "index",
+        "accept",
+        "kb-map update",
+        "index",
+    ]
+    assert [docs for _topic, docs, _budget in mapper.calls] == [
+        ["raw/articles/o-caibalion.md"],
+        ["raw/articles/o-caibalion.md"],
+    ]
+    assert [body["outcome"]["state"] for body in fake_api.bodies("doc-result")] == [
+        "moved",
+        "moved",
+    ]
+
+
 def test_what_is_where_it_was_asked_to_be_is_only_indexed_again(fake_api, vault):
     """The attempt that moved it may have ended before the index (I-5)."""
     inside = a_document(vault)
@@ -1075,8 +1084,7 @@ def test_conversion_and_the_map_have_no_fixed_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(doc_ingest, "run_whole", fake)
     cli = doc_ingest.KbMapCli(tmp_path)
     cli.convert("t", "/x", name="a.pdf", source_path="upload/x", budget_usd=0.1, upload_id="u")
-    cli.map_document("t", "raw/a.md", 0.1)
-    assert limits == [None, None]
+    assert limits == [None]
 
 
 def test_a_stuck_step_ends_with_all_it_started_and_says_why():

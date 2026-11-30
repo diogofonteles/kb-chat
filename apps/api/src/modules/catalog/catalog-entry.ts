@@ -41,7 +41,15 @@ export interface CatalogEntry extends DocumentFacets {
    * the collection it is in and its id there.
    */
   readonly home?: { readonly topic: string; readonly id: string };
+  /**
+   * Whether the collection map covers this source (KBC-142 FR-3): `mapped` when its sections
+   * were cut from the file served now, `pending` when not yet. Absent when the collection has
+   * no map, and for wiki articles.
+   */
+  readonly mapState?: MapState;
 }
+
+export type MapState = 'mapped' | 'pending';
 
 /**
  * The provenance keys kb-map writes (KBC-148, ADR 0040): the original is

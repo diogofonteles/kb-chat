@@ -7,6 +7,11 @@ never anywhere else), keeping the keys kb already wrote into it, then kb runs th
 text gets, over the whole topic: `classify`, `index`, `link`, `index`. kb is reached through
 `KbPort`, so tests use a fake kb and no model is ever called by them; `KbCli` is the binary.
 
+After `link` and before the last `index` (and so before the sync), the collection map is updated
+for the job's documents (KBC-142 FR-2, ADR 0039), exactly as for a text (BR-5): `kb-map update`
+through `MapPort`. It never fails the job: a document it cannot map goes on marked "pending in
+the map" (BR-3), which the API reads from the vault, and the next update maps it.
+
 The flags and receipts below are the ones the owner's spike verified on kb 0.0.12
 (2026-11-06): `--budget` exists on `classify` and `link` only (`kb index --topic <t>` is
 local and refuses it; with `--embed=false` QMD then embeds only this topic); the spend is the
@@ -23,7 +28,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -57,6 +62,11 @@ APP_KEYS = frozenset(
         "tags",
     }
 )
+# The collection map's tool (tools/kb-map, ADR 0039), in this checkout unless KB_MAP_PROJECT says.
+KB_MAP_PROJECT = Path(__file__).resolve().parents[3] / "kb-map"
+# The map waits this long for a backfill holding it; then the documents go on pending.
+MAP_LOCK_WAIT_S = 60
+MAP_OUTPUT_CHARS = 500
 # A collection's vault folder, as the contract's topic slug (`hermetismo`, `a/b`).
 TOPIC = re.compile(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*\Z")
 log = logging.getLogger("transcriber")
@@ -90,6 +100,26 @@ class KbPort(Protocol):
     def reject(self, topic: str, item: str) -> KbRun:
         """`kb review reject`: the item is closed and nothing moves."""
         ...
+
+
+@dataclass(frozen=True)
+class MapRun:
+    """What one map update did: the documents left pending (with why) and what it spent."""
+
+    pending: dict[str, str]
+    output: str = ""
+    spend_usd: float = 0.0
+    # The catch-up's spend (kb-map's own ceiling, CATCH_UP_MAX_USD): never booked on the job,
+    # its documents or an inclusion; only logged.
+    catch_up_usd: float = 0.0
+    # Real progress (a source mapped or removed, a dossier written anew): decides the wait.
+    changed: bool = False
+    # Any file of the map written, progress or not: decides the sync (QA R-1).
+    wrote: bool = False
+
+
+class MapPort(Protocol):
+    def update(self, topic: str, docs: list[str], budget_usd: float) -> MapRun: ...
 
 
 class KbStepFailed(Exception):
@@ -304,6 +334,125 @@ class KbCli:
         return KbRun(ok=done.returncode == 0, output=output, spend_usd=spend)
 
 
+@dataclass
+class KbMapCli:
+    """`kb-map update` through uv, on this Mac (KBC-142); never called by the tests.
+
+    Any failure of the tool itself (not installed, crashed, timed out) leaves every document of
+    the job pending: the map is behind, never wrong, and the publication goes on.
+    """
+
+    vault: Path
+    uv: str
+    project: Path = KB_MAP_PROJECT
+    env: dict[str, str] = field(default_factory=dict, repr=False)
+
+    def command(self, topic: str, docs: list[str], budget_usd: float) -> list[str]:
+        command = [self.uv, "run", "--quiet", "--project", str(self.project), "kb-map"]
+        # --catch-up: after these, whatever the map is behind on (a source an earlier run never
+        # recorded, one it left pending), so nothing waits for a person (KBC-142 BR-3).
+        command += ["--vault", str(self.vault), "update", topic, "--json", "--catch-up"]
+        command += ["--max-usd", f"{budget_usd:.4f}", "--lock-wait", str(MAP_LOCK_WAIT_S)]
+        for doc in docs:
+            command += ["--doc", doc]
+        return command
+
+    def _base(self) -> list[str]:
+        return [self.uv, "run", "--quiet", "--project", str(self.project), "kb-map"]
+
+    def behind(self, topic: str) -> bool:
+        """`kb-map behind`: whether the map needs a catch-up (no model call). Unknown → no."""
+        answer = self._json([*self._base(), "--vault", str(self.vault), "behind", topic])
+        return bool(answer and answer.get("behind"))
+
+    def catch_up(self, topic: str) -> MapRun:
+        """The idle worker's round (QA F-2): only the bounded catch-up, on its own ceiling."""
+        command = [*self._base(), "--vault", str(self.vault), "update", topic, "--json"]
+        command += ["--catch-up", "--lock-wait", str(MAP_LOCK_WAIT_S)]
+        answer = self._json(command) or {}
+        caught = answer.get("catch_up") if isinstance(answer.get("catch_up"), dict) else {}
+        # Real progress only (QA U-1): kb-map says it; an older one, a source mapped or removed.
+        if isinstance(caught.get("progress"), bool):
+            changed = caught["progress"]
+        else:
+            changed = bool(caught.get("mapped") or caught.get("removed"))
+        wrote = caught.get("wrote")
+        return MapRun(
+            {},
+            catch_up_usd=_usd(caught.get("spent_usd")),
+            changed=changed,
+            wrote=wrote if isinstance(wrote, bool) else changed,
+        )
+
+    def _json(self, command: list[str]) -> dict | None:
+        try:
+            done = run_watched(command, cwd=self.vault, env={**os.environ, **self.env})
+        except StepStopped:
+            raise
+        except (StepEnded, OSError) as err:
+            log.warning("kb-map: %s", str(err)[-300:])
+            return None
+        lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
+        try:
+            answer = json.loads(lines[-1]) if lines else None
+        except json.JSONDecodeError:
+            return None
+        return answer if isinstance(answer, dict) else None
+
+    def update(self, topic: str, docs: list[str], budget_usd: float) -> MapRun:
+        try:
+            done = run_watched(
+                self.command(topic, docs, budget_usd),
+                cwd=self.vault,
+                env={**os.environ, **self.env},
+            )
+        except StepStopped:
+            # The job stopped (a shutdown, a lost lease): no failure of the map.
+            raise
+        except StepEnded as err:
+            return all_pending(docs, f"kb-map update was ended: {err.output[-300:]}")
+        except OSError as err:
+            return all_pending(docs, f"kb-map could not run: {err}")
+        return map_run_of(docs, done.returncode, done.stdout, done.stderr)
+
+
+def all_pending(docs: list[str], why: str) -> MapRun:
+    return MapRun({doc: why for doc in docs}, output=why[-MAP_OUTPUT_CHARS:])
+
+
+def map_run_of(docs: list[str], code: int, stdout: str, stderr: str) -> MapRun:
+    """`kb-map update --json`'s answer (exit 0, or 3 when its budget ran out)."""
+    lines = stdout.strip().splitlines()
+    try:
+        result = json.loads(lines[-1]) if lines and code in (0, 3) else None
+    except json.JSONDecodeError:
+        result = None
+    if not isinstance(result, dict):
+        return all_pending(docs, f"kb-map update exited {code}: {stderr.strip()[-300:]}")
+    pending = {str(d): str(why) for d, why in (result.get("pending") or {}).items()}
+    caught = result.get("catch_up") if isinstance(result.get("catch_up"), dict) else {}
+    return MapRun(
+        pending,
+        output=(stdout + stderr).strip()[-MAP_OUTPUT_CHARS:],
+        spend_usd=_usd(result.get("spent_usd")),
+        catch_up_usd=_usd(caught.get("spent_usd")),
+    )
+
+
+def _usd(value: object) -> float:
+    return float(value) if isinstance(value, int | float) else 0.0
+
+
+def kb_map_or_none(vault: Path, env: dict[str, str] | None = None) -> KbMapCli | None:
+    """The map's update when uv and the tool are on this Mac (else documents publish unmapped,
+    which the API reads as pending until the map is made)."""
+    project = Path(os.environ.get("KB_MAP_PROJECT") or KB_MAP_PROJECT)
+    uv = shutil.which("uv")
+    if not uv or not (project / "pyproject.toml").is_file():
+        return None
+    return KbMapCli(vault, uv, project, env=dict(env or {}))
+
+
 def kb_or_none(vault: str | None, env: dict[str, str] | None = None) -> KbCli | None:
     """kb on this Mac when a vault is configured and the binary is on PATH; else None. `env`
     is the kb's AI keys (KBC-117), for kb's environment only."""
@@ -396,6 +545,8 @@ class KbPublisher:
 
     vault: Path
     kb: KbPort
+    # The collection map (KBC-142): None when kb-map is not on this Mac.
+    map: MapPort | None = None
 
     def file_of(self, topic: str, path: str) -> Path:
         """Where a document goes: inside `<vault>/<topic>/raw/media`, or nowhere."""
@@ -548,8 +699,15 @@ class KbPublisher:
         if not done.ok:
             raise KbStepFailed("review accept", done.output)
 
-    def run_kb(self, topic: str, budget_usd: float) -> tuple[float, set[str], bool]:
-        """The steps in order, classify and link within what is left of the budget.
+    def run_kb(
+        self,
+        topic: str,
+        budget_usd: float,
+        docs: list[str] | None = None,
+        before_map: Callable[[], None] | None = None,
+    ) -> tuple[float, set[str], bool]:
+        """The steps in order, classify and link within what is left of the budget, and the
+        map's update of `docs` after `link` (KBC-142 FR-2).
 
         Returns the spend, the documents left undecided by name, and whether some were left
         undecided without a name (then every document of the job is incomplete).
@@ -557,7 +715,7 @@ class KbPublisher:
         spent = 0.0
         named: set[str] = set()
         unnamed = False
-        for step in STEPS:
+        for number, step in enumerate(STEPS):
             run = self.kb.run(step, topic, max(0.0, budget_usd - spent))
             spent += run.spend_usd
             if not run.ok:
@@ -565,7 +723,26 @@ class KbPublisher:
             undecided, anonymous = undecided_in(run.output)
             named |= undecided
             unnamed = unnamed or anonymous
+            if step == "link" and STEPS[number + 1 :] == ("index",):
+                if self.map is not None and docs and before_map is not None:
+                    before_map()
+                spent += self.update_map(topic, docs or [], max(0.0, budget_usd - spent))
         return spent, named, unnamed
+
+    def update_map(self, topic: str, docs: list[str], budget_usd: float) -> float:
+        """The map's update; whatever happens the job goes on (BR-3). Returns its spend."""
+        if self.map is None or not docs:
+            return 0.0
+        try:
+            run = self.map.update(topic, docs, budget_usd)
+        except Exception as err:  # the map never fails a publication (BR-3)
+            run = all_pending(docs, f"{type(err).__name__}: {err}")
+        for doc, why in sorted(run.pending.items()):
+            log.warning("pending in the map: %s/%s (%s)", topic, doc, why)
+        if run.catch_up_usd > 0:
+            log.info("map catch-up in %s: US$ %.4f (its own ceiling)", topic, run.catch_up_usd)
+        # Only the job's own documents: the catch-up never comes out of the job's budget.
+        return max(0.0, run.spend_usd)
 
     def publish(self, job: dict) -> dict:
         """The kb-result body; raises KbStepFailed with kb's output (the files stay)."""
@@ -586,7 +763,8 @@ class KbPublisher:
             files = dict(zip((item["path"] for item in writes), written, strict=True))
             self.remove(topic, items)
             # kb runs after a removal too: its index drops the file (spike, "Remoção").
-            spent, undecided, unnamed = self.run_kb(topic, float(job["budgetUsd"]))
+            docs = [item["path"] for item in items]
+            spent, undecided, unnamed = self.run_kb(topic, float(job["budgetUsd"]), docs)
         # kb's spend goes to what it judged: the written documents (all, when none is).
         payers = len(files) or len(items)
         share = min(round(spent / payers, 6) if payers else 0.0, float(job["budgetUsd"]))

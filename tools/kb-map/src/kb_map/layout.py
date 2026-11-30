@@ -2,6 +2,10 @@
 
 <topic>/map/                      machine layer, written only by kb-map, read-only for kb
   sections/<doc id>.json          sections of one source (KBC-139)
+  partial/<doc id>.json           validated windows of a source still being cut
+  status.json                     per source: mapped (body hash) or pending, read by the API
+  backfill.json                   the backfill's progress, pauses and spend (KBC-143)
+  pilot-report.md                 the pilot's report for the owner (KBC-143 FR-3)
   tree.json                       subject tree and section assignments (KBC-140)
   owner-edits.json                the owner's fixed corrections (KBC-140 BR-3)
   tree-review.md                  the owner's readable review of the tree
@@ -16,6 +20,7 @@
 <topic>/wiki/entities/*.md        entity pages
 """
 
+import fcntl
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -43,6 +48,22 @@ class MapLayout:
 
     def sections_file(self, doc_id: str) -> Path:
         return self.sections_dir / f"{doc_id}.json"
+
+    def partial_file(self, doc_id: str) -> Path:
+        """The validated windows of a source still being cut (deleted once it is written)."""
+        return self.root / "partial" / f"{doc_id}.json"
+
+    @property
+    def status_file(self) -> Path:
+        return self.root / "status.json"
+
+    @property
+    def backfill_file(self) -> Path:
+        return self.root / "backfill.json"
+
+    @property
+    def pilot_report_file(self) -> Path:
+        return self.root / "pilot-report.md"
 
     @property
     def tree_file(self) -> Path:
@@ -152,23 +173,57 @@ def convert_queue_file(root: Path, slug: str) -> Path:
 
 
 class ReviewQueue:
-    """Items waiting for a person, keyed so the same problem is listed once."""
+    """Items waiting for a person, keyed so the same problem is listed once.
+
+    Several commands keep a queue open at once (a long `reconvert` while the backfill or the
+    update runs), so `save` writes only this queue's own changes onto what is on disk, under
+    a file lock: a writer never erases the items another one put since it loaded.
+    """
 
     def __init__(self, layout: MapLayout, path: Path | None = None) -> None:
         self._path = path or layout.review_queue_file
+        # The map's queue: beside the map lock at the vault root, which the sync never sends.
+        # Another queue (convert's): beside its own file.
+        self._lock = (
+            layout.topic.vault / f".kb-map.{layout.topic.slug.replace('/', '__')}.queue.lock"
+            if path is None
+            else path.parent / f".{path.name}.lock"
+        )
         self._items: dict[str, dict[str, Any]] = {
             item["key"]: item for item in read_json(self._path, default=[])
         }
+        self._put: dict[str, dict[str, Any]] = {}
+        self._dropped: set[str] = set()
 
     def put(self, kind: str, key: str, **details: Any) -> None:
-        self._items[f"{kind}:{key}"] = {"key": f"{kind}:{key}", "kind": kind, "at": now()} | details
+        full = f"{kind}:{key}"
+        item = {"key": full, "kind": kind, "at": now()} | details
+        self._items[full] = self._put[full] = item
+        self._dropped.discard(full)
 
     def drop(self, kind: str, key: str) -> None:
-        self._items.pop(f"{kind}:{key}", None)
+        full = f"{kind}:{key}"
+        self._items.pop(full, None)
+        self._put.pop(full, None)
+        self._dropped.add(full)
 
     def items(self, kind: str | None = None) -> list[dict[str, Any]]:
         return [item for item in self._items.values() if kind is None or item["kind"] == kind]
 
     def save(self) -> None:
-        if self._items or self._path.exists():
-            write_json(self._path, sorted(self._items.values(), key=lambda item: item["key"]))
+        if not (self._put or self._dropped or self._path.exists()):
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._lock, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            on_disk = {item["key"]: item for item in read_json(self._path, default=[])}
+            dropped_any = any(key in on_disk for key in self._dropped)
+            for key in self._dropped:
+                on_disk.pop(key, None)
+            unchanged = dict(on_disk)
+            on_disk.update(self._put)
+            self._items = on_disk
+            self._put, self._dropped = {}, set()
+            if self._path.exists() and on_disk == unchanged and not dropped_any:
+                return  # nothing new: not written again (nor sent again by the sync)
+            write_json(self._path, sorted(on_disk.values(), key=lambda item: item["key"]))

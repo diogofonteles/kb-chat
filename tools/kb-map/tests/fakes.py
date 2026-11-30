@@ -7,7 +7,7 @@ overrides one behaviour (forget sections, answer bad positions) to prove the val
 from collections.abc import Callable
 from typing import Any
 
-from kb_map.providers import Request
+from kb_map.providers import Reply, Request
 from kb_map.providers.fake import FakeProvider
 from kb_map.textutil import fold
 
@@ -53,6 +53,8 @@ class Model:
         self.refine_key: Callable[[str], str | None] = subject_of
         self.refine_names: dict[str, tuple[str, list[str]]] = SUBJECTS
         self.mixed_statement = True
+        # A task answered cut (finish `length`) while its `max_tokens` is below this budget.
+        self.cut_below: dict[str, int] = {}
 
     # ---- sections ----------------------------------------------------------------------------
 
@@ -204,13 +206,22 @@ class Model:
         }
 
     def provider(self, usd_per_call: float = 0.0) -> FakeProvider:
+        handlers = {
+            "sections": self.sections,
+            "assign": self.assign,
+            "refine": self.refine,
+            "dossier": self.dossier,
+            "dossier-fill": self.dossier_fill,
+        }
         return FakeProvider(
-            {
-                "sections": self.sections,
-                "assign": self.assign,
-                "refine": self.refine,
-                "dossier": self.dossier,
-                "dossier-fill": self.dossier_fill,
-            },
+            {task: self._cutting(task, handler) for task, handler in handlers.items()},
             usd_per_call=usd_per_call,
         )
+
+    def _cutting(self, task: str, handler: Callable[[Request], dict[str, Any]]):
+        def answer(request: Request) -> dict[str, Any] | Reply:
+            if request.max_tokens < self.cut_below.get(task, 0):
+                return Reply(text='{"cut": [', usd=0.0, model="fake-model", truncated=True)
+            return handler(request)
+
+        return answer

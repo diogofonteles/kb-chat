@@ -1,7 +1,7 @@
 ---
 id: KBC-142
 title: "Mapa do acervo (4): todo documento que entra (texto ou faixa) compõe o mapa sozinho, junto com os outros"
-status: ready
+status: in-review
 slice: complete-answers
 outcome: o mapa nunca fica para trás: ao inserir um texto ou publicar uma faixa, as seções, os assuntos e os dossiês tocados são atualizados antes de a produção receber o documento
 depends_on: [KBC-141]
@@ -64,6 +64,14 @@ Como dono, quando insiro um documento novo no Hermetismo, quero que ele entre no
 
 ## Decisões assumidas (o dono pode mudar)
 - Uma falha do mapa não segura a entrada do documento: ele entra pendente, e o Profundo o procura pela busca até ser mapeado.
+
+## Decisões (2026-11-29, pedido do dono: inserir conteúdo não pede nenhum passo a mais)
+- **Documento ou link enviado pelo app (`doc-ingest`, KBC-149)** recebe o mesmo `kb-map update` da faixa, depois do `link`; o mapa nunca falha o job. Tirar um documento do acervo (ou trazê-lo de volta, KBC-187) o tira do mapa (ou o devolve) no mesmo job.
+- **Nada espera uma pessoa, e nada é pago para sempre:** o job sempre mapeia os próprios documentos, com o orçamento do job. Depois, o `--catch-up` pega no máximo 20 outros documentos (os pendentes primeiro), em até 10 min, com teto próprio de US$ 0,05 por job, que **não** sai do teto da inclusão nem é cobrado das faixas: sai da chave da casa, limitado por job, e fica só no log do transcritor. Só falha do próprio conteúdo conta para as 3 tentativas com o mesmo conteúdo (resposta inválida para as seções, colocação inutilizável, trechos sem lugar, dossiê que não fecha); depois disso ele fica pendente com o motivo até mudar ou ser nomeado em `--doc`. Falha do provedor (sem conexão, timeout, HTTP 429/5xx, sem saldo, sem chave, limite da assinatura) nunca conta: o documento segue pendente e todo job ou catch-up seguinte tenta de novo, sem limite; chamada que falhou não é paga.
+- **Acervo sem árvore** só é construído por job quando tem até 20 fontes (acervo novo criado na tela). Um acervo maior espera o backfill, com os documentos "pendente no mapa" e o motivo "o acervo espera o mapeamento completo (backfill)". O que um job pagou fica salvo (árvore a cada lote, dossiês prontos), e o próximo continua dali.
+- **O sync segura a trava do mapa** de cada acervo enquanto checa e envia; se um backfill estiver escrevendo, só o mapa daquele acervo fica para a próxima rodada.
+- **Acervo sem conceitos (UDV, Palavra do Mestre, acervo criado na tela):** a raiz da árvore é o próprio acervo (`origin: collection`), com o artigo em `wiki/subjects/`; os assuntos vêm do primeiro refinamento. Hermetismo segue com os conceitos como raízes. Se o dono quiser conceitos do kb nesses acervos: `kb topic vocabulary <acervo> --draft` e `--accept` (ADR 0039 §12).
+- **Um arquivo com problema não trava** `update`, `sections`, `backfill` nem a pasta arrastada no "Adicionar conteúdo": é marcado com o motivo e a fila segue.
 
 ## Definition of ready
 - [x] Story, scope and outcome stated

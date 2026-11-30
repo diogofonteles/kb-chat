@@ -7,6 +7,10 @@ Fails when:
 - a node has no dossier, or its dossier does not cite exactly the node's sections (not one
   less, not one more), or an aspect cites a section outside the dossier;
 - a dossier was compiled from another content of a source.
+
+A source the map marks pending (`map/status.json`, KBC-142 BR-3) is left out on purpose: having
+no sections, or sections in no node, is not a problem for it. Anything the map does say about
+it (a stale hash, a dossier citing it) still is.
 """
 
 from dataclasses import dataclass
@@ -14,6 +18,7 @@ from dataclasses import dataclass
 from .extract import STATUS_OK, STATUSES
 from .layout import MapLayout, read_json
 from .sectionsdb import section_key
+from .status import MapStatus
 from .tree import Tree
 from .vault import Topic
 
@@ -29,7 +34,7 @@ class Problem:
 
 
 def _sections_problems(
-    topic: Topic, layout: MapLayout, allow_pending: bool
+    topic: Topic, layout: MapLayout, allow_pending: bool, marked: set[str]
 ) -> tuple[list[Problem], set[str], set[str], dict[str, str]]:
     problems: list[Problem] = []
     ok_keys: set[str] = set()
@@ -39,7 +44,7 @@ def _sections_problems(
     for doc in documents:
         data = read_json(layout.sections_file(doc))
         if data is None:
-            if not allow_pending:
+            if not allow_pending and doc not in marked:
                 problems.append(Problem("pending", doc, "the source has no sections yet"))
             continue
         current = topic.read(doc).body_sha256
@@ -57,7 +62,7 @@ def _sections_problems(
                 problems.append(Problem("sections", key, f"coverage broken at {expected}"))
             expected = section.get("end", expected)
             all_keys.add(key)
-            if section.get("status") == STATUS_OK:
+            if section.get("status") == STATUS_OK and doc not in marked:
                 ok_keys.add(key)
         if expected != data.get("length"):
             problems.append(
@@ -78,7 +83,8 @@ def run_check(topic: Topic, allow_pending: bool = False) -> list[Problem]:
     layout = MapLayout(topic)
     if not layout.has_map():
         return []
-    problems, ok_keys, all_keys, hashes = _sections_problems(topic, layout, allow_pending)
+    marked = set(MapStatus.load(layout).pending)
+    problems, ok_keys, all_keys, hashes = _sections_problems(topic, layout, allow_pending, marked)
     tree = Tree.load(layout)
     placed: set[str] = set()
     for key, assignment in tree.assignments.items():

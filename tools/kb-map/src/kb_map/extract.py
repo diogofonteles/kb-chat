@@ -13,7 +13,14 @@ from typing import Any
 from .authorship import default_speaker, group_of
 from .convert.converters import GENERATED_HEADING
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request
+from .providers import (
+    BudgetExceeded,
+    Ledger,
+    ProviderError,
+    ProviderUnavailable,
+    Request,
+    UsageLimit,
+)
 from .splitter import Block, Window, blocks_of, windows_of
 from .textutil import one_line
 from .vault import Document, Topic
@@ -22,6 +29,7 @@ EXTRACTOR_VERSION = 1
 STATUS_OK = "ok"
 STATUS_OUT = "fora-do-mapa"
 STATUSES = (STATUS_OK, STATUS_OUT)
+NO_TEACHING = "sem ensinamento"
 # KBC-148 BR-4: a model's description of an image is never the author's teaching.
 GENERATED_REASON = "descrição gerada por modelo, não é texto do autor"
 ATTEMPTS = 2
@@ -64,7 +72,7 @@ class InvalidSections(Exception):
 @dataclass(frozen=True)
 class DocOutcome:
     doc: str
-    state: str  # "written" | "unchanged" | "review" | "empty"
+    state: str  # "written" | "unchanged" | "review" | "empty" | "unavailable"
     detail: str = ""
 
 
@@ -135,7 +143,7 @@ def _normalise(item: dict[str, Any], doc: Document) -> dict[str, Any]:
     speaker = _text(item.get("speaker")) or fallback
     section: dict[str, Any] = {"start": item["start"], "end": item["end"], "status": status}
     if status == STATUS_OUT:
-        section["reason"] = _text(item.get("reason")) or "sem ensinamento"
+        section["reason"] = _text(item.get("reason")) or NO_TEACHING
         return section
     propositions = []
     for raw in item.get("propositions") or []:
@@ -151,11 +159,13 @@ def _normalise(item: dict[str, Any], doc: Document) -> dict[str, Any]:
                 "group": group_of(said_by, doc.author, doc.author_group),
             }
         )
-    if not propositions:
-        raise InvalidSections(f"section {item['start']}-{item['end']} is ok with no proposition")
     context = _text(item.get("context"))
-    if not context:
-        raise InvalidSections(f"section {item['start']}-{item['end']} has no context")
+    if not propositions or not context:
+        # An `ok` with nothing to teach (a title and a "Gravação: …" line, seen with a cheap
+        # model): out of the map, the rest of the source mapped; never a failure of the source.
+        section["status"] = STATUS_OUT
+        section["reason"] = NO_TEACHING
+        return section
     entities = sorted({_text(entity) for entity in item.get("entities") or [] if _text(entity)})
     section |= {
         "context": context,
@@ -209,16 +219,31 @@ def extract_document(
         return DocOutcome(doc_id, "unchanged")
     blocks = blocks_of(doc.body)
     sections: list[dict[str, Any]] = []
+    partial = _Partial(layout, doc)
     for window in windows_of(blocks):
+        done = partial.window(window)
+        if done is not None:
+            sections.extend(done)
+            continue
         problem = ""
+        outage = False
         for _attempt in range(ATTEMPTS):
             request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window))
             try:
-                sections.extend(validate_window(window, ledger.ask_json(request), doc))
+                found = validate_window(window, ledger.ask_json(request), doc)
+                sections.extend(found)
+                partial.save(window, found)
                 problem = ""
                 break
+            except UsageLimit:
+                raise
+            except ProviderUnavailable as err:
+                # No answer at all: no fault of this source, and nothing for a person.
+                problem, outage = str(err), True
             except (InvalidSections, ProviderError) as err:
-                problem = str(err)
+                problem, outage = str(err), False
+        if problem and outage:
+            return DocOutcome(doc_id, "unavailable", problem)
         if problem:
             queue.put("sections", doc_id, doc=doc_id, reason=problem, body_sha256=doc.body_sha256)
             return DocOutcome(doc_id, "review", problem)
@@ -239,4 +264,50 @@ def extract_document(
             "sections": _decorate(sections, blocks),
         },
     )
+    partial.clear()
     return DocOutcome(doc_id, "written" if blocks else "empty")
+
+
+def extract_safely(
+    topic: Topic, ledger: Ledger, queue: ReviewQueue, doc_id: str, force: bool = False
+) -> DocOutcome:
+    """`extract_document`, where one source that breaks in any unforeseen way (a file gone, an
+    answer of a shape nobody expected) goes to the review queue with why, and the run goes on
+    with the next one. A usage limit or the budget still stops the run: they are not the
+    source's fault, and the next run resumes."""
+    try:
+        return extract_document(topic, ledger, queue, doc_id, force=force)
+    except (UsageLimit, BudgetExceeded):
+        raise
+    except Exception as err:
+        detail = one_line(f"{type(err).__name__}: {err}")[:300]
+        queue.put("sections", doc_id, doc=doc_id, reason=detail)
+        return DocOutcome(doc_id, "review", detail)
+
+
+class _Partial:
+    """The windows of a long source already validated, kept until the source is written
+    (KBC-143 BR-4): a run stopped by the budget or a usage limit in the middle of a book
+    resumes at the next window instead of paying for the done ones again. Keyed by the body
+    hash and the extractor version, so a changed source starts over."""
+
+    def __init__(self, layout: MapLayout, doc: Document) -> None:
+        self._path = layout.partial_file(doc.id)
+        self._stamp = {"body_sha256": doc.body_sha256, "extractor_version": EXTRACTOR_VERSION}
+        data = read_json(self._path) or {}
+        same = all(data.get(key) == value for key, value in self._stamp.items())
+        self._windows: dict[str, list[dict[str, Any]]] = data.get("windows", {}) if same else {}
+
+    @staticmethod
+    def _key(window: Window) -> str:
+        return f"{window.u16_start}-{window.u16_end}"
+
+    def window(self, window: Window) -> list[dict[str, Any]] | None:
+        return self._windows.get(self._key(window))
+
+    def save(self, window: Window, sections: list[dict[str, Any]]) -> None:
+        self._windows[self._key(window)] = sections
+        write_json(self._path, {**self._stamp, "windows": self._windows})
+
+    def clear(self) -> None:
+        self._path.unlink(missing_ok=True)

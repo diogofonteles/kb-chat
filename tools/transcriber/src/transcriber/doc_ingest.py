@@ -4,8 +4,11 @@ A doc-ingest job carries a file the app kept (fetched from the API), a web link,
 recording link. Under the same vault lock as kb-publish:
 - a file or a link goes through `kb-map convert` (KBC-148: Docling, MarkItDown, Firecrawl or
   Jina, the original kept, `kb ingest file`), then kb's steps (`classify`, `index`, `link`,
-  `index`), then the collection map (`kb-map sections --doc`) when the collection has one;
-  the API is told each step and the result (or why it failed, AC-4);
+  `index`) with the collection map's `kb-map update` after `link`, as for a track (KBC-142:
+  the map never fails the job; what it cannot map waits "pending in the map" and the next job
+  maps it); the API is told each step and the result (or why it failed, AC-4);
+- a document taken out of the collection, or back in it (KBC-187), leaves the map or comes
+  back to it in the same job;
 - a recording link has its audio downloaded here (`yt-dlp`) and given back to the API, where it
   becomes the sender's recording and takes the media path (transcription, tracks, kb-publish:
   KBC-142 BR-5).
@@ -109,10 +112,6 @@ class KbMapPort(Protocol):
         budget_usd: float,
         upload_id: str,
     ) -> dict: ...
-
-    def map_document(self, topic: str, doc_id: str, budget_usd: float) -> float:
-        """The document's sections in the collection's map; what that spent."""
-        ...
 
 
 class RecordingPort(Protocol):
@@ -219,18 +218,9 @@ class KbMapCli:
             raise DocIngestFailed("conversion-failed", f"kb-map convert: {output}")
         return json.loads(lines[-1])
 
-    def map_document(self, topic: str, doc_id: str, budget_usd: float) -> float:
-        args = ["sections", topic, "--doc", doc_id, "--max-usd", f"{budget_usd:.4f}"]
-        done = self._run(self._command(*args), None)
-        spent = spent_in(done.stdout)
-        if done.returncode != 0:
-            output = (done.stdout + done.stderr).strip()
-            raise KbStepFailed("kb-map sections", output, spent)
-        return spent
-
 
 def spent_in(output: str) -> float:
-    """What `kb-map sections` says it spent, in its last JSON line; 0 when it says nothing."""
+    """What kb-map says it spent, in its last JSON line; 0 when it says nothing."""
     for line in reversed(output.splitlines()):
         if not line.startswith("{"):
             continue
@@ -530,6 +520,8 @@ class DocIngester:
         elif not out:
             # Never taken out, and wanted back: no decision of a person waits for it any more.
             self.publisher.forget(topic, document, "remove")
+        # Out of the map, or back in it (KBC-142 BR-4); never a failure of the move.
+        self.publisher.update_map(topic, [document], float(job.get("budgetUsd") or 0.0))
         # Also where it already is: the attempt that moved it may have ended before the index.
         self.publisher.reindex(topic)
 
@@ -552,22 +544,16 @@ class DocIngester:
         budget = float(job["budgetUsd"])
         say("classifying")
         try:
+            # The map's update comes after `link` (KBC-142 FR-2): it never fails the job.
             spent, _undecided, _unnamed = self.publisher.run_kb(
-                topic, max(0.0, budget - converted.usd)
+                topic,
+                max(0.0, budget - converted.usd),
+                [converted.document],
+                before_map=lambda: say("mapping"),
             )
         except KbStepFailed as err:
             err.spent += converted.usd
             raise
         spent += converted.usd
-        # A collection has a map once its tree was built (the owner's step): `map/` alone does
-        # not say so, and this step is paid.
-        left = max(0.0, budget - spent)
-        if left > 0 and (self.publisher.vault / topic / "map" / "tree.json").is_file():
-            say("mapping")
-            try:
-                spent += self.kb_map.map_document(topic, converted.document, left)
-            except KbStepFailed as err:
-                err.spent += spent
-                raise
         # The API refuses more than the job's budget: kb may pass it by the last call's cents.
         return min(spent, budget)

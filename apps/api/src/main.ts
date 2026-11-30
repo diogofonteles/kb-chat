@@ -75,7 +75,10 @@ const removals = await RemovalRecords.open(
   ),
 );
 const vault = new RemovedVault(
-  new CollectionsVault(new FsVaultAdapter(config.KB_VAULT), collections),
+  new CollectionsVault(
+    new FsVaultAdapter(config.KB_VAULT, (message) => logger.warn(message)),
+    collections,
+  ),
   removals,
 );
 const index = await createSearchIndex({ config, vault, log: logger });

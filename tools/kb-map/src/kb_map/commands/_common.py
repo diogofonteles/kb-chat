@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..layout import MapLayout, ReviewQueue
+from ..lock import map_lock
 from ..providers import DEFAULT_PROVIDER, PROVIDER_NAMES, Ledger, Provider, build_provider
 from ..vault import Topic, Vault
 
@@ -55,3 +56,20 @@ def make_ledger(args: argparse.Namespace, vault: Vault) -> Ledger:
     if args.max_usd is not None and args.max_usd < 0:
         raise SystemExit("kb-map: --max-usd must be zero or more")
     return Ledger(provider, max_usd=args.max_usd)
+
+
+# How long a manual step waits for another kb-map run (a backfill, the transcriber's update).
+LOCK_WAIT_S = 600.0
+
+
+def with_map_lock(
+    run: Callable[[argparse.Namespace], int],
+) -> Callable[[argparse.Namespace], int]:
+    """Runs a step that writes the map while holding the topic's map lock."""
+
+    def locked(args: argparse.Namespace) -> int:
+        topic = Vault.locate(args.vault).topic(args.topic)
+        with map_lock(topic, LOCK_WAIT_S):
+            return run(args)
+
+    return locked

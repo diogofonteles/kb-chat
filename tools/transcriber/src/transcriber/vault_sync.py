@@ -8,6 +8,8 @@ What is pending and when it last ran are kept in a file, so a restart is not a c
 """
 
 import json
+import os
+import signal
 import subprocess
 import time
 from collections.abc import Callable
@@ -19,6 +21,8 @@ SYNC_INTERVAL_S = 30 * 60
 # rsync of a big vault plus the index snapshot; past this the run is given up.
 SYNC_TIMEOUT_S = 60 * 60
 REPORT_CHARS = 2_000
+# After SIGTERM, how long the group has to end before SIGKILL.
+KILL_WAIT_S = 10
 
 
 # In the vault, beside its lock: one change pending for the whole vault (KBC-188).
@@ -34,17 +38,39 @@ def mark_vault_pending(vault: Path) -> None:
     pending_marker(vault).touch()
 
 
-def run_script(command: list[str]) -> tuple[int, str]:
-    """The real script, its output joined; never called by the tests."""
+def run_script(command: list[str], timeout_s: float = SYNC_TIMEOUT_S) -> tuple[int, str]:
+    """The real script, its output joined. It runs in a process group of its own: past its
+    time the whole group ends (the script re-runs itself under `kb-map hold`, KBC-142), so no
+    orphan keeps the maps' locks."""
     try:
-        done = subprocess.run(
-            command, capture_output=True, text=True, timeout=SYNC_TIMEOUT_S, check=False
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        return 124, f"sync-vault: timed out after {SYNC_TIMEOUT_S} s"
     except OSError as err:
         return 127, f"sync-vault: {err}"
-    return done.returncode, (done.stdout + done.stderr).strip()
+    try:
+        stdout, stderr = process.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _end_group(process)
+        return 124, f"sync-vault: timed out after {timeout_s:g} s"
+    return process.returncode, (stdout + stderr).strip()
+
+
+def _end_group(process: subprocess.Popen) -> None:
+    for sig, wait in ((signal.SIGTERM, KILL_WAIT_S), (signal.SIGKILL, KILL_WAIT_S)):
+        try:
+            os.killpg(process.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            process.communicate(timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def _iso(seconds: float) -> str:

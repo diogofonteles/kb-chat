@@ -3,10 +3,10 @@
 import argparse
 import json
 
-from ..extract import DocOutcome, extract_document
+from ..extract import DocOutcome, extract_safely
 from ..log import append_log
 from ..providers import BudgetExceeded
-from ._common import add_provider, add_topic, make_ledger, open_topic
+from ._common import add_provider, add_topic, make_ledger, open_topic, with_map_lock
 
 NAME = "sections"
 HELP = "cut sources into sections with context, propositions, entities and speaker"
@@ -18,7 +18,7 @@ def register(sub) -> None:
     parser.add_argument("--doc", action="append", default=[], help="only this source (repeatable)")
     parser.add_argument("--force", action="store_true", help="extract again even when unchanged")
     add_provider(parser)
-    parser.set_defaults(run=run)
+    parser.set_defaults(run=with_map_lock(run))
 
 
 def run(args: argparse.Namespace) -> int:
@@ -29,7 +29,7 @@ def run(args: argparse.Namespace) -> int:
     stopped: BudgetExceeded | None = None
     try:
         for doc in docs:
-            outcome = extract_document(ctx.topic, ledger, ctx.queue, doc, force=args.force)
+            outcome = extract_safely(ctx.topic, ledger, ctx.queue, doc, force=args.force)
             outcomes.append(outcome)
             detail = f" ({outcome.detail})" if outcome.detail else ""
             print(f"{outcome.state:9} {doc}{detail}")

@@ -109,6 +109,30 @@ export function sortFile(
 export interface PickedFile {
   readonly file: File;
   readonly path: string;
+  /** The browser could not read it (gone, no permission): listed with why, never sent. */
+  readonly unreadable?: boolean;
+}
+
+/** A file or folder (its path ends in `/`) the browser could not read. */
+const unreadableOf = (name: string, path: string): PickedFile => ({
+  file: new File([], name, { lastModified: 0 }),
+  path,
+  unreadable: true,
+});
+
+/** What a picked file becomes: one that could not be read says so, and the rest goes. */
+export function sortPicked({
+  file,
+  path,
+  unreadable,
+}: PickedFile): Pick<ChosenFile, 'role' | 'problem'> {
+  if (!unreadable) return sortFile(file, path);
+  return {
+    role: 'refused',
+    problem: path.endsWith('/')
+      ? $localize`:@@addContent.unreadableFolder:Não foi possível ler esta pasta.`
+      : $localize`:@@addContent.unreadableFile:Não foi possível ler este arquivo.`,
+  };
 }
 
 /** The files of an `<input type="file">`, a folder's with their place in it. */
@@ -118,21 +142,34 @@ export const pickedOf = (list: FileList | null): PickedFile[] =>
     path: file.webkitRelativePath || file.name,
   }));
 
-/** Every file under a dropped entry, folders inside folders included. */
+/**
+ * Every file under a dropped entry, folders inside folders included. One that cannot be read
+ * is listed as such (the person sees what did not come), and the others go on.
+ */
 async function walk(entry: FileSystemEntry, at: string): Promise<PickedFile[]> {
   if (entry.isFile) {
-    const file = await new Promise<File>((resolve, reject) =>
-      (entry as FileSystemFileEntry).file(resolve, reject),
-    );
-    return [{ file, path: `${at}${file.name}` }];
+    try {
+      const file = await new Promise<File>((resolve, reject) =>
+        (entry as FileSystemFileEntry).file(resolve, reject),
+      );
+      return [{ file, path: `${at}${file.name}` }];
+    } catch {
+      return [unreadableOf(entry.name, `${at}${entry.name}`)];
+    }
   }
   const reader = (entry as FileSystemDirectoryEntry).createReader();
   const found: PickedFile[] = [];
   // A reading answers a part of the folder at a time, and nothing once it is over.
   for (;;) {
-    const part = await new Promise<FileSystemEntry[]>((resolve, reject) =>
-      reader.readEntries(resolve, reject),
-    );
+    let part: FileSystemEntry[];
+    try {
+      part = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+        reader.readEntries(resolve, reject),
+      );
+    } catch {
+      found.push(unreadableOf(entry.name, `${at}${entry.name}/`));
+      return found;
+    }
     if (part.length === 0) return found;
     for (const one of part)
       found.push(...(await walk(one, `${at}${entry.name}/`)));

@@ -11,7 +11,9 @@ from kb_map.providers import (
     BudgetExceeded,
     Ledger,
     ProviderError,
+    Reply,
     Request,
+    TruncatedAnswer,
     build_provider,
     parse_json_object,
 )
@@ -71,6 +73,36 @@ def test_openrouter_sends_the_key_only_in_the_header_and_reads_the_cost():
     assert seen["auth"] == f"Bearer {FAKE_KEY}"
     assert FAKE_KEY not in seen["data"]
     assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+
+
+def test_openrouter_turns_reasoning_off_so_thinking_never_eats_the_answer():
+    body = OpenRouterProvider("m", None, key=lambda: FAKE_KEY).body(REQUEST)
+    assert body["reasoning"] == {"enabled": False}
+    assert body["max_tokens"] == 100
+
+
+def test_an_answer_cut_at_max_tokens_is_a_truncated_answer_and_its_cost_counts():
+    def opener(request, timeout):
+        answer = {
+            "model": "m",
+            "choices": [{"message": {"content": '{"aspects": [{"na'}, "finish_reason": "length"}],
+            "usage": {"cost": 0.003},
+        }
+        return _Response(json.dumps(answer).encode())
+
+    provider = OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=opener)
+    assert provider.ask(REQUEST).truncated is True
+    ledger = Ledger(provider)
+    with pytest.raises(TruncatedAnswer, match=r"cut at max_tokens \(100\)"):
+        ledger.ask_json(REQUEST)
+    assert ledger.spent_usd == pytest.approx(0.003)
+
+
+def test_a_complete_answer_that_is_not_json_is_not_called_truncated():
+    provider = FakeProvider({"sections": lambda r: Reply("no json", 0.0, "fake-model")})
+    with pytest.raises(ProviderError) as err:
+        Ledger(provider).ask_json(REQUEST)
+    assert not isinstance(err.value, TruncatedAnswer)
 
 
 def test_an_openrouter_error_never_carries_the_key():
@@ -184,3 +216,138 @@ def test_a_zero_budget_makes_no_call_and_no_budget_has_no_ceiling():
         Ledger(provider, max_usd=0.0).ask_json(REQUEST)
     assert provider.calls == []
     assert Ledger(provider).ask_json(REQUEST) == {"ok": True}
+
+
+def _http(code, message="detail"):
+    def opener(request, timeout):
+        body = io.BytesIO(json.dumps({"error": {"message": message}}).encode())
+        raise urllib.error.HTTPError(request.full_url, code, "x", {}, body)
+
+    return opener
+
+
+@pytest.mark.parametrize(
+    ("code", "message", "outage"),
+    [
+        (402, "Insufficient credits", True),
+        (408, "Request timeout", True),
+        (429, "Rate limited", True),
+        (500, "Internal error", True),
+        (502, "Bad gateway", True),
+        (503, "Unavailable", True),
+        (401, "No auth credentials found", True),
+        (403, "Invalid API key", True),
+        (404, "No endpoints found for meta-llama/x:free.", True),
+        (400, "foo/bar is not a valid model ID", True),
+        (400, "This model's maximum context length is exceeded", False),
+        (403, "Your input was flagged by moderation", False),
+        (413, "Payload too large", False),
+        (422, "Unprocessable", False),
+    ],
+)
+def test_an_outage_is_told_apart_from_a_fault_of_the_content(code, message, outage):
+    from kb_map.providers import ProviderUnavailable
+
+    provider = OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=_http(code, message))
+    with pytest.raises(ProviderError) as err:
+        Ledger(provider).ask_json(REQUEST)
+    assert isinstance(err.value, ProviderUnavailable) is outage
+    assert str(code) in str(err.value)
+    if code in (401, 403) and outage:
+        assert "key" in str(err.value).lower()  # says why: the key, a configuration
+    if code in (400, 404) and outage:
+        # A model that left OpenRouter, or a wrong id: configuration, said as such.
+        assert "não está disponível no OpenRouter" in str(err.value)
+        assert "kb.toml" in str(err.value)
+
+
+def test_no_connection_and_an_error_object_are_classified_too():
+    from kb_map.providers import ProviderUnavailable
+
+    def unreachable(request, timeout):
+        raise urllib.error.URLError("timed out")
+
+    provider = OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=unreachable)
+    with pytest.raises(ProviderUnavailable):
+        Ledger(provider).ask_json(REQUEST)
+
+    def answers(error):
+        def opener(request, timeout):
+            return _Response(json.dumps({"error": error}).encode())
+
+        return opener
+
+    busy = OpenRouterProvider(
+        "m", None, key=lambda: FAKE_KEY, opener=answers({"code": 429, "message": "busy"})
+    )
+    with pytest.raises(ProviderUnavailable):
+        Ledger(busy).ask_json(REQUEST)
+    bad = OpenRouterProvider(
+        "m", None, key=lambda: FAKE_KEY, opener=answers({"code": 400, "message": "bad input"})
+    )
+    with pytest.raises(ProviderError) as err:
+        Ledger(bad).ask_json(REQUEST)
+    assert not isinstance(err.value, ProviderUnavailable)
+
+    def empty(request, timeout):
+        return _Response(json.dumps({"choices": []}).encode())
+
+    with pytest.raises(ProviderError) as err:
+        Ledger(OpenRouterProvider("m", None, key=lambda: FAKE_KEY, opener=empty)).ask_json(REQUEST)
+    assert not isinstance(err.value, ProviderUnavailable)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "API Error: 529 overloaded_error",
+        "API Error: 500 Internal server error",
+        "Rate limit exceeded, try again",
+        "Invalid API key · Please run /login",
+        "authentication_error: OAuth token has expired",
+    ],
+)
+def test_a_cli_that_says_its_api_failed_with_exit_zero_is_an_outage(said):
+    from kb_map.providers import ProviderUnavailable, UsageLimit
+
+    # Neither counts against a source: an outage, or a usage window (paused, asked again).
+    neither = (ProviderUnavailable, UsageLimit)
+
+    def claude(command, **kwargs):
+        envelope = {"result": said, "is_error": True}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    with pytest.raises(neither):
+        Ledger(ClaudeCliProvider(runner=claude)).ask_json(REQUEST)
+
+    def codex(command, **kwargs):
+        last = command[command.index("--output-last-message") + 1]
+        with open(last, "w", encoding="utf-8") as out:
+            out.write(said)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    with pytest.raises(neither):
+        Ledger(CodexCliProvider(runner=codex)).ask_json(REQUEST)
+
+
+def test_a_cli_error_about_the_content_still_counts():
+    from kb_map.providers import ProviderUnavailable
+
+    def claude(command, **kwargs):
+        envelope = {"result": "I cannot help with that request.", "is_error": True}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    with pytest.raises(ProviderError) as err:
+        Ledger(ClaudeCliProvider(runner=claude)).ask_json(REQUEST)
+    assert not isinstance(err.value, ProviderUnavailable)
+
+
+def test_the_call_ceiling_counts_an_invalid_answer_once():
+    provider = FakeProvider({"sections": lambda request: "not json"})
+    ledger = Ledger(provider, max_calls=2)
+    for _ in range(2):
+        with pytest.raises(ProviderError):
+            ledger.ask_json(REQUEST)
+    assert len(provider.calls) == 2  # both asked: one invalid answer is one call
+    with pytest.raises(BudgetExceeded):
+        ledger.ask_json(REQUEST)
