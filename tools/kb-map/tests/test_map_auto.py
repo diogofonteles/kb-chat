@@ -636,3 +636,30 @@ def test_the_sync_prune_never_asks_the_model_nor_drops_what_waits_for_the_owner(
 
     assert model.fake.calls == []
     assert any(i["key"] == "dossier:ritmo" for i in ReviewQueue(layout).items("dossier"))
+
+
+def test_the_catch_up_goes_round_and_a_stuck_head_never_blocks_the_rest(vault, model, capsys):
+    from kb_map.providers import ProviderUnavailable
+    from kb_map.update import CATCH_UP_MAX_DOCS
+
+    build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    stuck = _many(vault, CATCH_UP_MAX_DOCS + 5)  # "extra-…": first by name
+    real = model.fake.handlers["sections"]
+
+    def down_for_extra(request):
+        if "extra-" in request.payload["document"]["id"]:
+            raise ProviderUnavailable("OpenRouter answered HTTP 503")
+        return real(request)
+
+    model.fake.handlers["sections"] = down_for_extra
+    for _ in range(2):
+        assert _update(vault, "--catch-up", "--json") == 0
+    tried = {c.payload["document"]["id"] for c in model.fake.calls if c.task == "sections"}
+    assert set(stuck) <= tried  # every stuck source had its turn, not the first 20 again
+    late = write_doc(vault, "raw/articles/zz-tardio.md", LATE, title="Tardio", **ML)
+    capsys.readouterr()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    assert late in _json(capsys)["catch_up"]["mapped"]  # reached despite 25 stuck before it

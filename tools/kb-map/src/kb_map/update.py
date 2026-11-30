@@ -258,11 +258,18 @@ class Updater:
             return [d for d in sorted(known) if d not in documents]
         if docs is not None:
             return list(dict.fromkeys(docs))
-        waiting = [d for d in sorted(self.status.pending) if not self._gave_up(d)]
+        waiting = [d for d in self.status.pending if not self._gave_up(d)]
         behind = _changed_docs(self.topic, self.layout, tree) - set(waiting)
         behind = {d for d in behind if not self._gave_up(d)}
         left_out = set(exclude)
-        targets = [d for d in [*waiting, *sorted(behind)] if d not in left_out]
+
+        def last_try(doc: str) -> tuple[str, str]:
+            # Never tried first, then the oldest try: a head that keeps failing never holds
+            # the rest back (round robin), and a source no run recorded is reached.
+            return (str((self.status.pending.get(doc) or {}).get("tried") or ""), doc)
+
+        ordered = sorted([*waiting, *behind], key=last_try)
+        targets = [d for d in ordered if d not in left_out]
         return targets[:CATCH_UP_MAX_DOCS] if catch_up else targets
 
     def _remove(self, tree: Tree, removed: list[str]) -> None:

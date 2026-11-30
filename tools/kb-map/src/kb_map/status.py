@@ -45,6 +45,8 @@ class MapStatus:
         entry: dict[str, Any] = {
             "reason": " ".join(reason.split())[:300],
             "since": before.get("since") or now(),
+            # The last try: the catch-up goes round, the oldest first (KBC-142).
+            "tried": now(),
         }
         attempts = int(before.get("attempts") or 0)
         if failed_on is not None:
