@@ -134,6 +134,10 @@ class Ledger:
 
     provider: Provider
     max_usd: float | None = None
+    # A ceiling of calls, and a time (time.monotonic()) after which no call leaves: what holds a
+    # model that reports no cost (the update's catch-up, KBC-142).
+    max_calls: int | None = None
+    deadline: float | None = None
     spent_usd: float = 0.0
     calls: int = 0
     prompt_chars: int = 0
@@ -153,6 +157,10 @@ class Ledger:
     def ask_json(self, request: Request) -> dict[str, Any]:
         prompt_chars = len(request.prompt())
         with self._lock:
+            if self.max_calls is not None and self.calls + len(self.failures) >= self.max_calls:
+                raise BudgetExceeded(f"the ceiling of {self.max_calls} calls was reached")
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                raise BudgetExceeded("the time for this run is over")
             if self.max_usd is not None:
                 if self.spent_usd >= self.max_usd:
                     raise BudgetExceeded(self._message())

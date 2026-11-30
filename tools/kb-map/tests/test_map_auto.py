@@ -758,3 +758,32 @@ def test_a_batch_that_fails_takes_out_only_the_sources_it_held(vault, model, mon
     assert status[bad]["attempts"] == 1
     assert good not in status
     assert run_check(topic) == []
+
+
+def test_the_catch_up_makes_no_call_once_its_time_is_over_in_any_phase(vault, model):
+    from kb_map.update import run_catch_up
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    MapLayout(topic).dossier_file("ritmo").unlink()  # a node left inexact by a stopped run
+    model.fake.calls.clear()
+
+    run_catch_up(topic, Ledger(model.fake), seconds=0)
+
+    assert model.fake.calls == []
+
+
+def test_the_catch_up_stops_at_its_call_ceiling_even_when_calls_cost_nothing(
+    vault, model, monkeypatch
+):
+    from kb_map import update as update_module
+
+    monkeypatch.setattr(update_module, "CATCH_UP_MAX_CALLS", 2)
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    _many(vault, 5)
+    free = model.provider(usd_per_call=0.0)  # a model that reports no cost
+
+    update_module.run_catch_up(topic, Ledger(free))
+
+    assert len(free.calls) <= 2

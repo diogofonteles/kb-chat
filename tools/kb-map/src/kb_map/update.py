@@ -54,8 +54,10 @@ REASON_AWAITS_BACKFILL = "o acervo espera o mapeamento completo (backfill)"
 # A job's catch-up: at most this many other sources, for at most this long (KBC-142).
 CATCH_UP_MAX_DOCS = 20
 CATCH_UP_MAX_SECONDS = 10 * 60
-# Its own ceiling, never taken from the job's (an inclusion's) budget.
+# Its own ceiling, never taken from the job's (an inclusion's) budget, and a ceiling of calls
+# for a model that reports no cost.
 CATCH_UP_MAX_USD = 0.05
+CATCH_UP_MAX_CALLS = 100
 # A collection with no tree is built by an update only up to this size; a larger one is the
 # backfill's (KBC-143).
 BOOTSTRAP_MAX_SOURCES = CATCH_UP_MAX_DOCS
@@ -505,7 +507,12 @@ def run_catch_up(
 ) -> UpdateReport:
     """The job's catch-up: at most `CATCH_UP_MAX_DOCS` other sources, for at most `seconds`,
     with its own ledger (never the job's)."""
-    updater = Updater(topic, ledger, deadline=time.monotonic() + seconds)
+    deadline = time.monotonic() + seconds
+    # Every phase (cutting, placing, compiling) stops at the deadline and the call ceiling: the
+    # ledger refuses the next call, as at its budget.
+    ledger.deadline = deadline
+    ledger.max_calls = CATCH_UP_MAX_CALLS
+    updater = Updater(topic, ledger, deadline=deadline)
     return updater.run(None, catch_up=True, exclude=exclude)
 
 
