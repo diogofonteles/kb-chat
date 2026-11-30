@@ -29,6 +29,7 @@ EXTRACTOR_VERSION = 1
 STATUS_OK = "ok"
 STATUS_OUT = "fora-do-mapa"
 STATUSES = (STATUS_OK, STATUS_OUT)
+NO_TEACHING = "sem ensinamento"
 # KBC-148 BR-4: a model's description of an image is never the author's teaching.
 GENERATED_REASON = "descrição gerada por modelo, não é texto do autor"
 ATTEMPTS = 2
@@ -142,7 +143,7 @@ def _normalise(item: dict[str, Any], doc: Document) -> dict[str, Any]:
     speaker = _text(item.get("speaker")) or fallback
     section: dict[str, Any] = {"start": item["start"], "end": item["end"], "status": status}
     if status == STATUS_OUT:
-        section["reason"] = _text(item.get("reason")) or "sem ensinamento"
+        section["reason"] = _text(item.get("reason")) or NO_TEACHING
         return section
     propositions = []
     for raw in item.get("propositions") or []:
@@ -158,11 +159,13 @@ def _normalise(item: dict[str, Any], doc: Document) -> dict[str, Any]:
                 "group": group_of(said_by, doc.author, doc.author_group),
             }
         )
-    if not propositions:
-        raise InvalidSections(f"section {item['start']}-{item['end']} is ok with no proposition")
     context = _text(item.get("context"))
-    if not context:
-        raise InvalidSections(f"section {item['start']}-{item['end']} has no context")
+    if not propositions or not context:
+        # An `ok` with nothing to teach (a title and a "Gravação: …" line, seen with a cheap
+        # model): out of the map, the rest of the source mapped; never a failure of the source.
+        section["status"] = STATUS_OUT
+        section["reason"] = NO_TEACHING
+        return section
     entities = sorted({_text(entity) for entity in item.get("entities") or [] if _text(entity)})
     section |= {
         "context": context,

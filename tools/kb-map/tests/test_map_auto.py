@@ -819,3 +819,61 @@ def test_an_update_that_changes_nothing_writes_no_map_file_again(vault, model):
     assert _update(vault) == 0
 
     assert {f: f.stat().st_mtime_ns for f in files} == before
+
+
+RECORDING = """# Hinário do Mestre
+
+Gravação: sessão de 12 de março de 1998
+
+[0:00] **José Laércio do Egito:** O ritmo da sessão segue o pêndulo do hinário.
+
+[0:41] **José Laércio do Egito:** A polaridade une quem canta e quem escuta.
+"""
+
+
+def test_a_heading_answered_ok_with_no_proposition_is_out_of_the_map_not_a_failure(
+    vault, model, capsys
+):
+    """Seen with deepseek-v4-flash on a short UDV recording: the title and the "Gravação"
+    line came back `ok` with no proposition, and the whole document failed."""
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault, "--json") == 0
+    doc = write_doc(vault, "raw/media/hinario.md", RECORDING, title="Hinário", **ML)
+    real = model.sections
+
+    def header_without_teaching(request):
+        answer = real(request)
+        first = answer["sections"][0]
+        first["status"] = "ok"
+        first["propositions"] = []
+        first.pop("reason", None)
+        return answer
+
+    model.fake.handlers["sections"] = header_without_teaching
+    capsys.readouterr()
+
+    assert _update(vault, "--doc", doc, "--json") == 0
+
+    result = _json(capsys)
+    assert result["mapped"] == [doc] and result["pending"] == {}
+    from kb_map.sectionsdb import load_document_sections
+
+    sections = load_document_sections(MapLayout(topic), doc)["sections"]
+    assert sections[0]["status"] == "fora-do-mapa"
+    assert sections[0]["reason"] == "sem ensinamento"
+    assert any(s["status"] == "ok" for s in sections[1:])
+    assert run_check(topic) == []
+
+
+def test_an_ok_section_with_no_context_is_out_of_the_map_too():
+    from kb_map.extract import _normalise
+    from kb_map.vault import Document
+
+    doc = Document("raw/a.md", None, {"author": "A", "author_group": "outros-autores"}, "x")
+    item = {"start": 0, "end": 54, "status": "ok", "propositions": [{"text": "Uma ideia."}]}
+    assert _normalise(item, doc) == {
+        "start": 0,
+        "end": 54,
+        "status": "fora-do-mapa",
+        "reason": "sem ensinamento",
+    }
