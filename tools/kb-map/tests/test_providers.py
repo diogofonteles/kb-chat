@@ -164,7 +164,16 @@ def test_claude_gets_the_prompt_on_stdin_and_reports_its_cost():
 
     reply = ClaudeCliProvider(model="haiku", runner=runner).ask(REQUEST)
     assert reply.usd == 0.02
-    assert seen["command"] == ["claude", "-p", "--output-format", "json", "--model", "haiku"]
+    assert seen["command"] == [
+        "claude",
+        "-p",
+        "--output-format",
+        "json",
+        "--tools",
+        "",
+        "--model",
+        "haiku",
+    ]
     assert '"blocks"' in seen["input"]
     assert "kb-map-claude-" in seen["cwd"]
 
@@ -206,6 +215,14 @@ def test_a_claude_answer_that_ran_past_its_output_limit_is_a_truncated_answer():
     with pytest.raises(TruncatedAnswer, match=r"cut at max_tokens"):
         ledger.ask_json(REQUEST)
     assert ledger.spent_usd == pytest.approx(0.4)
+
+
+def test_a_valid_claude_answer_after_more_turns_is_still_taken():
+    def runner(command, **kwargs):
+        envelope = {"result": '{"ok": true}', "is_error": False, "num_turns": 2}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    assert Ledger(ClaudeCliProvider(runner=runner)).ask_json(REQUEST) == {"ok": True}
 
 
 def test_a_claude_answer_in_one_turn_is_not_called_truncated():

@@ -54,7 +54,8 @@ class ClaudeCliProvider:
         self._run = runner
 
     def ask(self, request: Request) -> Reply:
-        command = ["claude", "-p", "--output-format", "json"]
+        # No tool at all: a second turn can then only be the CLI going on past its limit.
+        command = ["claude", "-p", "--output-format", "json", "--tools", ""]
         if self.model:
             command += ["--model", self.model]
         with tempfile.TemporaryDirectory(prefix="kb-map-claude-") as empty:
