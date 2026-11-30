@@ -140,6 +140,8 @@ class Ledger:
     deadline: float | None = None
     spent_usd: float = 0.0
     calls: int = 0
+    # Every call that left (answered or not), each once: what `max_calls` counts.
+    attempts: int = 0
     prompt_chars: int = 0
     models: set[str] = field(default_factory=set)
     # Every call that failed ("<task>: <reason>"), so a step that swallows a ProviderError
@@ -157,7 +159,7 @@ class Ledger:
     def ask_json(self, request: Request) -> dict[str, Any]:
         prompt_chars = len(request.prompt())
         with self._lock:
-            if self.max_calls is not None and self.calls + len(self.failures) >= self.max_calls:
+            if self.max_calls is not None and self.attempts >= self.max_calls:
                 raise BudgetExceeded(f"the ceiling of {self.max_calls} calls was reached")
             if self.deadline is not None and time.monotonic() >= self.deadline:
                 raise BudgetExceeded("the time for this run is over")
@@ -166,6 +168,7 @@ class Ledger:
                     raise BudgetExceeded(self._message())
                 if self.spent_usd + self._projected(prompt_chars) > self.max_usd:
                     raise BudgetExceeded(self._message())
+            self.attempts += 1
         try:
             reply = self.provider.ask(request)
         except UsageLimit:

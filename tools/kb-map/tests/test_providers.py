@@ -340,3 +340,14 @@ def test_a_cli_error_about_the_content_still_counts():
     with pytest.raises(ProviderError) as err:
         Ledger(ClaudeCliProvider(runner=claude)).ask_json(REQUEST)
     assert not isinstance(err.value, ProviderUnavailable)
+
+
+def test_the_call_ceiling_counts_an_invalid_answer_once():
+    provider = FakeProvider({"sections": lambda request: "not json"})
+    ledger = Ledger(provider, max_calls=2)
+    for _ in range(2):
+        with pytest.raises(ProviderError):
+            ledger.ask_json(REQUEST)
+    assert len(provider.calls) == 2  # both asked: one invalid answer is one call
+    with pytest.raises(BudgetExceeded):
+        ledger.ask_json(REQUEST)
