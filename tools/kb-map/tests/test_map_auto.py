@@ -546,3 +546,22 @@ def test_the_body_hash_is_the_one_the_api_computes_for_the_same_file(vault):
     target.write_bytes(source.read_bytes())
 
     assert Vault(vault).topic(TOPIC).read("raw/golden.md").body_sha256 == BODY_HASH_GOLDEN
+
+
+def test_the_sync_prune_never_asks_the_model_nor_drops_what_waits_for_the_owner(vault, model):
+    from kb_map.layout import ReviewQueue
+
+    topic = build_corpus(vault, with_recipe=False)
+    assert _update(vault) == 0
+    layout = MapLayout(topic)
+    queue = ReviewQueue(layout)
+    queue.put("dossier", "ritmo", node="ritmo", reason="the owner looks at it")
+    queue.save()
+    layout.dossier_file("ritmo").unlink()  # a node left inexact
+    (vault / TOPIC / "raw/articles/polaridade.md").unlink()
+    model.fake.calls.clear()
+
+    assert _update(vault, "--prune") == 0
+
+    assert model.fake.calls == []
+    assert any(i["key"] == "dossier:ritmo" for i in ReviewQueue(layout).items("dossier"))
