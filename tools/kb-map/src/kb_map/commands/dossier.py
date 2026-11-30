@@ -53,6 +53,10 @@ def run(args: argparse.Namespace) -> int:
     refused = [p for p in all_pages if p.state == "refused"]
     for page in refused:
         print(f"refused  {page.path.relative_to(ctx.topic.dir)} ({page.reason})")
+    for node_id, kids in report.split.items():
+        print(f"split    {node_id} (too large for one answer) into {', '.join(kids)}")
+    for node_id in report.parts:
+        print(f"parts    {node_id} (too large for one answer and not split: compiled in parts)")
     for node_id in report.review:
         print(f"review   {node_id} (see map/review-queue.json)")
     changed = sum(1 for p in all_pages if p.state in ("created", "updated"))

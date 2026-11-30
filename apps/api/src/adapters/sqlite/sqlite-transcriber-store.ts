@@ -67,6 +67,27 @@ export class SqliteTranscriberStore implements TranscriberStorePort {
     return paired;
   }
 
+  ensure(transcriber: NewTranscriber): TranscriberRecord {
+    this.db
+      .prepare(
+        `INSERT INTO transcribers (id, name, kinds, token_hash, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, kinds = excluded.kinds,
+           token_hash = excluded.token_hash, revoked_at = NULL`,
+      )
+      .run(
+        transcriber.id,
+        transcriber.name,
+        JSON.stringify(transcriber.kinds),
+        transcriber.tokenHash,
+        transcriber.createdBy,
+        transcriber.now.toISOString(),
+      );
+    const saved = this.byId(transcriber.id);
+    if (!saved) throw new Error(`transcriber ${transcriber.id} was not saved`);
+    return saved;
+  }
+
   list(): TranscriberRecord[] {
     return this.db
       .prepare(

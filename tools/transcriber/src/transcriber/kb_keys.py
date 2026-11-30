@@ -88,6 +88,20 @@ class KeychainKeys:
         return done.returncode == 0
 
 
+class EnvKeys:
+    """The keys of this process's environment (KBC-198: the server's container, whose .env is
+    the only place they live); nothing is stored from here."""
+
+    def read(self, name: str) -> str | None:
+        return os.environ.get(name) or None
+
+    def save(self, name: str, value: str) -> None:
+        raise KbKeyError(f"{name}: no servidor a chave vem do .env da VM, não daqui")
+
+    def delete(self, name: str) -> bool:
+        return False
+
+
 def kb_env(store: KeyStore, environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """The keys kb gets: the process's own (the old workaround) first, else the Keychain's."""
     environ = os.environ if environ is None else environ

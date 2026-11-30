@@ -192,7 +192,7 @@ const STATUS_TEXTS: Partial<
 function stalledText({ progress }: DocumentUpload, now: number): string {
   if (progress.stalledSince === null) return '';
   const ago = durationText(secondsSince(progress.stalledSince, now));
-  return $localize`:@@docProgress.stalled:O Mac não dá sinal há ${ago}:time:. Retoma sozinho quando ele voltar, ou agora, pelo botão.`;
+  return $localize`:@@docProgress.stalled:O processamento não dá sinal há ${ago}:time:. Retoma sozinho quando ele voltar, ou agora, pelo botão.`;
 }
 
 /** What is known of an item now, in a line; empty when its state says it all. */

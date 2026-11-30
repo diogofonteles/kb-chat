@@ -9,7 +9,9 @@
 #   claude Claude Code, only for the owner's subscription (KBC-007, KBC-010 BR-5)
 #   codex  Codex, run only by the `codex` service, the sandbox container (KBC-027, ADR 0020)
 # and ffmpeg/ffprobe for the `media-worker` service (KBC-034, ADR 0022), the same image with
-# another command.
+# another command. The `vault-worker` service (KBC-198, ADR 0042) is this image too: Python
+# with the transcriber's publishing side, kb-map with its converters (Docling on CPU,
+# MarkItDown, LibreOffice for old Word files) and yt-dlp, under /opt (stage `vault-tools`).
 # Everything, the workspace and these global CLIs, is installed with pnpm (project rule);
 # versions are pinned.
 
@@ -64,12 +66,42 @@ RUN corepack enable && corepack prepare pnpm@9.15.0 --activate \
 COPY deploy/qmd/candidates-per-subsearch.mjs /opt/qmd-patch/
 RUN node /opt/qmd-patch/candidates-per-subsearch.mjs "$(pnpm root -g)/@tobilu/qmd"
 
+# --- The vault's tools (KBC-198): Python, kb-map and the transcriber, built from tools/ only ---
+FROM ${NODE_IMAGE} AS vault-tools
+ARG YT_DLP_VERSION=2026.10.21
+COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/python \
+    UV_PYTHON_PREFERENCE=only-managed \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1
+RUN uv python install 3.12
+# kb-map with its converters, exactly as locked (torch and torchvision CPU-only on Linux).
+COPY tools/kb-map/pyproject.toml tools/kb-map/uv.lock tools/kb-map/README.md /opt/kb-map/
+RUN cd /opt/kb-map && uv sync --frozen --no-dev --extra convert --no-install-project
+COPY tools/kb-map/src /opt/kb-map/src
+RUN cd /opt/kb-map && uv sync --frozen --no-dev --extra convert
+# The transcriber's publishing side needs numpy and nothing heavy: never torch, mlx or Senko
+# (`serve-vault` imports none of them). yt-dlp beside it, for links the server can fetch.
+COPY tools/transcriber /opt/transcriber-src
+RUN uv venv --python 3.12 /opt/transcriber \
+  && uv pip install --python /opt/transcriber/bin/python --no-deps /opt/transcriber-src \
+  && uv pip install --python /opt/transcriber/bin/python numpy "yt-dlp==${YT_DLP_VERSION}" \
+  && rm -rf /opt/transcriber-src \
+  && /opt/transcriber/bin/transcriber serve-vault --help >/dev/null
+
 # --- Runtime: non-root, tini as PID 1 (the CLIs run in their own process groups) ---
 FROM ${NODE_IMAGE} AS runtime
+# libreoffice-writer-nogui: .doc, .odt and .rtf on the server (KBC-198); libglib2.0-0 and
+# libgl1 for Docling's image libraries.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends tini ca-certificates ffmpeg \
+       libreoffice-writer-nogui libglib2.0-0 libgl1 \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=clis /opt/clis /opt/clis
+COPY --from=vault-tools /usr/local/bin/uv /usr/local/bin/uv
+COPY --from=vault-tools /opt/python /opt/python
+COPY --from=vault-tools /opt/kb-map /opt/kb-map
+COPY --from=vault-tools /opt/transcriber /opt/transcriber
 
 # Fixed uid/gid so the host folders under /srv/kb-chat can be owned by it (cloud-init).
 # `codex` (10002) runs only in the sandbox container, with /srv/kb-chat/codex (ADR 0020).
@@ -81,7 +113,7 @@ RUN groupadd --gid 10001 app \
   && chown -R app:app /data /home/app
 
 ENV NODE_ENV=production \
-    PATH=/opt/clis/bin:$PATH \
+    PATH=/opt/clis/bin:/opt/transcriber/bin:$PATH \
     HOME=/home/app \
     HOST=0.0.0.0 \
     PORT=3000 \

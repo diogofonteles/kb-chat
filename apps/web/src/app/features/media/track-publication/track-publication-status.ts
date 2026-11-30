@@ -36,7 +36,7 @@ const SETTLED: ReadonlySet<TrackPublicationState> = new Set(['live', 'out']);
 
 /**
  * Never only color (AC-15): each state has its sign, beside its words; drawn as the v2 icons
- * (v2 · Mídia — Player: the ✦ before "Pesquisa com IA: aguardando o Mac do dono").
+ * (v2 · Mídia — Player: the ✦ before "Pesquisa com IA: aguardando o processamento do acervo" (Figma: "o Mac do dono"; KBC-198)).
  */
 const ICON: Record<TrackPublicationState, IconName> = {
   live: 'check',
@@ -72,8 +72,8 @@ export function publicationText(publication: TrackPublication): string {
       `${$localize`:@@publication.updating:Atualizando na pesquisa`} · ${since(one.since)}`,
     'waiting-mac': (one) =>
       one.offSince
-        ? $localize`:@@publication.waitingSince:Aguardando o Mac do dono (desligado desde ${publicationTime(one.offSince)}:time:)`
-        : $localize`:@@publication.waiting:Aguardando o Mac do dono`,
+        ? $localize`:@@publication.waitingSince:Aguardando o processamento do acervo (desligado desde ${publicationTime(one.offSince)}:time:)`
+        : $localize`:@@publication.waiting:Aguardando o processamento do acervo`,
     failed: (one) =>
       $localize`:@@publication.failed:Falhou: ${one.reason}:reason:`,
     out: (one) => OUT_REASON[one.reason](),
@@ -95,7 +95,7 @@ export function publicationText(publication: TrackPublication): string {
       <div class="publication" [attr.data-state]="current.state">
         <p #line class="line" role="status" tabindex="-1">
           <ui-icon class="sign" [name]="iconOf(current)" [size]="14" />
-          <!-- One run of words: "Pesquisa com IA: aguardando o Mac do dono". -->
+          <!-- One run of words: "Pesquisa com IA: aguardando o processamento do acervo" (Figma: "o Mac do dono"; KBC-198). -->
           <!-- Out of the research, its words say so alone ("Fora da pesquisa: …", as drawn). -->
           @if (current.state === 'out') {
             <span class="words">{{ wordsOf(current) }}</span>

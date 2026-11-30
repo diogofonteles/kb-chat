@@ -39,7 +39,8 @@ import { finalize, type Observable } from 'rxjs';
         <p #done class="text" tabindex="-1" role="status">
           <span i18n="@@removal.returning"
             >“{{ title() }}” está voltando ao acervo {{ collection() }}. O Mac
-            já tinha movido o arquivo: ele aparece quando o Mac o trouxer.</span
+            já tinha movido o arquivo: ele aparece quando o processamento o
+            trouxer.</span
           >
         </p>
       } @else if (removalId()) {

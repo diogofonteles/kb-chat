@@ -530,9 +530,9 @@ test('KBC-184: what the Mac does now, the line, the time and what was spent; the
   const card = add.locator('app-document-work-card');
   await expect(card.getByText('0 de 3 prontos')).toBeVisible();
   await expect(card.getByText('1 em andamento · 2 na fila')).toBeVisible();
-  await expect(card.getByText('Mac conectado')).toBeVisible();
+  await expect(card.getByText('Processamento ligado')).toBeVisible();
   await expect(card.getByText(/\/1 — Classificando, há/)).toBeVisible();
-  await expect(card.getByText(/min no Mac/)).toBeVisible();
+  await expect(card.getByText(/min de processamento/)).toBeVisible();
   await expect(card.getByText(/US\$ 0,00 de US\$ 5,00/)).toBeVisible();
   const working = processing(add, links[0] ?? '');
   await expect(working.getByText(/^Há menos de 1 min/)).toBeVisible();
@@ -578,7 +578,7 @@ test('KBC-184: many items have filters, the queue counts them, and the Mac that 
   // The phone's head has no room for the count: the card has it.
   if (desktop(page)) await expect(queue.getByText(/^14 itens/)).toBeVisible();
   await expect(queue.getByText('0 de 14 prontos')).toBeVisible();
-  await expect(queue.getByText('Nenhum Mac conectado')).toBeVisible();
+  await expect(queue.getByText('Nenhum processamento ligado')).toBeVisible();
   await expect(queue.getByText(/Peça a um master/)).toBeVisible();
   await expect(queue.getByText(/liga sozinho/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('queue-no-mac.png') });
@@ -705,7 +705,7 @@ for (const theme of ['light', 'dark', 'esoteric'] as const) {
     const section = add.getByRole('region', {
       name: 'Documentos em processamento',
     });
-    await expect(section.getByText('Mac desligado')).toBeVisible();
+    await expect(section.getByText('Processamento desligado')).toBeVisible();
     await expect(section.getByText(/Visto há 2 h/)).toBeVisible();
     await expect(section.getByText('Falhou', { exact: true })).toBeVisible();
     await section.scrollIntoViewIfNeeded();
@@ -773,7 +773,7 @@ test('KBC-187: a master takes a document out of the collection, gone for everyon
     .locator('app-removed-documents')
     .getByRole('listitem')
     .filter({ hasText: title });
-  await expect(removed.getByText(/o Mac ainda move/)).toBeVisible();
+  await expect(removed.getByText(/ainda está sendo movido/)).toBeVisible();
   await runMac(owner, topic);
   await expect(removed.getByText('Removido', { exact: true })).toBeVisible();
   await master.screenshot({ path: testInfo.outputPath('removed.png') });

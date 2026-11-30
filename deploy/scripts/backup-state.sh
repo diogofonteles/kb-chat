@@ -7,7 +7,11 @@
 #   deploy/  .env (secrets), release.env, releases.log
 #   media/backup/media.db  a consistent snapshot of the media database (ADR 0022), taken by
 #            the API container (`VACUUM INTO`); never the audio files (re-creatable).
-# Not saved: the vault and the QMD index (their source of truth is the owner's Mac).
+#   vault/   once the server holds the original (KBC-198, ADR 0042: vault/.server-owns-vault),
+#            in an archive of its own: whole on Sundays (or with no record of the last one),
+#            only what changed since on the other days (GNU tar --listed-incremental). Restore:
+#            the last whole one, then each later one in order (runbook 11).
+# Not saved: the QMD index (rebuilt from the vault: kb index, qmd embed).
 # The archive is encrypted with age to a public key; the private key never is on the VM.
 # Upload uses the instance's own identity (OCI instance principal): no API key on disk. The
 # VM may only create and list objects: it cannot delete or overwrite a backup, and the
@@ -74,15 +78,67 @@ tar -C "$ROOT" --create --zstd --file - "${paths[@]}" |
   age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/state.age"
 size="$(du -h "$work/state.age" | cut -f1)"
 
+# The vault, when this server holds its original (KBC-198), in an archive of its own and after
+# the state (a vault that cannot be saved never costs the state's backup). Read under the vault
+# worker's lock, so no publication is half in it; a file changed meanwhile (the map's rounds
+# take no such lock) is a warning, not a failure. The record of what was saved is updated only
+# after the upload: a failed day is saved again the next one.
+VAULT_RECORD="$ROOT/deploy/vault-backup.snar"
+VAULT_LOCK_WAIT_S="${KB_CHAT_VAULT_LOCK_WAIT_S:-1800}"
+backup_vault() {
+  [ -f "$ROOT/vault/.server-owns-vault" ] || return 0
+  local kind=changes code=0 object size
+  if [ "$(date -u +%u)" = 7 ] || [ ! -f "$VAULT_RECORD" ]; then
+    kind=whole
+  else
+    cp "$VAULT_RECORD" "$work/vault.snar"
+  fi
+  object="vault/kb-chat-vault-$stamp-$kind.tar.zst.age"
+  # The worker's lock file, the worker's own: a file root made would shut the worker out.
+  local lock="$ROOT/vault/.kb-chat-publish.lock"
+  [ -e "$lock" ] || install -o 10001 -g 10001 -m 0644 /dev/null "$lock"
+  # Streamed into age (the plain archive never touches the disk); tar's own exit code is kept.
+  # flock says a wait that ran out with 75, apart from tar's codes.
+  {
+    flock -E 75 -w "$VAULT_LOCK_WAIT_S" "$lock" \
+      tar -C "$ROOT" --create --zstd --warning=no-file-changed \
+      --listed-incremental="$work/vault.snar" --file - vault || echo "$?" >"$work/vault.code"
+  } | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/vault.age"
+  [ -f "$work/vault.code" ] && code="$(cat "$work/vault.code")"
+  if [ "$code" -eq 75 ]; then
+    log "the vault's lock stayed taken for ${VAULT_LOCK_WAIT_S}s (a publication); the state was saved"
+    return 1
+  fi
+  # GNU tar: 1 is "some files differ" (changed while read); 2 and up is a real failure.
+  if [ "$code" -gt 1 ]; then
+    log "the vault could not be read (tar exit $code); the state was saved"
+    return 1
+  fi
+  size="$(du -h "$work/vault.age" | cut -f1)"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "dry run: and $object ($size, $kind)"
+    return 0
+  fi
+  "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
+    --name "$object" --file "$work/vault.age" --no-overwrite >/dev/null
+  install -m 0600 "$work/vault.snar" "$VAULT_RECORD"
+  log "uploaded $object ($size, $kind)"
+}
+
 if [ "$DRY_RUN" -eq 1 ]; then
   log "dry run: would upload $object ($size) to $BACKUP_BUCKET with:"
   printf '  %s\n' "${paths[@]}"
+  backup_vault
   exit 0
 fi
 
 "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
   --name "$object" --file "$work/state.age" --no-overwrite >/dev/null
 log "uploaded $object ($size)"
+
+# The vault after the state: a failure here fails the run (kb-chat-backup-failed.service
+# records it) with the state already saved, and the status is not "ok".
+backup_vault
 
 date -u +"ok %Y-%m-%dT%H:%M:%SZ" >"$ROOT/deploy/backup-status"
 

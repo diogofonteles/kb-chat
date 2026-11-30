@@ -25,7 +25,7 @@ import { SqliteMediaSpendLedger } from './adapters/sqlite/sqlite-media-spend-led
 import { SqliteGroqQueue } from './adapters/sqlite/sqlite-groq-queue.js';
 import { SqliteMediaSettings } from './adapters/sqlite/sqlite-media-settings.js';
 import { GroqClient } from './adapters/groq-client.js';
-import { monthlyCapOf } from './modules/media/index.js';
+import { monthlyCapOf, TranscriberService } from './modules/media/index.js';
 import { SqliteMediaSearch } from './adapters/sqlite/sqlite-media-search.js';
 import { SqliteMediaStore } from './adapters/sqlite/sqlite-media-store.js';
 import { SqliteTrackItemStore } from './adapters/sqlite/sqlite-track-item-store.js';
@@ -138,6 +138,8 @@ export interface MediaDeps {
   readonly consentSealer: SecretSealerPort;
   readonly files: MediaFilesPort;
   readonly workerToken: string;
+  /** The vault's writer on the server (KBC-198); undefined when the Mac publishes. */
+  readonly serverToken?: string;
   /** Keys the transcriber token hashes (KB_CHAT_SECRETS_KEY, ADR 0017). */
   readonly tokenKey: Buffer;
   /** Items created per minute per client (MEDIA_CREATE_RATE_LIMIT). */
@@ -187,16 +189,17 @@ export async function createMedia(
 ): Promise<MediaDeps | undefined> {
   if (!config.KB_CHAT_MEDIA) return undefined;
   const dir = config.KB_CHAT_MEDIA_DIR;
-  const workerToken = config.KB_CHAT_MEDIA_WORKER_TOKEN;
-  if (!workerToken)
-    throw new Error('KB_CHAT_MEDIA=on needs KB_CHAT_MEDIA_WORKER_TOKEN');
+  const workerToken = mediaWorkerToken(config);
   const files = await writableFiles(dir);
   const { groqQueue, ...stores } = openStores(dir);
+  const serverToken = config.KB_CHAT_VAULT_WORKER_TOKEN;
+  saveServerTranscriber(stores, secrets, { workerToken, serverToken });
   return {
     ...stores,
     ...voiceSafes(dir, secrets),
     files,
     workerToken,
+    ...(serverToken && { serverToken }),
     tokenKey: secrets.tokenKey,
     createPerMinute: config.MEDIA_CREATE_RATE_LIMIT,
     localTranscriber: localTranscriberOf(config, options),
@@ -208,6 +211,27 @@ export async function createMedia(
       defaultCapUsd: config.MEDIA_MONTHLY_CAP_USD,
     },
   };
+}
+
+const mediaWorkerToken = (config: AppConfig): string => {
+  const token = config.KB_CHAT_MEDIA_WORKER_TOKEN;
+  if (!token)
+    throw new Error('KB_CHAT_MEDIA=on needs KB_CHAT_MEDIA_WORKER_TOKEN');
+  return token;
+};
+
+/** KBC-198: the server's transcriber, saved with today's token, before any request. */
+function saveServerTranscriber(
+  stores: Pick<MediaDeps, 'transcribers'>,
+  secrets: MediaSecrets,
+  tokens: { readonly workerToken: string; readonly serverToken?: string },
+): void {
+  new TranscriberService({
+    store: stores.transcribers,
+    tokenKey: secrets.tokenKey,
+    vmToken: tokens.workerToken,
+    ...(tokens.serverToken && { serverToken: tokens.serverToken }),
+  }).ensureServer();
 }
 
 /** The media folder, writable, or the API does not start (FR-1). */

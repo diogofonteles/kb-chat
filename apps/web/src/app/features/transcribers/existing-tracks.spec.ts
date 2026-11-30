@@ -121,7 +121,7 @@ describe('ExistingTracks (KBC-099 AC-16, scope of 2026-11-06)', () => {
     );
     await fixture.whenStable();
     expect(screen.getByRole('status').textContent).toContain(
-      '2 faixas na fila para o Mac.',
+      '2 faixas na fila de publicação.',
     );
     expect(document.body.textContent).toContain(
       'Hermetismo: 2 na fila · 0 publicadas · 0 falharam',
@@ -167,7 +167,7 @@ describe('ExistingTracks (KBC-099 AC-16, scope of 2026-11-06)', () => {
     }
   });
 
-  it('QA F-10: "na fila para o Mac" goes once the Mac published what was asked', async () => {
+  it('QA F-10: "na fila de publicação" goes once what was asked is published', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
       const { fixture, http } = await renderIt(
@@ -186,7 +186,7 @@ describe('ExistingTracks (KBC-099 AC-16, scope of 2026-11-06)', () => {
       );
       await fixture.whenStable();
       expect(screen.getByRole('status').textContent).toContain(
-        '2 faixas na fila para o Mac.',
+        '2 faixas na fila de publicação.',
       );
       vi.advanceTimersByTime(20_000);
       TestBed.tick();
@@ -224,7 +224,7 @@ describe('ExistingTracks (KBC-099 AC-16, scope of 2026-11-06)', () => {
       'Faixas que já existem',
     );
     expect(document.body.textContent).toContain(
-      'As faixas que faltavam estão na fila para o Mac.',
+      'As faixas que faltavam estão na fila de publicação.',
     );
     expect(document.body.textContent).not.toContain(
       'Todas as faixas publicadas já estão no acervo.',
@@ -436,7 +436,7 @@ describe('ExistingTracks: the publishing queue (KBC-100 FR-3, FR-4, T22)', () =>
     );
     expect(
       screen.getByText(
-        'A sincronização com a produção falhou às 14:40: sync-vault: would delete 250 files on the VM (limit 200)',
+        'A atualização do acervo na busca falhou às 14:40: sync-vault: would delete 250 files on the VM (limit 200)',
       ),
     ).toBeTruthy();
   });

@@ -52,7 +52,7 @@ describe('ContentEstimate (KBC-186)', () => {
     );
     expect(value('1 imagem')).toMatch(/^até US\$ 0[.,]02$/);
     expect(value('Total estimado')).toMatch(
-      /^até US\$ 0[.,]12 · cerca de 4 min no Mac$/,
+      /^até US\$ 0[.,]12 · cerca de 4 min de processamento$/,
     );
     expect(
       screen.getByText('Com base nas últimas 17 inclusões daqui.'),
@@ -87,7 +87,9 @@ describe('ContentEstimate (KBC-186)', () => {
       },
     );
     expect(value('1 documento')).toBe('menos de US$ 0,01');
-    expect(value('Total estimado')).toContain('cerca de 2 h 1 min no Mac');
+    expect(value('Total estimado')).toContain(
+      'cerca de 2 h 1 min de processamento',
+    );
   });
 
   it('without an answer it goes by the first measurements', async () => {

@@ -17,6 +17,31 @@ const csv = z
   .transform((value) => value.split(',').map((item) => item.trim()))
   .pipe(z.array(z.string().min(1)));
 
+/** The vault's worker (KBC-198): a token of its own, and the media library it leases from. */
+function vaultWorkerIssues(
+  config: {
+    readonly KB_CHAT_VAULT_WORKER_TOKEN?: string | undefined;
+    readonly KB_CHAT_MEDIA_WORKER_TOKEN?: string | undefined;
+    readonly KB_CHAT_MEDIA: boolean;
+  },
+  context: z.RefinementCtx,
+): void {
+  const token = config.KB_CHAT_VAULT_WORKER_TOKEN;
+  if (!token) return;
+  const issue = (message: string) =>
+    context.addIssue({
+      code: 'custom',
+      path: ['KB_CHAT_VAULT_WORKER_TOKEN'],
+      message,
+    });
+  if (token === config.KB_CHAT_MEDIA_WORKER_TOKEN)
+    issue(
+      'The vault worker needs a token of its own, not the media worker one',
+    );
+  if (!config.KB_CHAT_MEDIA)
+    issue('The vault worker leases from the media library: KB_CHAT_MEDIA=on');
+}
+
 export const configSchema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -201,6 +226,11 @@ export const configSchema = z
      * at least 32 characters (`openssl rand -base64 32`). Required with KB_CHAT_MEDIA=on.
      */
     KB_CHAT_MEDIA_WORKER_TOKEN: blankAsUnset(z.string().min(32).optional()),
+    /**
+     * The vault's writer on the server (KBC-198, ADR 0042; secret, `openssl rand -base64 32`):
+     * set, the `vault-worker` service publishes into the vault and no paired transcriber may.
+     */
+    KB_CHAT_VAULT_WORKER_TOKEN: blankAsUnset(z.string().min(32).optional()),
     /** Media items created per minute per client, until the quotas of KBC-035. */
     MEDIA_CREATE_RATE_LIMIT: z.coerce.number().int().min(1).default(30),
     /** Documents a person may announce per minute (KBC-184): a folder has hundreds. */
@@ -223,6 +253,7 @@ export const configSchema = z
         message:
           'KB_CHAT_MEDIA=on needs the media worker token: `openssl rand -base64 32`',
       });
+    vaultWorkerIssues(config, context);
     // Half of the pair is a typo, not a choice: fail at boot in every environment.
     for (const [name, other] of [
       ['SMTP_USER', 'SMTP_PASSWORD'],

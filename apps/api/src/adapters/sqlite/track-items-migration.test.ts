@@ -130,7 +130,9 @@ describe('migration track-items (KBC-068)', () => {
       (kind) =>
         String(kind) !== 'voice-profile' &&
         kind !== 'kb-publish' &&
-        kind !== 'doc-ingest',
+        kind !== 'doc-ingest' &&
+        // KBC-198: a way to lease doc-ingest jobs, never a job of its own.
+        kind !== 'link-audio',
     );
     kinds.forEach((kind, index) => insertJob(db, `new-${index}`, kind));
     expect(() => insertJob(db, 'nope', 'unknown')).toThrow(/CHECK/);

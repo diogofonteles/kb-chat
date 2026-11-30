@@ -311,6 +311,11 @@ async function aMac() {
     'ssh',
     [
       `echo "ssh $*" >>"${log}"`,
+      // KBC-198: whether the VM holds the vault's original (FAKE_VM_OWNS), asked first.
+      'if [ "$2" = test ]; then',
+      '  [ -n "${FAKE_VM_OWNS:-}" ] && exit 0',
+      '  exit 1',
+      'fi',
       'if [ "$2" = grep ]; then',
       '  [ -n "${FAKE_SSH_DOWN:-}" ] && exit 255',
       '  shift 2',
@@ -373,7 +378,7 @@ describe('sync-vault.sh (KBC-100 FR-4, BR-7)', () => {
     });
     const ssh = (await calls(plain.log))
       .split('\n')
-      .find((line) => line.startsWith('ssh'));
+      .find((line) => line.startsWith('ssh') && !line.includes(' test -e '));
     expect(ssh).toBe(
       'ssh ubuntu@vm sudo /srv/kb-chat/deploy/scripts/install-index.sh',
     );
@@ -399,6 +404,7 @@ describe('sync-vault.sh (KBC-100 FR-4, BR-7)', () => {
     expect(log).not.toContain('rsync');
     expect(log).not.toContain('install-index.sh --hot');
     expect(log.trim().split('\n')).toEqual([
+      'ssh ubuntu@vm test -e /srv/kb-chat/vault/.server-owns-vault',
       'ssh ubuntu@vm grep -qx KB_CHAT_INSTALL_INDEX_HOT=1 /srv/kb-chat/deploy/scripts/install-index.sh',
     ]);
   });
@@ -1011,5 +1017,46 @@ describe('import-media.sh and push-media.sh after review round 1 (KBC-116)', () 
     // macOS's rsync (openrsync) refuses --chmod: the 2750 inbox keeps others out instead
     expect(log).not.toContain('--chmod');
     expect(log).not.toContain('0644');
+  });
+});
+
+describe('sync-vault.sh once the server holds the original (KBC-198, ADR 0042)', () => {
+  it('AC-8: refuses before sending anything, and says how to get a copy instead', async () => {
+    const mac = await aMacWithMap('ok');
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm', '--hot'],
+      env: { ...mac.env, FAKE_VM_OWNS: '1' },
+    });
+    expect(done.code).not.toBe(0);
+    expect(done.output).toContain('the server holds the vault');
+    expect(done.output).toContain('pull-vault.sh');
+    const log = await calls(mac.log);
+    expect(log).not.toContain('rsync');
+    expect(log).not.toContain('kb-map');
+  });
+
+  it("--final sends the maps as they are and kb's work folders, then makes the VM the original", async () => {
+    const mac = await aMacWithMap('fails');
+    await mkdir(join(mac.env.KB_VAULT, '_extract'), { recursive: true });
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm', '--hot', '--final'],
+      env: mac.env,
+    });
+    expect(done.code, done.output).toBe(0);
+    const log = await calls(mac.log);
+    expect(log).not.toContain(' check ');
+    const vaultRsync =
+      log
+        .split('\n')
+        .find(
+          (line) =>
+            line.startsWith('rsync') &&
+            line.includes('vault/]') &&
+            !line.includes('--dry-run'),
+        ) ?? '';
+    expect(vaultRsync).not.toContain('[--exclude=/_*/]');
+    expect(vaultRsync).toContain('[--exclude=/_models/]');
+    expect(vaultRsync).not.toContain('map/');
+    expect(log).toMatch(/ssh ubuntu@vm sudo \S*server-owns-vault\.sh/);
   });
 });

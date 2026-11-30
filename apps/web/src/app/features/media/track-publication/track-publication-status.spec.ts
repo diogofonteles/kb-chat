@@ -50,14 +50,14 @@ describe('TrackPublicationStatus (KBC-100 FR-3, BR-4, T22)', () => {
   it('AC-7: with the Mac off it says since when it is off', async () => {
     await renderIt({ state: 'waiting-mac', offSince: at1402() });
     expect(status().textContent).toContain(
-      'aguardando o Mac do dono (desligado desde 14:02)',
+      'aguardando o processamento do acervo (desligado desde 14:02)',
     );
   });
 
   it('a Mac never paired is waited for without a time', async () => {
     await renderIt({ state: 'waiting-mac', offSince: null });
     expect(status().textContent?.replace(/\s+/g, ' ')).toContain(
-      'aguardando o Mac do dono',
+      'aguardando o processamento do acervo',
     );
     expect(status().textContent).not.toContain('desligado desde');
   });

@@ -238,6 +238,26 @@ def test_without_textutil_an_old_format_says_what_is_missing(tmp_path, monkeypat
         as_docx(tmp_path / "a.doc", tmp_path)
 
 
+def test_on_the_server_libreoffice_turns_an_old_format_into_word(tmp_path, monkeypatch):
+    """KBC-198: no textutil on Linux; LibreOffice converts, with a profile of its own."""
+    monkeypatch.setattr(
+        shutil, "which", lambda name: "/usr/bin/soffice" if name == "soffice" else None
+    )
+    ran: list[list[str]] = []
+
+    def office(command, **_kwargs):
+        ran.append(command)
+        (tmp_path / "nota.docx").write_bytes(b"PK")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", office)
+    assert as_docx(tmp_path / "nota.odt", tmp_path) == tmp_path / "nota.docx"
+    (command,) = ran
+    assert command[0] == "/usr/bin/soffice"
+    assert command[1].startswith("-env:UserInstallation=file://")
+    assert command[2:6] == ["--headless", "--convert-to", "docx", "--outdir"]
+
+
 def test_an_image_keeps_its_text_when_the_description_fails(tmp_path):
     image = tmp_path / "a.png"
     image.write_bytes(b"png")

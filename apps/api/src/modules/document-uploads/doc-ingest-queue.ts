@@ -10,6 +10,7 @@ import type {
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type {
+  DocLeaseScope,
   DocumentUploadFilesPort,
   DocumentUploadRecord,
 } from '../../ports/document-uploads.js';
@@ -55,6 +56,20 @@ export interface DocIngestQueueDeps {
   readonly written?: (topic: string) => void;
   readonly onError?: (err: unknown, message: string) => void;
   readonly now?: () => Date;
+}
+
+export type { DocLeaseScope } from '../../ports/document-uploads.js';
+
+const LINK_KINDS: ReadonlySet<DocumentUploadRecord['kind']> = new Set([
+  'recording',
+  'list',
+]);
+
+/** A refused item accepted by a master is kb's work again, whatever it was sent as. */
+function inScope(record: DocumentUploadRecord, scope: DocLeaseScope): boolean {
+  if (scope === 'all') return true;
+  const link = LINK_KINDS.has(record.kind) && !record.refused?.accepted;
+  return scope === 'links' ? link : !link;
 }
 
 /** What the Mac's routes and the waker ask of it. */
@@ -146,10 +161,14 @@ export class DocIngestQueue {
    * The oldest leasable document; a lease that expired counts as an attempt spent. In the
    * map at once (one writer), saved in the background: a lease lost to a crash is leased again.
    */
-  lease(worker: string, topic?: string): DocIngestJob | null {
+  lease(
+    worker: string,
+    topic?: string,
+    scope: DocLeaseScope = 'all',
+  ): DocIngestJob | null {
     const monthUsd = this.deps.budgetUsd();
     if (monthUsd < MIN_LEASE_USD) return null;
-    for (const record of this.waiting(worker, topic)) {
+    for (const record of this.waiting(worker, topic, scope)) {
       const attempts = record.attempts + (record.lease ? 1 : 0);
       if (attempts >= DOC_INGEST_MAX_ATTEMPTS) {
         this.later(this.giveUp(record, 'the Mac lost the job too many times'));
@@ -192,11 +211,13 @@ export class DocIngestQueue {
   private waiting(
     worker: string | null,
     topic?: string,
+    scope: DocLeaseScope = 'all',
   ): DocumentUploadRecord[] {
     const ledger = this.ledger();
     return this.deps.records
       .all()
       .filter((one) => topic === undefined || one.topic === topic)
+      .filter((one) => inScope(one, scope))
       .filter((one) => this.isLeasable(one, ledger, worker))
       .sort(inLineOrder);
   }

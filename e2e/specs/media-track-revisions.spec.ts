@@ -680,7 +680,7 @@ test('KBC-100 AC-15: the publication state is words in a status line, follows th
   const line = page.locator('app-track-publication-status').getByRole('status');
   // No Mac paired in the E2E: the document waits for it, and says so in words.
   await expect(line).toContainText('Pesquisa com IA:');
-  await expect(line).toContainText('aguardando o Mac do dono');
+  await expect(line).toContainText('aguardando o processamento do acervo');
 
   const ran = await owner.post('/api/e2e/kb-publish/run', {
     data: { topic },
@@ -716,7 +716,7 @@ test('KBC-100 AC-15: the publication state is words in a status line, follows th
   });
   expect(renamed.status(), await renamed.text()).toBe(200);
   await page.reload();
-  await expect(line).toContainText('aguardando o Mac do dono');
+  await expect(line).toContainText('aguardando o processamento do acervo');
   await page.screenshot({
     path: `../work/KBC-100/evidence/publication-waiting-${width}-${test.info().project.name}.png`,
   });
@@ -730,7 +730,7 @@ test('KBC-114 AC-6 (was KBC-100 AC-12): a collection with no folder in the kb st
   const { first } = await approvedTracks(owner);
   await page.goto(trackPage(first.id));
   const line = page.locator('app-track-publication-status').getByRole('status');
-  await expect(line).toContainText('aguardando o Mac do dono');
+  await expect(line).toContainText('aguardando o processamento do acervo');
   await expect(line).not.toContainText('ainda não tem pasta');
   await owner.dispose();
 });
