@@ -248,7 +248,9 @@ class Worker:
             return "lease-error"
         if job is None:
             if self._upkeep_map():
-                # One collection's round: lease again first, so a job that arrived comes first.
+                # One collection's round: the sync if due (it runs only when idle), then lease
+                # again first, so a job that arrived comes first.
+                self._sync_if_due()
                 return "upkeep"
             self._sync_if_due()
             if len(kinds) < len(self.kinds):

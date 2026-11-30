@@ -184,3 +184,97 @@ def test_the_rounds_come_with_kb_map_on_this_mac_only(tmp_path):
     mapped = KbPublisher(vault, FakeKb(vault), map=FakeMap({}))
     upkeep = upkeep_of(mapped, state_file=tmp_path / "s.json")
     assert upkeep is not None and upkeep.vault == vault
+
+
+# ---- QA (upkeep): no hot loop, the sync between rounds, mutations M3 and M5 --------------------
+
+
+class StuckMap(FakeMap):
+    """A catch-up that reports progress but leaves the map behind (a huge backlog)."""
+
+    def catch_up(self, topic: str) -> MapRun:
+        self.caught.append(topic)
+        return MapRun({}, changed=True)
+
+
+def test_rounds_that_never_reach_current_wait_after_a_few_whatever_they_report(tmp_path):
+    from transcriber.map_upkeep import MAP_UPKEEP_MAX_ROUNDS
+
+    vault = a_vault(tmp_path, "udv")
+    fake = StuckMap({"udv": True})
+    clock = Clock()
+    upkeep = MapUpkeep(vault, fake, clock=clock)
+
+    ran = [upkeep.run_one() for _ in range(MAP_UPKEEP_MAX_ROUNDS + 3)]
+
+    assert ran.count(True) == MAP_UPKEEP_MAX_ROUNDS  # then the 30 minutes
+    clock.now += MAP_UPKEEP_RETRY_S
+    assert upkeep.run_one() is True
+
+
+@pytest.mark.parametrize(
+    ("caught", "changed"),
+    [
+        ({"progress": True, "mapped": [], "nodes": ["ritmo"]}, True),
+        ({"mapped": [], "removed": ["raw/b.md"]}, True),
+        ({"progress": False, "nodes": ["ritmo"], "newly_pending": {"raw/a.md": "x"}}, False),
+        ({"mapped": [], "removed": [], "nodes": [], "newly_pending": {"raw/a.md": "x"}}, False),
+        ({"mapped": ["raw/a.md"]}, True),
+    ],
+)
+def test_a_round_changed_the_map_only_with_real_progress(tmp_path, monkeypatch, caught, changed):
+    """Mutation M5 and QA U-1: progress, a source mapped or removed; never a key's presence."""
+    from transcriber import kb_publish
+
+    def fake_run(command, **kwargs):
+        out = json.dumps({"mapped": [], "catch_up": caught})
+        return subprocess.CompletedProcess(command, 0, out + "\n", "")
+
+    monkeypatch.setattr(kb_publish, "run_watched", fake_run)
+    cli = KbMapCli(tmp_path, "/usr/bin/uv", tmp_path / "kb-map")
+    assert cli.catch_up("udv").changed is changed
+
+
+class CountingSync:
+    def __init__(self) -> None:
+        self.runs = 0
+        self.pending = True
+
+    def mark_pending(self) -> None:
+        self.pending = True
+
+    def run_if_due(self):
+        self.runs += 1
+
+
+def test_the_due_sync_runs_between_upkeep_rounds(fake_api, tmp_path):
+    vault = a_vault(tmp_path, "udv", "hermetismo")
+    fake = FakeMap({"udv": True, "hermetismo": True})
+    fake_api.jobs.clear()
+    one = worker(fake_api, vault, MapUpkeep(vault, fake, clock=Clock()), FakeKb(vault))
+    one.sync = CountingSync()
+
+    assert one.step() == "upkeep"
+    assert one.sync.runs == 1  # not only once the rounds are over
+
+
+def test_a_job_published_into_a_collection_opens_its_window_again(fake_api, tmp_path):
+    """Mutation M3: the job path itself tells the upkeep, not only `touched` alone."""
+    from transcriber.doc_ingest import DocIngester
+
+    from .test_doc_ingest import URL_JOB, FakeKbMap
+
+    vault = a_vault(tmp_path, "hermetismo")
+    (vault / "hermetismo" / "raw").mkdir()
+    clock = Clock()
+    upkeep = MapUpkeep(vault, FakeMap({"hermetismo": False}), clock=clock)
+    assert upkeep.run_one() is False  # current: waits 30 min
+    assert "hermetismo" in upkeep.waits
+    kb = FakeKb(vault)
+    one = worker(fake_api, vault, upkeep, kb)
+    one.docs = DocIngester(one.publisher, FakeKbMap(vault))
+    fake_api.jobs[:] = [dict(URL_JOB)]
+
+    assert one.step() == "job"
+
+    assert "hermetismo" not in upkeep.waits

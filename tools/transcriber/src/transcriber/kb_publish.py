@@ -369,8 +369,12 @@ class KbMapCli:
         command += ["--catch-up", "--lock-wait", str(MAP_LOCK_WAIT_S)]
         answer = self._json(command) or {}
         caught = answer.get("catch_up") if isinstance(answer.get("catch_up"), dict) else {}
-        changed = any(caught.get(key) for key in ("mapped", "removed", "nodes", "newly_pending"))
-        return MapRun({}, catch_up_usd=_usd(caught.get("spent_usd")), changed=bool(changed))
+        # Real progress only (QA U-1): kb-map says it; an older one, a source mapped or removed.
+        if isinstance(caught.get("progress"), bool):
+            changed = caught["progress"]
+        else:
+            changed = bool(caught.get("mapped") or caught.get("removed"))
+        return MapRun({}, catch_up_usd=_usd(caught.get("spent_usd")), changed=changed)
 
     def _json(self, command: list[str]) -> dict | None:
         try:

@@ -28,6 +28,9 @@ from .vault_sync import mark_vault_pending
 
 # A collection whose round changed nothing (or that was current) waits this long.
 MAP_UPKEEP_RETRY_S = 30 * 60
+# Rounds in a row on one collection that never bring it current: then it waits too, whatever
+# they report, so the idle Mac is never held for ever and the sync runs between them.
+MAP_UPKEEP_MAX_ROUNDS = 6
 log = logging.getLogger("transcriber")
 
 
@@ -58,6 +61,8 @@ class MapUpkeep:
     state_file: Path | None = None
     # When each collection was last found current, or given a round that changed nothing.
     waits: dict[str, float] = field(default_factory=dict)
+    # Rounds in a row per collection without reaching current (in memory: a restart is a pause).
+    streak: dict[str, int] = field(default_factory=dict)
 
     def load(self) -> None:
         if self.state_file is None:
@@ -90,14 +95,20 @@ class MapUpkeep:
                 continue
             if not self.map.behind(topic):
                 self.waits[topic] = self.clock()
+                self.streak.pop(topic, None)
                 self._save()
                 continue
             run = self.map.catch_up(topic)
+            rounds = self.streak.get(topic, 0) + 1
             if run.changed:
-                self.waits.pop(topic, None)
                 mark_vault_pending(self.vault)
-                log.info("map of %s brought up to date (US$ %.4f)", topic, run.catch_up_usd)
+                log.info("map of %s moved on (US$ %.4f)", topic, run.catch_up_usd)
+            if run.changed and rounds < MAP_UPKEEP_MAX_ROUNDS:
+                self.streak[topic] = rounds
+                self.waits.pop(topic, None)
             else:
+                # No progress (a stop at a ceiling, an outage), or enough rounds in a row.
+                self.streak.pop(topic, None)
                 self.waits[topic] = self.clock()
             self._save()
             return True
