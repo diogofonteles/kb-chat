@@ -12,7 +12,11 @@ is dropped (comparisons go to agreements and divergences).
 A dossier cut at the model's answer limit twice (KBC-197) splits its node by itself (the tree's
 split, stable ids, the owner's pins kept) and compiles the children in the same run. A node that
 cannot be split is compiled in parts, `PART_SIZE` sections per call, merged by aspect into one
-article; the sidecar remembers it (`parts`), so the next compilation goes by parts at once.
+article; the sidecar remembers it (`parts`, the batch that fit as `part_size`, and why it was
+not split as `unsplit`), so the next compilation of a node that still cannot be split goes by
+parts at once, in batches that fit, with no cut answer paid again. A split whose call failed
+proves nothing: an outage leaves the node unavailable (asked again next run), an answer with
+nothing usable is the node's failure; neither is compiled in parts.
 """
 
 from collections.abc import Collection
@@ -32,8 +36,9 @@ from .providers import (
     UsageLimit,
 )
 from .sectionsdb import SectionRef, load_document_sections, load_sections
+from .textutil import fold
 from .titles import page_titles
-from .tree import MAX_SIZE, Tree, TreeBuilder
+from .tree import MAX_SIZE, SPLIT_NO_EFFECT, OwnerEdits, Tree, TreeBuilder, splittable
 from .wiki import PageWrite, cite, link, source_link, write_page
 
 # The answer's budget, doubled once when a large subject's dossier is cut before its JSON closes.
@@ -94,6 +99,13 @@ class Aspect:
     statements: list[dict[str, Any]] = field(default_factory=list)
 
 
+def _aspect(aspects: dict[str, "Aspect"], name: str) -> "Aspect":
+    """The aspect of this name, whatever its case and accents (answers of different parts name
+    the same aspect differently); the first name seen is the one written."""
+    name = name.strip()
+    return aspects.setdefault(fold(name), Aspect(name))
+
+
 def _keys(value: Any, allowed: set[str]) -> list[str]:
     return [str(k) for k in value or [] if str(k) in allowed] if isinstance(value, list) else []
 
@@ -117,9 +129,12 @@ class DossierBuilder:
         self.ledger = ledger
         self.refs = refs
 
-    def build(self, tree: Tree, node_id: str, parts: bool = False) -> dict[str, Any]:
-        """The node's dossier from one answer, or, with `parts`, from one answer per batch of
-        `PART_SIZE` sections merged by aspect name (a batch still cut is halved)."""
+    def build(
+        self, tree: Tree, node_id: str, parts: int | None = None, unsplit: str | None = None
+    ) -> dict[str, Any]:
+        """The node's dossier from one answer, or, with `parts` (a batch size), from one answer
+        per batch merged by aspect name (a batch still cut is halved). `unsplit`: why the node
+        is compiled in parts, kept in the sidecar."""
         node = tree.nodes[node_id]
         members = tree.confirmed(node_id)
         allowed = set(members)
@@ -127,6 +142,7 @@ class DossierBuilder:
         agreements: list[dict[str, Any]] = []
         divergences: list[dict[str, Any]] = []
         answered = 0
+        fit = 0
         if members:
             subject = {
                 "name": node.name,
@@ -134,7 +150,7 @@ class DossierBuilder:
                 "description": node.description,
                 "criterion": node.criterion,
             }
-            size = PART_SIZE if parts else len(members)
+            size = parts or len(members)
             batches = [members[start : start + size] for start in range(0, len(members), size)]
             while batches:
                 batch = batches.pop(0)
@@ -153,6 +169,7 @@ class DossierBuilder:
                     batches[:0] = [batch[:half], batch[half:]]
                     continue
                 answered += 1
+                fit = max(fit, len(batch))
                 self._take(answer, aspects, agreements, divergences, allowed)
             missing = allowed - self._covered(aspects)
             if missing:
@@ -175,6 +192,8 @@ class DossierBuilder:
             agreements=agreements,
             divergences=divergences,
             parts=answered if parts and answered > 1 else 0,
+            part_size=fit,
+            unsplit=unsplit,
         )
 
     def _take(
@@ -188,7 +207,7 @@ class DossierBuilder:
         for raw in answer.get("aspects") or []:
             if not isinstance(raw, dict) or not str(raw.get("name") or "").strip():
                 continue
-            aspect = aspects.setdefault(str(raw["name"]).strip(), Aspect(str(raw["name"]).strip()))
+            aspect = _aspect(aspects, str(raw["name"]))
             aspect.sections.update(_keys(raw.get("sections"), allowed))
             aspect.central.update(_keys(raw.get("central"), allowed))
             for item in raw.get("statements") or []:
@@ -242,16 +261,16 @@ class DossierBuilder:
         aspects: dict[str, Aspect],
         missing: list[str],
         allowed: set[str],
-        parts: bool = False,
+        parts: int | None = None,
     ) -> None:
-        size = PART_SIZE if parts else len(missing)
+        size = parts or len(missing)
         for start in range(0, len(missing), size):
             answer = self._ask(
                 "dossier-fill",
                 FILL_INSTRUCTIONS,
                 {
                     "subject": subject,
-                    "aspects": list(aspects),
+                    "aspects": [aspect.name for aspect in aspects.values()],
                     "sections": [self.refs[k].brief() for k in missing[start : start + size]],
                 },
             )
@@ -260,12 +279,12 @@ class DossierBuilder:
                     continue
                 key, name = str(placement.get("key")), str(placement.get("aspect") or "").strip()
                 if key in allowed and name:
-                    aspects.setdefault(name, Aspect(name)).sections.add(key)
+                    _aspect(aspects, name).sections.add(key)
             for item in answer.get("statements") or []:
                 statement = _statement(item, allowed)
                 name = str(item.get("aspect") or "").strip() if isinstance(item, dict) else ""
                 if statement and name:
-                    aspects.setdefault(name, Aspect(name)).statements.append(statement)
+                    _aspect(aspects, name).statements.append(statement)
 
     def _group_of(self, cites: list[str]) -> str | None:
         groups = {self.refs[k].group for k in cites}
@@ -281,6 +300,8 @@ class DossierBuilder:
         agreements: list[dict[str, Any]],
         divergences: list[dict[str, Any]],
         parts: int = 0,
+        part_size: int = 0,
+        unsplit: str | None = None,
     ) -> dict[str, Any]:
         out_aspects = []
         dropped = 0
@@ -323,8 +344,9 @@ class DossierBuilder:
             "agreements": agreements,
             "divergences": divergences,
             "dropped_mixed_statements": dropped,
-            # Compiled in this many parts (a node too large for one answer, KBC-197).
-            **({"parts": parts} if parts else {}),
+            # Compiled in this many parts, the largest batch that fit, and why the node was not
+            # split (a node too large for one answer, KBC-197).
+            **({"parts": parts, "part_size": part_size, "unsplit": unsplit} if parts else {}),
         }
 
 
@@ -466,10 +488,7 @@ def compile_dossiers(
         if not force and _is_current(read_json(layout.dossier_file(node_id)), tree, node_id, layout)
     }
     stale = [node_id for node_id in targets if node_id not in current]
-    by_parts = {
-        node_id for node_id in stale if (read_json(layout.dossier_file(node_id)) or {}).get("parts")
-    }
-    built, stop = _build_all(builder, tree, stale, workers, by_parts)
+    built, stop = _build_all(builder, tree, stale, workers, _known_parts(layout, tree, stale))
     if stop is None and any(isinstance(d, DossierTooLarge) for d in built.values()):
         tree, stop = _resolve_too_large(
             layout, ledger, queue, builder, built=built, workers=workers, report=report
@@ -477,6 +496,13 @@ def compile_dossiers(
         titles = page_titles(layout, tree)
         wanted = set(targets) | {kid for kids in report.split.values() for kid in kids}
         targets = [n.id for n in tree.ordered() if n.id in wanted]
+        # What was current before the split may not be now (a child that existed got sections),
+        # and what was built anew is never the old dossier.
+        current = {
+            node_id: old
+            for node_id, old in current.items()
+            if node_id not in built and _is_current(old, tree, node_id, layout)
+        }
     for node_id in targets:
         if node_id in current:
             dossier = current[node_id]
@@ -518,6 +544,26 @@ def compile_dossiers(
 
 
 Built = dict[str, "dict[str, Any] | DossierIncomplete"]
+# Nodes to compile in parts: the batch size, and why the node is not split.
+Parts = dict[str, tuple[int, str | None]]
+UNSPLIT_ONCE = "split-once"
+
+
+def _known_parts(layout: MapLayout, tree: Tree, stale: list[str]) -> Parts:
+    """The nodes whose last dossier was compiled in parts and that still cannot be split: by
+    parts at once, in the batch that fit, with no cut answer paid again. A node that can be
+    split now (unpinned, it grew) tries one answer first, and is split if it is cut."""
+    edits = OwnerEdits.load(layout)
+    known: Parts = {}
+    for node_id in stale:
+        last = read_json(layout.dossier_file(node_id)) or {}
+        if not last.get("parts"):
+            continue
+        reason = last.get("unsplit")
+        if reason == SPLIT_NO_EFFECT or not splittable(tree, edits, node_id):
+            size = min(PART_SIZE, int(last.get("part_size") or PART_SIZE))
+            known[node_id] = (max(1, size), reason)
+    return known
 
 
 def _resolve_too_large(
@@ -533,24 +579,36 @@ def _resolve_too_large(
     """Each node whose dossier was cut at the answer limit is split and compiled again with its
     children; a node that cannot be split (pinned, at `MAX_DEPTH`, too few sections, or the
     split took nothing from it), or that was split once already in this run, is compiled in
-    parts. A child still cut goes round again one level deeper, so the loop ends. Every call
-    goes through the run's ledger: its budget, call ceiling and deadline hold here too."""
+    parts. A split whose call failed proves nothing: an outage leaves the node unavailable (no
+    review, no attempt counted, split again next run), an answer with nothing usable is the
+    node's failure. A child still cut goes round again one level deeper, so the loop ends.
+    Every call goes through the run's ledger: its budget, call ceiling and deadline hold here
+    too."""
     while True:
         large = [n for n, d in built.items() if isinstance(d, DossierTooLarge)]
         if not large:
             return Tree.load(layout), None
         fresh = [n for n in large if n not in report.split]
         try:
-            split = TreeBuilder(layout.topic, ledger, queue).split_nodes(fresh) if fresh else {}
+            outcome = TreeBuilder(layout.topic, ledger, queue).split_nodes(fresh)
         except (UsageLimit, BudgetExceeded) as err:
             return Tree.load(layout), err
         tree = Tree.load(layout)
+        split = outcome.split
         report.split.update(split)
+        for node_id, why in outcome.unavailable.items():
+            built[node_id] = DossierUnavailable(why)
+        for node_id, why in outcome.failed.items():
+            built[node_id] = DossierIncomplete(why)
         again = [n for n in large if n in split]
         again += [kid for n in again for kid in split[n] if not _current_on_disk(layout, tree, kid)]
-        in_parts = [n for n in large if n not in split]
+        in_parts: Parts = {
+            n: (PART_SIZE, outcome.unsplittable.get(n, UNSPLIT_ONCE))
+            for n in large
+            if n not in split and n not in outcome.unavailable and n not in outcome.failed
+        }
         report.parts.extend(n for n in in_parts if n not in report.parts)
-        more, stop = _build_all(builder, tree, [*again, *in_parts], workers, set(in_parts))
+        more, stop = _build_all(builder, tree, [*again, *in_parts], workers, in_parts)
         for node_id in [*again, *in_parts]:
             built.pop(node_id, None)
         built.update(more)
@@ -567,13 +625,15 @@ def _build_all(
     tree: Tree,
     stale: list[str],
     workers: int,
-    by_parts: Collection[str] = (),
+    by_parts: Parts | None = None,
 ) -> tuple[Built, BaseException | None]:
+    by_parts = by_parts or {}
     built: Built = {}
 
     def one(node_id: str) -> "dict[str, Any] | DossierIncomplete":
         try:
-            return builder.build(tree, node_id, parts=node_id in by_parts)
+            size, why = by_parts.get(node_id, (None, None))
+            return builder.build(tree, node_id, parts=size, unsplit=why)
         except DossierIncomplete as err:
             return err
         except (UsageLimit, BudgetExceeded):

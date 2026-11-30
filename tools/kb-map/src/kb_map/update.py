@@ -29,6 +29,8 @@ Nothing waits for a person, and nothing is paid for ever:
   after `MAX_ATTEMPTS` failures on the same content it is no longer retried by itself.
 """
 
+import hashlib
+import json
 import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -36,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from .check import Problem, run_check
-from .dossier import compile_dossiers
+from .dossier import DossierReport, compile_dossiers
 from .entities import MIN_MENTIONS, compile_entities, write_affects
 from .extract import STATUS_OK, extract_safely
 from .index_md import write_index
@@ -200,6 +202,14 @@ class Updater:
         self._start_reasons = {d: e.get("reason") for d, e in self.status.pending.items()}
         # Each node's dossier as it was: a node counts as touched only if it is written anew.
         self._dossiers_before = self._dossier_bytes()
+        # The sections placed in the tree before this run: never this run's fault.
+        self._placed_before: set[str] = set()
+        # Nodes whose own sections failed before (KBC-197), as the queue says at the start.
+        self._node_failures = {
+            str(item.get("node")): item
+            for item in self.queue.items("dossier")
+            if item.get("attempts")
+        }
         self._files_before = map_files(topic)
 
     # ---- the run ---------------------------------------------------------------------------
@@ -247,6 +257,7 @@ class Updater:
             self.report.skipped = f"the map has no tree yet ({reason})"
             return self.report
         before = _snapshot(tree)
+        self._placed_before = {k for keys in before.confirmed.values() for k in keys}
         aspects_before = _aspect_names(self.layout, tree.nodes)
         self._remove(tree, removed)
         to_place = self._extract(tree, present)
@@ -399,7 +410,11 @@ class Updater:
         if inexact_too and not self.prune_only:
             # A node an earlier run left without an exact dossier (it stopped) is compiled now,
             # by the catch-up: never with a job's budget.
-            changed |= {n for n in tree.nodes if not self._exact(tree, n)}
+            changed |= {
+                n
+                for n in tree.nodes
+                if not self._exact(tree, n) and not self._node_gave_up(tree, n)
+            }
         pages = {n for n in changed if n in tree.nodes}
         for node_id in changed:
             # The parent's article lists its children and their counts.
@@ -425,6 +440,9 @@ class Updater:
             self._undo_new(tree, list(report.unavailable), counted=False)
         if self.report.stopped is not None:
             self._wait_for_dossiers()
+        # A node split by this run (KBC-197) and its children: a child emptied by a rollback
+        # still gets its empty dossier with no model call.
+        pages |= _split_nodes(report)
         # The pages of exact dossiers (and of nodes left with no section) are re-rendered with
         # no model call.
         tree = Tree.load(self.layout)
@@ -444,8 +462,14 @@ class Updater:
         for node_id in failed:
             if node_id not in tree.nodes:
                 continue
-            dossier = read_json(self.layout.dossier_file(node_id)) or {}
-            kept = set(dossier.get("sections") or [])
+            if node_id in self._dossiers_before:
+                dossier = read_json(self.layout.dossier_file(node_id)) or {}
+                kept = set(dossier.get("sections") or [])
+            else:
+                # A node with no dossier before this run (a child of a split, KBC-197): its
+                # sections were in the map before (in a dossier, or placed), so only this run's
+                # are to blame.
+                kept = self._sections_before()
             culprits |= {doc_of(k) for k in tree.confirmed(node_id) if k not in kept}
         for doc in sorted(culprits):
             if doc in self.report.mapped:
@@ -455,9 +479,48 @@ class Updater:
             reason = "o dossiê não pôde ser compilado" if counted else "o provedor não respondeu"
             self._leave_out(tree, doc, reason, failed=counted)
         for node_id in failed:
+            if counted and node_id in tree.nodes and not self._exact(tree, node_id):
+                # Still with no exact dossier (a split's child whose own sections fail): it
+                # stays in the queue, counted against its sections, and after `MAX_ATTEMPTS`
+                # the catch-up no longer pays for it until its sections change.
+                self._count_node_failure(tree, node_id)
+                continue
             # Exact again (its last dossier, or empty): nothing waits for a person there.
             self.queue.drop("dossier", node_id)
         tree.save(self.layout)
+
+    def _count_node_failure(self, tree: Tree, node_id: str) -> None:
+        signature = _signature(tree.confirmed(node_id))
+        last = self._node_failures.get(node_id) or {}
+        attempts = int(last.get("attempts") or 0) + 1 if last.get("signature") == signature else 1
+        item = next(
+            (i for i in self.queue.items("dossier") if i["key"] == f"dossier:{node_id}"), {}
+        )
+        self.queue.put(
+            "dossier",
+            node_id,
+            node=node_id,
+            reason=item.get("reason") or "o dossiê não pôde ser compilado",
+            attempts=attempts,
+            signature=signature,
+        )
+
+    def _node_gave_up(self, tree: Tree, node_id: str) -> bool:
+        """A node whose own sections failed `MAX_ATTEMPTS` times as they are now."""
+        last = self._node_failures.get(node_id) or {}
+        return int(last.get("attempts") or 0) >= MAX_ATTEMPTS and last.get(
+            "signature"
+        ) == _signature(tree.confirmed(node_id))
+
+    def _sections_before(self) -> set[str]:
+        """Every section some dossier cited, or the tree placed, before this run."""
+        kept: set[str] = set(self._placed_before)
+        for raw in self._dossiers_before.values():
+            try:
+                kept.update(json.loads(raw).get("sections") or [])
+            except (ValueError, AttributeError):
+                continue
+        return kept
 
     def _wait_for_dossiers(self) -> None:
         """Placed, but a node they are in was not compiled before the stop: these sources are
@@ -543,6 +606,16 @@ class Updater:
         if data and data.get("body_sha256") != sha:
             self.layout.sections_file(doc).unlink()  # sections of an older content
         self._mark(doc, reason, sha if failed and sha is not None else None)
+
+
+def _signature(keys: list[str]) -> str:
+    return hashlib.sha256("\n".join(sorted(keys)).encode("utf-8")).hexdigest()[:16]
+
+
+def _split_nodes(report: DossierReport | None) -> set[str]:
+    if report is None:
+        return set()
+    return {node for parent, kids in report.split.items() for node in (parent, *kids)}
 
 
 def map_files(topic: Topic) -> dict[str, tuple[int, int]]:

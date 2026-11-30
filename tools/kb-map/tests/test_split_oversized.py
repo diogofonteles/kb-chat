@@ -1,6 +1,8 @@
 """KBC-197: a node too large for one dossier answer splits itself, or is compiled in parts, with no
 person and no run that pays for it again and again."""
 
+import json
+
 import pytest
 
 from conftest import TOPIC, write_doc
@@ -12,7 +14,8 @@ from kb_map.check import run_check
 from kb_map.commands import _common
 from kb_map.dossier import compile_dossiers
 from kb_map.layout import MapLayout, ReviewQueue, read_json
-from kb_map.providers import BudgetExceeded, Ledger, Reply
+from kb_map.providers import BudgetExceeded, Ledger, ProviderUnavailable, Reply
+from kb_map.sectionsdb import load_sections
 from kb_map.status import MAX_ATTEMPTS
 from kb_map.tree import MAX_SIZE, Tree, TreeBuilder, apply_corrections
 
@@ -376,3 +379,195 @@ def test_a_stop_while_compiling_the_children_keeps_the_split_and_the_next_run_en
     assert report.split == {}  # split once: the next run only compiles what is left
     assert "refine" not in provider.tasks()
     assert run_check(topic) == []
+
+
+# ---- review round 1 (work/KBC-197/review.md, qa.md) ------------------------------------------
+
+
+def _fails(model: Model, subject: str, times: int) -> None:
+    """The dossier of `subject` leaves its sections out (twice per compilation), `times` times."""
+    real = model.fake.handlers["dossier"]
+    left = {"n": times}
+
+    def handler(request):
+        if request.payload["subject"]["name"] == subject and left["n"] > 0:
+            left["n"] -= 1
+            return {"aspects": [], "agreements": [], "divergences": []}
+        return real(request)
+
+    model.fake.handlers["dossier"] = handler
+    model.fill_forgets = True
+
+
+OLD_RITMO = ("raw/articles/ritmo-ml.md", "raw/articles/ritmo-extra.md")
+
+
+def test_qa1_a_split_child_that_fails_never_takes_out_the_old_sources(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    old_keys = set(Tree.load(layout).confirmed("ritmo"))
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    _fails(model, "Pêndulo", times=1)  # once: its first compilation (the fill forgets too)
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+
+    assert _update(vault, "--doc", doc, "--json") == 0
+
+    pending = read_json(layout.status_file)["pending"]
+    assert not set(OLD_RITMO) & set(pending)  # only this run's source can be the culprit
+    tree = Tree.load(layout)
+    assert {c.name for c in tree.children("ritmo")} == CHILDREN
+    assert all(not tree.assignments[k].review for k in old_keys)
+    assert old_keys <= set(tree.assignments)
+    model.fill_forgets = False
+
+    assert _update(vault, "--catch-up", "--json") == 0  # the next job compiles the child
+
+    assert run_check(topic) == []
+    pending = read_json(layout.status_file)["pending"]
+    assert not set(OLD_RITMO) & set(pending)
+
+
+def test_qa1_a_split_child_that_keeps_failing_never_sends_old_sections_to_review(
+    vault, model, capsys
+):
+    _topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    old_keys = set(Tree.load(layout).confirmed("ritmo"))
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    _always_cut(model, "Pêndulo")
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+
+    assert _update(vault, "--doc", doc, "--json") == 0
+    for _ in range(MAX_ATTEMPTS):
+        assert _update(vault, "--catch-up", "--json") == 0
+    model.fake.calls.clear()
+
+    assert _update(vault, "--catch-up", "--json") == 0
+
+    pending = read_json(layout.status_file)["pending"]
+    assert not set(OLD_RITMO) & set(pending)
+    tree = Tree.load(layout)
+    assert old_keys <= set(tree.assignments)
+    assert all(not tree.assignments[k].review for k in old_keys)
+    # Counted against the child's own sections: after its attempts no job pays for it again,
+    # and it waits in the queue with why.
+    assert not [
+        c for c in model.fake.calls if c.payload.get("subject", {}).get("name") == "Pêndulo"
+    ]
+    item = next(i for i in ReviewQueue(layout).items("dossier") if i["node"] == "pendulo")
+    assert item["attempts"] >= MAX_ATTEMPTS and item["reason"]
+
+
+def test_qa2_a_child_that_existed_is_rewritten_after_the_split(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    assert _compile(layout, model)[0].split.get("ritmo")
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(8, 100), title="N", **ML)
+    extract_all(topic, model)
+    tree = Tree.load(layout)
+    for key in (k for k in load_sections(layout) if k.startswith(doc)):
+        tree.place(key, ["ritmo"])  # new sections land on the parent itself
+    tree.save(layout)
+    model.cut_above = {"dossier": 6}
+
+    report, _ = _compile(layout, model)
+
+    assert report.split.get("ritmo")
+    assert run_check(topic) == []
+
+
+def test_qa4_an_outage_in_the_split_is_no_parts_and_the_next_run_splits(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    provider = model.provider()
+    real = provider.handlers["refine"]
+
+    def down(request):
+        raise ProviderUnavailable("OpenRouter could not be reached: timed out")
+
+    provider.handlers["refine"] = down
+    queue = ReviewQueue(layout)
+    report = compile_dossiers(layout, Ledger(provider), queue, only="ritmo")
+    queue.save()
+
+    assert report.unavailable == ["ritmo"] and report.parts == [] and report.review == []
+    assert ReviewQueue(layout).items("dossier") == []
+    assert not layout.dossier_file("ritmo").exists()
+    provider.handlers["refine"] = real
+
+    again, _ = _compile(layout, model, only="ritmo")
+
+    assert set(again.split) == {"ritmo"}
+    assert _problems_of(topic, "ritmo", *again.split["ritmo"]) == []
+
+
+def test_qa4_a_split_answered_with_nothing_usable_is_a_failure_of_the_node(vault):
+    model = Model()
+    _topic, layout = _tree_with_ritmo(vault, model)
+    model.cut_above = {"dossier": FITS}
+    provider = model.provider()
+    provider.handlers["refine"] = lambda _request: "not json"
+
+    report = compile_dossiers(layout, Ledger(provider), ReviewQueue(layout), only="ritmo")
+
+    assert report.review == ["ritmo"] and report.parts == []
+
+
+def test_qa4_the_sidecars_parts_count_only_while_the_node_cannot_be_split(vault, monkeypatch):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    apply_corrections(topic, [{"pin": "ritmo"}])
+    _by_teaching(model)
+    model.cut_above = {"dossier": FITS}
+    monkeypatch.setattr(dossier, "PART_SIZE", 6)
+    assert _compile(layout, model, only="ritmo")[0].parts == ["ritmo"]
+    edits = read_json(layout.owner_edits_file)
+    edits["pinned"] = []
+    layout.owner_edits_file.write_text(json.dumps(edits), encoding="utf-8")
+
+    report, _ = _compile(layout, model, only="ritmo", force=True)
+
+    assert set(report.split) == {"ritmo"} and report.parts == []
+
+
+def test_qa3_a_small_node_in_parts_is_compiled_again_with_no_cut_answer(vault):
+    model = Model()
+    topic, layout = _tree_with_ritmo(vault, model)
+    model.cut_above = {"dossier": 2}
+    _compile(layout, model, only="polaridade")
+    assert read_json(layout.dossier_file("polaridade"))["part_size"] == 2
+
+    _report, provider = _compile(layout, model, only="polaridade", force=True)
+
+    sizes = [len(c.payload["sections"]) for c in provider.calls if c.task == "dossier"]
+    assert sorted(sizes) == [1, 2]  # the part size that fit, no cut answer paid again
+    assert _problems_of(topic, "polaridade") == []
+
+
+def test_aspects_of_different_parts_join_whatever_their_case_and_accents(vault, monkeypatch):
+    model = Model()
+    _topic, layout = _tree_with_ritmo(vault, model)
+    apply_corrections(_topic, [{"pin": "ritmo"}])
+    model.cut_above = {"dossier": FITS}
+    monkeypatch.setattr(dossier, "PART_SIZE", 6)
+    real = model.dossier
+    calls = {"n": 0}
+
+    def varying(request):
+        answer = real(request)
+        calls["n"] += 1
+        answer["aspects"][0]["name"] = "Definição" if calls["n"] % 2 else "definicao"
+        return answer
+
+    model.dossier = varying
+
+    _compile(layout, model, only="ritmo")
+
+    names = [a["name"] for a in read_json(layout.dossier_file("ritmo"))["aspects"]]
+    assert names.count("Definição") == 1 and "definicao" not in names
