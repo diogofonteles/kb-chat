@@ -12,7 +12,14 @@ from ..sectionsdb import load_sections
 from ..titles import page_titles
 from ..tree import MAX_SIZE, MIN_SIZE, Tree, TreeBuilder, apply_corrections
 from ..tree_review import write_review
-from ._common import Context, add_provider, add_topic, make_ledger, open_topic
+from ._common import (
+    Context,
+    add_provider,
+    add_topic,
+    make_ledger,
+    open_topic,
+    with_map_lock,
+)
 
 NAME = "tree"
 HELP = "build the subject tree, write the owner's review file, apply the owner's corrections"
@@ -27,14 +34,14 @@ def register(sub) -> None:
     build.add_argument("--max-size", type=int, default=MAX_SIZE, help="most sections per node")
     build.add_argument("--seed", type=int, default=0, help="seed for sampling large nodes")
     add_provider(build)
-    build.set_defaults(run=run_build)
+    build.set_defaults(run=with_map_lock(run_build))
     review = actions.add_parser("review", help="write map/tree-review.md for the owner")
     add_topic(review)
-    review.set_defaults(run=run_review)
+    review.set_defaults(run=with_map_lock(run_review))
     apply = actions.add_parser("apply", help="apply a corrections file and fix it for rebuilds")
     add_topic(apply)
     apply.add_argument("corrections", type=Path, help="YAML (or JSON) list of corrections")
-    apply.set_defaults(run=run_apply)
+    apply.set_defaults(run=with_map_lock(run_apply))
 
 
 def _refresh(ctx: Context) -> None:

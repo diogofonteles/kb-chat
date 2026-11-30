@@ -2,6 +2,7 @@ import type { TopicFolder, VaultReaderPort } from '../../ports/vault-reader.js';
 import { toCatalogEntry, type CatalogEntry } from './catalog-entry.js';
 import { RelationIndex } from './relations.js';
 import { splitFrontmatter } from './frontmatter.js';
+import { mapStateOf, parseMapStatus } from './map-status.js';
 import { ScopeView } from './scope-view.js';
 
 export interface TopicCatalog {
@@ -29,11 +30,16 @@ async function loadTopicCatalog(
   topic: TopicFolder,
 ): Promise<TopicCatalog> {
   const ids = await vault.listDocuments(topic.slug);
+  const status = parseMapStatus(
+    (await vault.readMapStatus?.(topic.slug)) ?? null,
+  );
   const entries = await mapInChunks(ids, async (id) => {
     const text = await vault.readDocument(topic.slug, id);
-    return text === null
-      ? null
-      : toCatalogEntry(id, splitFrontmatter(text).data);
+    if (text === null) return null;
+    const { data, body } = splitFrontmatter(text);
+    const entry = toCatalogEntry(id, data);
+    const mapState = mapStateOf(status, id, body);
+    return mapState ? { ...entry, mapState } : entry;
   });
   const byId = new Map<string, CatalogEntry>();
   for (const entry of entries) if (entry) byId.set(entry.id, entry);

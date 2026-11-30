@@ -14,6 +14,8 @@ const EXCLUDED_SEGMENT = '_quarantine';
 const ORIGINALS_SEGMENT = '_originals';
 const ORIGINAL_NAME = /^[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
 const MAX_NESTING = 2;
+/** Written by tools/kb-map on the Mac (ADR 0039); the API only reads it. */
+const MAP_STATUS = join('map', 'status.json');
 
 const topicYamlSchema = z.looseObject({
   title: z.string().optional(),
@@ -73,7 +75,11 @@ async function listServedRoot(
 
 /** Reads a kb vault from the filesystem; it never writes. */
 export class FsVaultAdapter implements VaultReaderPort {
-  constructor(private readonly root: string) {}
+  /** `warn`: what is there but cannot be read (a file only its owner reads, KBC-195). */
+  constructor(
+    private readonly root: string,
+    private readonly warn: (message: string) => void = () => undefined,
+  ) {}
 
   async listTopics(): Promise<readonly TopicFolder[]> {
     const topics: TopicFolder[] = [];
@@ -103,6 +109,24 @@ export class FsVaultAdapter implements VaultReaderPort {
         return null;
       return await readFile(realFile, 'utf8');
     } catch {
+      return null;
+    }
+  }
+
+  async readMapStatus(topic: string): Promise<string | null> {
+    const topicDir = join(this.root, topic);
+    try {
+      const realTopic = await realpath(topicDir);
+      const realFile = await realpath(join(topicDir, MAP_STATUS));
+      if (relative(realTopic, realFile) !== MAP_STATUS) return null;
+      return await readFile(realFile, 'utf8');
+    } catch (err) {
+      // No map is the usual case; anything else is said, never silently "no map".
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT')
+        this.warn(
+          `${topic}/${MAP_STATUS} cannot be read (${code ?? String(err)})`,
+        );
       return null;
     }
   }

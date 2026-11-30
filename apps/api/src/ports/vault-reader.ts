@@ -21,6 +21,11 @@ export interface VaultReaderPort {
   /** File text, or null when the document does not exist inside the topic. */
   readDocument(topic: string, id: string): Promise<string | null>;
   /**
+   * The collection map's `map/status.json` (KBC-142 FR-3, ADR 0039), or null when the topic
+   * has no map. Optional: a vault without the collection map has nothing to read.
+   */
+  readMapStatus?(topic: string): Promise<string | null>;
+  /**
    * A kept original (KBC-148): `<topic>/raw/_originals/<sha256>.<extension>`, or null when it
    * is not there. Optional: a reader without originals serves none.
    */

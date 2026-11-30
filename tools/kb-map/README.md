@@ -1,22 +1,44 @@
 # kb-map
 
-The collection map over a kb vault ([ADR 0039](../../docs/adr/0039-collection-map.md); KBC-139,
-KBC-140 and KBC-141). It compiles the wiki the LLM Wiki pattern describes on top of kb's raw
+The collection map over a kb vault ([ADR 0039](../../docs/adr/0039-collection-map.md); KBC-139
+to KBC-143). It compiles the wiki the LLM Wiki pattern describes on top of kb's raw
 sources, on the owner's Mac. The API never writes it (Q7). `deploy/scripts/sync-vault.sh`
 sends it to production, and only after `kb-map check` passes.
 
-| Step                | Command                                                                       | Writes                                                                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Sections (KBC-139)  | `kb-map sections <topic> [--doc <path>]`                                      | `map/sections/<doc>.json`                                                                                                                  |
-| Tree (KBC-140)      | `kb-map tree build <topic>`                                                   | `map/tree.json`, `map/tree-review.md`, `index.md`                                                                                          |
-| Owner review        | `kb-map tree review <topic>` / `kb-map tree apply <topic> <corrections.yaml>` | `map/owner-edits.json`                                                                                                                     |
-| Dossiers (KBC-141)  | `kb-map dossier <topic> [--node <id>]`                                        | `map/dossiers/*.json`, `wiki/concepts` (stubs only), `wiki/subjects`, `wiki/entities`, `map/entities.json`, `map/affects.json`, `index.md` |
-| Convert (KBC-148)   | `kb-map convert <topic> <file\|url>... [--json]`                              | `raw/_originals/<sha256>.<ext>`, the document through `kb ingest file`, provenance keys                                                    |
-| Reconvert (KBC-148) | `kb-map reconvert <topic> [--from <dir>] [--dry-run] [--limit n] [--retry]`   | the body and provenance keys of plain-text sources                                                                                         |
-| Check               | `kb-map check <topic>`                                                        | nothing (exit 1 lists each problem)                                                                                                        |
-| Owned paths         | `kb-map paths <topic>`                                                        | nothing (what the sync holds back on a failed check)                                                                                       |
+| Step                 | Command                                                                                                                                                                                        | Writes                                                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sections (KBC-139)   | `kb-map sections <topic> [--doc <path>]`                                                                                                                                                       | `map/sections/<doc>.json`                                                                                                                  |
+| Tree (KBC-140)       | `kb-map tree build <topic>`                                                                                                                                                                    | `map/tree.json`, `map/tree-review.md`, `index.md`                                                                                          |
+| Owner review         | `kb-map tree review <topic>` / `kb-map tree apply <topic> <corrections.yaml>`                                                                                                                  | `map/owner-edits.json`                                                                                                                     |
+| Dossiers (KBC-141)   | `kb-map dossier <topic> [--node <id>]`                                                                                                                                                         | `map/dossiers/*.json`, `wiki/concepts` (stubs only), `wiki/subjects`, `wiki/entities`, `map/entities.json`, `map/affects.json`, `index.md` |
+| Convert (KBC-148)    | `kb-map convert <topic> <file\|url>... [--json]`                                                                                                                                               | `raw/_originals/<sha256>.<ext>`, the document through `kb ingest file`, provenance keys                                                    |
+| Reconvert (KBC-148)  | `kb-map reconvert <topic> [--from <dir>] [--dry-run] [--limit n] [--retry]`                                                                                                                    | the body and provenance keys of plain-text sources                                                                                         |
+| Update (KBC-142)     | `kb-map update <topic> [--doc <path>]... [--prune] [--json]`                                                                                                                                   | the sources' sections, the touched nodes' dossiers and pages, entities, `index.md`, `map/status.json`                                      |
+| Add a text (KBC-142) | `kb-map add <topic> <file> --sync-host <user@host>`                                                                                                                                            | runs `kb ingest file`, `classify`, `link`, the update, `kb index`, `sync-vault.sh`                                                         |
+| Backfill (KBC-143)   | `kb-map backfill <topic> --pilot [--pilot-subject <concept>] [--pilot-doc <path>]... [--workers n]`, `--status`, `--approve-pilot`, then `kb-map backfill <topic> [--group <author_group>]...` | everything above, `map/backfill.json`, `map/pilot-report.md`                                                                               |
+| Check                | `kb-map check <topic>`                                                                                                                                                                         | nothing (exit 1 lists each problem)                                                                                                        |
+| Owned paths          | `kb-map paths <topic>`                                                                                                                                                                         | nothing (what the sync holds back on a failed check)                                                                                       |
 
-Every step that changes the map appends an entry to `<topic>/log.md` in kb's format.
+Every step that changes the map appends an entry to `<topic>/log.md` in kb's format, and every
+step that writes it holds `<vault>/.kb-map.<topic>.lock`.
+
+`--group mestre-laercio` maps one author group first (a budget reaches Mestre Laércio's
+teaching before the other authors' books); the other sources are listed as pending in
+`map/status.json` until a later run without `--group` (or with theirs) maps them.
+
+A source the update cannot map (the model down, the budget, the map busy) is left out of the tree
+and the dossiers and listed as pending in `map/status.json`; the check accepts it and the next
+update tries it again. The transcriber's kb-publish job runs the update for every published track
+(after `kb link`, before the last `kb index`), and so does the doc-ingest job for a document or
+link sent from the app, and for one taken out or brought back; the API reads `map/status.json`
+to tell the research agent which sources are mapped. Both pass `--catch-up`: after the job's
+own sources (the job's budget), at most 20 other sources in 10 minutes with a ceiling of their
+own (`--catch-up-max-usd`, US$ 0.05), never booked on the job. A collection with no tree is built
+by an update only up to 20 sources; a larger one waits for the backfill. A collection with no kb
+concept gets the collection itself as its root (`origin: collection`, page in `wiki/subjects/`).
+A source that fails is marked pending with why and the run goes on; after three failures on the
+same content it waits for a new version or `--doc`. `kb-map hold <topic>... -- <command>` runs
+a command holding those maps' locks: the sync runs under it (ADR 0039 §12).
 
 ```bash
 uv sync --project tools/kb-map
@@ -60,6 +82,7 @@ of every section (BR-4). YouTube links are refused: they go through the transcri
 - `--max-usd <n>` is a hard budget. The run stops before a call that would pass it, keeps what
   it saved, and exits 3. Run the command again to resume, since every step is incremental.
   Codex reports no cost, so `--max-usd` cannot limit it.
+- A subscription's usage limit exits 4 (the backfill pauses and resumes by itself instead).
 
 ## Adding a subcommand
 

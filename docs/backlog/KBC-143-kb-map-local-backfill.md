@@ -1,7 +1,7 @@
 ---
 id: KBC-143
 title: "Mapa do acervo (5): mapear localmente o acervo que já existe, com a assinatura, e subir para a produção"
-status: ready
+status: in-review
 slice: complete-answers
 outcome: o Hermetismo inteiro (cerca de 3.000 documentos) e os outros acervos com o mapa pronto e verificado, sem custo por token além do plano
 depends_on: [KBC-142, KBC-148]
@@ -55,6 +55,7 @@ Como dono, quero mapear o acervo que já existe no meu Mac usando a assinatura d
 
 ## Decisões assumidas (o dono pode mudar)
 - O padrão é a assinatura do Claude. O Codex serve de alternativa quando a do Claude estiver no limite.
+- (2026-11-29) Um documento que quebra no backfill é marcado (`review` em `map/backfill.json` e na fila de revisão) e o backfill segue com os outros; acervos sem conceitos usam o próprio acervo como raiz (ADR 0039 §12).
 
 ## Definition of ready
 - [x] Story, scope and outcome stated

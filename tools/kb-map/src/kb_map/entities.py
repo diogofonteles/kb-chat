@@ -11,10 +11,11 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from .authorship import GROUP_LABELS, MAIN_GROUP, OTHERS_GROUP
-from .layout import FORMAT_VERSION, MapLayout, now, read_json, write_json
+from .layout import FORMAT_VERSION, MARKER_KEY, MapLayout, now, read_json, write_json
 from .sectionsdb import SectionRef
 from .textutil import contains_folded, fold
 from .tree import Tree
+from .vault import split_frontmatter
 from .wiki import PageWrite, cite, link, page_file_name, source_link, write_page
 
 MIN_MENTIONS = 3
@@ -130,10 +131,24 @@ def compile_entities(
                 "page": page,
                 "sections": sorted(entity.sections),
             }
-    write_json(
-        layout.entities_file, {"format": FORMAT_VERSION, "generated_at": now(), "entities": sidecar}
-    )
+    _remove_gone(layout, sidecar)
+    _write_if_changed(layout.entities_file, "entities", sidecar)
     return pages, sidecar
+
+
+def _remove_gone(layout: MapLayout, sidecar: dict[str, dict]) -> None:
+    """An entity that no longer has its page (its sources were deleted or changed, KBC-142
+    BR-4) loses the page kb-map wrote for it, so no page keeps citing a source that is gone.
+    Only a page kb-map generated for that entity is removed; any other page is left alone."""
+    previous = (read_json(layout.entities_file, default={}) or {}).get("entities", {})
+    kept = {entry["page"] for entry in sidecar.values()}
+    for key, entry in previous.items():
+        page = layout.topic.dir / entry.get("page", "")
+        if key in sidecar or entry.get("page") in kept or not page.is_file():
+            continue
+        data = split_frontmatter(page.read_text(encoding="utf-8")).data
+        if data.get("kb_map_entity") == key and MARKER_KEY in data:
+            page.unlink()
 
 
 def write_affects(
@@ -154,7 +169,13 @@ def write_affects(
             if key in refs:
                 affects[refs[key].doc].add(entity["page"])
     result = {doc: sorted(pages) for doc, pages in sorted(affects.items())}
-    write_json(
-        layout.affects_file, {"format": FORMAT_VERSION, "generated_at": now(), "affects": result}
-    )
+    _write_if_changed(layout.affects_file, "affects", result)
     return result
+
+
+def _write_if_changed(path, key: str, value) -> None:
+    """Written only when its content changes: the sync does not send it again for nothing."""
+    current = read_json(path, default=None) or {}
+    if current.get("format") == FORMAT_VERSION and current.get(key) == value:
+        return
+    write_json(path, {"format": FORMAT_VERSION, "generated_at": now(), key: value})

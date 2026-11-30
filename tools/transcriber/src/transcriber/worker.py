@@ -36,13 +36,14 @@ from .diarize import Diarizer, separate
 from .doc_ingest import DocIngester, DocIngestFailed, LeaseLost
 from .kb_keys import KEY_MISSING, REQUIRED_KEY, is_configuration_error
 from .kb_publish import KbPublisher, KbStepFailed, UnsafePath, VaultBusy
+from .map_upkeep import MapUpkeep
 from .secret import TokenError
 from .status import StatusReporter, WorkerStatus
 from .topic import TopicConflict, ensure_topic
 from .transcribe import Stopped, TokenCounter, WhisperModel, build_prompt, estimate_tokens
 from .transcribe import transcribe_track as run_track
 from .vad import SpeechFinder
-from .vault_sync import VaultSync, mark_vault_pending
+from .vault_sync import VaultSync, mark_vault_pending, pending_marker
 from .voiceprint import (
     Embedder,
     PrintHold,
@@ -94,6 +95,8 @@ class Worker:
     publisher: KbPublisher | None = None
     # Documents and links sent from the app (KBC-149): with kb-map here and kb-publish on.
     docs: DocIngester | None = None
+    # KBC-142 (QA F-2): with no job, every behind collection map is brought up to date.
+    upkeep: MapUpkeep | None = None
     # The API answered 400 to doc-ingest (an API from before KBC-149): not asked again.
     _docs_refused: bool = field(default=False, init=False, repr=False)
     # The automatic sync with production (KBC-100): without a host, the owner syncs by hand.
@@ -186,10 +189,11 @@ class Worker:
             outcome = self.step()
             # Only the API out of reach counts: a job that broke is given back (review BR-15).
             errors = errors + 1 if outcome == "lease-error" else 0
-            if outcome == "job":
-                self.handled = True
+            if outcome in ("job", "upkeep"):
+                # A job, or a map's round (QA F-2): lease again at once, never off yet.
                 idle_once = False
-                if once:
+                self.handled = self.handled or outcome == "job"
+                if once and outcome == "job":
                     break
             elif outcome == "idle":
                 if once:
@@ -243,6 +247,11 @@ class Worker:
             self._say("error", f"sem resposta da API: {err}")
             return "lease-error"
         if job is None:
+            if self._upkeep_map():
+                # One collection's round: the sync if due (it runs only when idle), then lease
+                # again first, so a job that arrived comes first.
+                self._sync_if_due()
+                return "upkeep"
             self._sync_if_due()
             if len(kinds) < len(self.kinds):
                 self._say("waiting", VAULT_BUSY)
@@ -251,8 +260,27 @@ class Worker:
             return "idle"
         return self._run_job(job)
 
-    def _published(self) -> None:
-        """The vault changed: production is sent it, by this app or the other one (KBC-188)."""
+    def _upkeep_map(self) -> bool:
+        """One behind collection map's round, under the vault's lock; False when there is none
+        now, or the vault is busy (the next turn tries)."""
+        if self.upkeep is None or self.publisher is None:
+            return False
+        try:
+            with self.publisher.locked(), stopped_by(self.stop.is_set):
+                ran = self.upkeep.run_one()
+        except VaultBusy:
+            return False
+        except StepStopped:
+            return False
+        if ran and pending_marker(self.publisher.vault).exists() and self.sync is not None:
+            self.sync.mark_pending()
+        return ran
+
+    def _published(self, topic: str | None = None) -> None:
+        """The vault changed: production is sent it, by this app or the other one (KBC-188).
+        Its collection's map is asked again at the next idle turn (QA F-2)."""
+        if topic and self.upkeep is not None:
+            self.upkeep.touched(topic)
         if self.sync is not None:
             self.sync.mark_pending()
         if self.publisher is not None:
@@ -403,7 +431,7 @@ class Worker:
             return
         progress["percent"] = 100
         # The vault changed on this Mac whatever happens to the lease: production follows.
-        self._published()
+        self._published(job["topic"])
         if self.api.upload_kb_result(job, result):
             count = len(result["documents"])
             log.info("job %s: %d documents in %s", job["id"], count, job["topic"])
@@ -463,7 +491,7 @@ class Worker:
     def _ingested(self, job: dict, progress: dict, outcome: dict, spent: float) -> None:
         progress["percent"] = 100
         if outcome["state"] in ("ready", "moved"):
-            self._published()
+            self._published(job["topic"])
         if self.api.doc_result(job, outcome, spent):
             log.info("job %s: %s in %s", job["id"], outcome["state"], job["topic"])
             self._sync_if_due()
@@ -552,6 +580,8 @@ class Worker:
             self.publisher.kb.env = env
         if self.docs is not None and hasattr(self.docs.kb_map, "env"):
             self.docs.kb_map.env = dict(env)
+        if hasattr(self.publisher.map, "env"):
+            self.publisher.map.env = env
         self.unavailable = [one for one in self.unavailable if one not in missing]
         self.status.kinds = self.kinds
         self.status.unavailable = list(self.unavailable)

@@ -10,16 +10,30 @@ statement is filed under the group of the sections it cites, and one that mixes 
 is dropped (comparisons go to agreements and divergences).
 """
 
+from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
 
 from .authorship import GROUP_LABELS, MAIN_GROUP, OTHERS_GROUP
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request
+from .providers import (
+    BudgetExceeded,
+    Ledger,
+    ProviderError,
+    ProviderUnavailable,
+    Request,
+    TruncatedAnswer,
+    UsageLimit,
+)
 from .sectionsdb import SectionRef, load_document_sections, load_sections
 from .titles import page_titles
 from .tree import Tree
 from .wiki import PageWrite, cite, link, source_link, write_page
+
+# The answer's budget, doubled once when a large subject's dossier is cut before its JSON closes.
+DOSSIER_TOKENS = 16000
+DOSSIER_TOKENS_MAX = 64000
 
 SYSTEM = (
     "You compile a study wiki from a collection of Hermetic and esoteric teachings in Brazilian "
@@ -52,6 +66,11 @@ Answer: {"placements": [{"key": str, "aspect": str}],
 
 class DossierIncomplete(Exception):
     """The model left sections out twice: nothing is written for the node."""
+
+
+class DossierUnavailable(DossierIncomplete):
+    """The provider never answered (an outage): nothing is written, and it is no fault of the
+    node's sources nor anything for a person."""
 
 
 @dataclass
@@ -137,11 +156,26 @@ class DossierBuilder:
 
     def _ask(self, task: str, instructions: str, payload: dict[str, Any]) -> dict[str, Any]:
         problem = ""
+        outage = False
+        max_tokens = DOSSIER_TOKENS
         for _attempt in range(2):
             try:
-                return self.ledger.ask_json(Request(task, SYSTEM, instructions, payload, 16000))
+                return self.ledger.ask_json(
+                    Request(task, SYSTEM, instructions, payload, max_tokens)
+                )
+            except UsageLimit:
+                raise
+            except TruncatedAnswer as err:
+                problem = str(err)
+                max_tokens = min(max_tokens * 2, DOSSIER_TOKENS_MAX)  # a large subject
+            except ProviderUnavailable as err:
+                problem, outage = str(err), True
+                continue
             except ProviderError as err:
                 problem = str(err)
+            outage = False
+        if outage:
+            raise DossierUnavailable(f"the provider did not answer: {problem}")
         raise DossierIncomplete(f"the model failed twice: {problem}")
 
     def _covered(self, aspects: dict[str, Aspect]) -> set[str]:
@@ -323,6 +357,8 @@ class DossierReport:
     written: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
     review: list[str] = field(default_factory=list)
+    # The provider never answered: not queued for a person; the next run compiles them.
+    unavailable: list[str] = field(default_factory=list)
     pages: list[PageWrite] = field(default_factory=list)
 
 
@@ -347,30 +383,49 @@ def compile_dossiers(
     queue: ReviewQueue,
     only: str | None = None,
     force: bool = False,
+    *,
+    nodes: Collection[str] | None = None,
+    workers: int = 1,
 ) -> DossierReport:
+    """Compiles each node's dossier and article; `only` or `nodes` limit it to some nodes
+    (the update recompiles only the nodes it touched, KBC-142 BR-2). With `workers`, the
+    stale dossiers are built that many at a time (a build only reads and asks the model); they
+    and their pages are written here, in order. A usage limit or the budget stops the run after
+    every dossier already built is written."""
     tree = Tree.load(layout)
     refs = load_sections(layout)
     titles = page_titles(layout, tree)
     builder = DossierBuilder(layout, ledger, refs)
     report = DossierReport()
-    targets = [only] if only else [node.id for node in tree.ordered()]
+    ordered = [n.id for n in tree.ordered() if nodes is None or n.id in nodes]
+    targets = [only] if only else ordered
     for node_id in targets:
         if node_id not in tree.nodes:
             raise KeyError(node_id)
-        target = layout.dossier_file(node_id)
-        previous = read_json(target)
-        if not force and _is_current(previous, tree, node_id, layout):
-            dossier = previous
+    current = {
+        node_id: read_json(layout.dossier_file(node_id))
+        for node_id in targets
+        if not force and _is_current(read_json(layout.dossier_file(node_id)), tree, node_id, layout)
+    }
+    stale = [node_id for node_id in targets if node_id not in current]
+    built, stop = _build_all(builder, tree, stale, workers)
+    for node_id in targets:
+        if node_id in current:
+            dossier = current[node_id]
             report.unchanged.append(node_id)
+        elif node_id not in built:
+            continue  # stopped before it was built: the next run builds it
         else:
-            try:
-                dossier = builder.build(tree, node_id)
-            except DossierIncomplete as err:
-                queue.put("dossier", node_id, node=node_id, reason=str(err))
+            dossier = built[node_id]
+            if isinstance(dossier, DossierUnavailable):
+                report.unavailable.append(node_id)
+                continue
+            if isinstance(dossier, DossierIncomplete):
+                queue.put("dossier", node_id, node=node_id, reason=str(dossier))
                 report.review.append(node_id)
                 continue
             queue.drop("dossier", node_id)
-            write_json(target, dossier)
+            write_json(layout.dossier_file(node_id), dossier)
             report.written.append(node_id)
         title, page = titles[node_id]
         docs = sorted({refs[k].doc for k in dossier["sections"] if k in refs})
@@ -386,8 +441,50 @@ def compile_dossiers(
                 else None,
             )
         )
+    if stop is not None:
+        raise stop
     _remove_stale_dossiers(layout, tree)
     return report
+
+
+Built = dict[str, "dict[str, Any] | DossierIncomplete"]
+
+
+def _build_all(
+    builder: DossierBuilder, tree: Tree, stale: list[str], workers: int
+) -> tuple[Built, BaseException | None]:
+    built: Built = {}
+
+    def one(node_id: str) -> "dict[str, Any] | DossierIncomplete":
+        try:
+            return builder.build(tree, node_id)
+        except DossierIncomplete as err:
+            return err
+        except (UsageLimit, BudgetExceeded):
+            raise
+        except Exception as err:
+            # One node that breaks in a way nobody foresaw goes to the review queue with why;
+            # the other nodes are compiled (and the update compiles it again next time).
+            return DossierIncomplete(f"{type(err).__name__}: {err}")
+
+    if workers <= 1:
+        for node_id in stale:
+            try:
+                built[node_id] = one(node_id)
+            except (UsageLimit, BudgetExceeded) as err:
+                return built, err
+        return built, None
+    stop: BaseException | None = None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(one, node_id): node_id for node_id in stale}
+        for future in as_completed(futures):
+            try:
+                built[futures[future]] = future.result()
+            except (UsageLimit, BudgetExceeded) as err:
+                stop = stop or err
+                for other in futures:
+                    other.cancel()
+    return built, stop
 
 
 def _remove_stale_dossiers(layout: MapLayout, tree: Tree) -> None:

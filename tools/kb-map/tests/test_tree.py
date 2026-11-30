@@ -149,6 +149,30 @@ def test_ac4_a_node_over_300_sections_is_split(vault):
     assert all(len(tree.members(node_id)) <= 300 for node_id in tree.nodes)
 
 
+def test_a_split_cut_at_max_tokens_is_asked_again_with_more_room(vault):
+    write_concept(vault, "Ritmo", "O princípio do ritmo.")
+    chapters = []
+    for n in range(12):
+        teaching = "o pêndulo do ritmo oscila" if n % 2 else "o fluxo e refluxo do ritmo"
+        chapters.append(f"# Parte {n}\n\nNesta parte, {teaching}.\n")
+    write_doc(vault, "raw/articles/tratado.md", "\n".join(chapters), title="Tratado", **ML)
+    topic = Vault(vault).topic("hermetismo")
+    model = Model()
+    model.refine_key = lambda text: "pendulo" if "pêndulo" in text else "fluxo"
+    model.refine_names = {
+        "pendulo": ("Pêndulo", ["pêndulo"]),
+        "fluxo": ("Fluxo e refluxo", ["fluxo e refluxo"]),
+    }
+    model.cut_below = {"refine": 20000}
+    extract_all(topic, model)
+
+    _report, provider = build_tree(topic, model)
+
+    refines = [c.max_tokens for c in provider.calls if c.task == "refine"]
+    assert refines[:2] == [12000, 32000]
+    assert {n.name for n in _tree(topic).children("ritmo")} == {"Pêndulo", "Fluxo e refluxo"}
+
+
 def test_a_group_below_the_minimum_is_merged_into_its_largest_sibling(vault):
     topic = build_corpus(vault)
     write_doc(vault, "raw/articles/vibracao-ml.md", "# Vibração I\n\nTudo vibra.\n", **ML)

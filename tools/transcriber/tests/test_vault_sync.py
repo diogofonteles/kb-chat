@@ -272,3 +272,36 @@ def test_a_state_file_that_cannot_be_read_counts_as_a_change(tmp_path):
     )
     sync.load()
     assert sync.pending is True
+
+
+def test_a_sync_past_its_time_ends_with_every_process_it_started(tmp_path):
+    """The sync re-runs itself under `kb-map hold` (KBC-142): on a timeout the whole group
+    ends, so no orphan keeps the maps' locks."""
+    import os
+    import time as clock
+
+    from transcriber.vault_sync import run_script
+
+    pidfile = tmp_path / "grandchild.pid"
+    script = tmp_path / "sync.sh"
+    script.write_text(
+        f"#!/bin/sh\n(sleep 60 & echo $! > {pidfile}; wait) &\nsleep 60\n", encoding="utf-8"
+    )
+    script.chmod(0o755)
+
+    code, output = run_script([str(script)], timeout_s=1)
+
+    assert code == 124 and "timed out" in output
+    for _ in range(50):
+        if pidfile.exists():
+            break
+        clock.sleep(0.05)
+    pid = int(pidfile.read_text().strip())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        clock.sleep(0.1)
+    else:
+        raise AssertionError("an orphan of the sync is still running")

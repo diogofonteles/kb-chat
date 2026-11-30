@@ -10,7 +10,7 @@ from ..providers import BudgetExceeded
 from ..sectionsdb import load_sections
 from ..titles import page_titles
 from ..tree import Tree
-from ._common import add_provider, add_topic, make_ledger, open_topic
+from ._common import add_provider, add_topic, make_ledger, open_topic, with_map_lock
 
 NAME = "dossier"
 HELP = "compile each node's dossier into its wiki article, plus entity pages and the index"
@@ -25,7 +25,7 @@ def register(sub) -> None:
         "--min-mentions", type=int, default=MIN_MENTIONS, help="sections for an entity page"
     )
     add_provider(parser)
-    parser.set_defaults(run=run)
+    parser.set_defaults(run=with_map_lock(run))
 
 
 def run(args: argparse.Namespace) -> int:

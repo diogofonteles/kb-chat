@@ -2,7 +2,10 @@
 
 - The roots are kb's concepts (`wiki/concepts/*.md`); subjects below them come from grouping
   the sections' propositions (the model names each group and gives its description,
-  synonyms and criterion).
+  synonyms and criterion). A collection with no concept (UDV, one made on the screen) gets
+  one root that is the collection itself (`origin: collection`, its id the slug of its
+  title): every section is placed in it by code, and the first split names the subjects
+  below it, so such a collection still gets a whole map.
 - A node holds 3 to 300 sections (BR-2): a larger node is split, a smaller one merged into its
   largest sibling, unless the owner pinned it.
 - Every `ok` section is in at least one leaf, or `review` (a-revisar) on the nearest node, with
@@ -14,12 +17,20 @@
 """
 
 import random
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
-from .providers import Ledger, ProviderError, Request
+from .providers import (
+    Ledger,
+    ProviderError,
+    ProviderUnavailable,
+    Request,
+    TruncatedAnswer,
+    UsageLimit,
+)
 from .sectionsdb import SectionRef, load_sections
 from .textutil import contains_folded, fold, slugify
 from .vault import Topic, split_frontmatter
@@ -29,6 +40,9 @@ MAX_SIZE = 300
 ASSIGN_BATCH = 40
 REFINE_SAMPLE = 600
 MAX_DEPTH = 5
+# A split's answer budget, and the larger one when the first is cut before its JSON closes.
+REFINE_TOKENS = 12000
+REFINE_TOKENS_MAX = 32000
 
 SYSTEM = (
     "You organise the subjects of a study collection of Hermetic and esoteric teachings in "
@@ -69,6 +83,8 @@ class Node:
     parent: str | None = None
     concept: str | None = None  # wiki/concepts/<file> for a root
     match_names: list[str] = field(default_factory=list)
+    # "collection" for the root of a collection with no concept; None otherwise.
+    origin: str | None = None
 
 
 @dataclass
@@ -94,18 +110,23 @@ class Tree:
         return tree
 
     def save(self, layout: MapLayout) -> None:
-        write_json(
-            layout.tree_file,
-            {
-                "format": FORMAT_VERSION,
-                "updated": now(),
-                "nodes": [asdict(node) for node in self.ordered()],
-                "assignments": {
-                    key: {"nodes": a.nodes, **({"review": True} if a.review else {})}
-                    for key, a in sorted(self.assignments.items())
-                },
+        """Writes `tree.json`; a tree equal to the one on disk is not written again, so a rollback
+        stays byte for byte and the sync does not send an unchanged file."""
+        content = {
+            "nodes": [asdict(node) for node in self.ordered()],
+            "assignments": {
+                key: {"nodes": a.nodes, **({"review": True} if a.review else {})}
+                for key, a in sorted(self.assignments.items())
             },
-        )
+        }
+        current = read_json(layout.tree_file, default=None) or {}
+        if (
+            current.get("format") == FORMAT_VERSION
+            and current.get("nodes") == content["nodes"]
+            and current.get("assignments") == content["assignments"]
+        ):
+            return
+        write_json(layout.tree_file, {"format": FORMAT_VERSION, "updated": now(), **content})
 
     def roots(self) -> list[Node]:
         return [node for node in self.nodes.values() if node.parent is None]
@@ -300,6 +321,22 @@ def concept_roots(topic: Topic) -> list[Node]:
     return roots
 
 
+COLLECTION_ORIGIN = "collection"
+
+
+def collection_root(topic: Topic) -> Node:
+    """The root of a collection with no concept: the collection itself, its id stable (the
+    slug of its title, kept in `tree.json` once made)."""
+    return Node(
+        id=slugify(topic.title) or slugify(topic.slug),
+        name=topic.title,
+        description=f"Tudo o que o acervo {topic.title} reúne",
+        criterion=f"Qualquer trecho do acervo {topic.title}",
+        origin=COLLECTION_ORIGIN,
+        match_names=[topic.title],
+    )
+
+
 @dataclass
 class BuildReport:
     sections: int = 0
@@ -309,6 +346,14 @@ class BuildReport:
     splits: int = 0
     merges: int = 0
     nodes: int = 0
+    # Placement batches the model never answered (every retry failed): a retry that answered
+    # is not a failure.
+    failed_calls: int = 0
+    # Batches the provider never answered at all (an outage): no fault of the sources.
+    unavailable_calls: int = 0
+    # The sections of those batches, left out of the tree (never sent to review on a guess).
+    failed_keys: set[str] = field(default_factory=set)
+    unavailable_keys: set[str] = field(default_factory=set)
 
 
 class TreeBuilder:
@@ -321,8 +366,19 @@ class TreeBuilder:
         min_size: int = MIN_SIZE,
         max_size: int = MAX_SIZE,
         seed: int = 0,
+        checkpoint_every: int = 0,
+        workers: int = 1,
+        only: Iterable[str] | None = None,
     ) -> None:
         self.topic = topic
+        # The update places only its own sources' sections (KBC-142): another source's sections
+        # out of the tree (one that gave up, one an outage left out) are never paid for here.
+        self.only = set(only) if only is not None else None
+        # Placement batches asked at once (the backfill's --workers); answers apply in order.
+        self.workers = max(1, workers)
+        # Saves the tree every n batches of the first placement, so a long build stopped by a
+        # usage limit resumes with what it placed (KBC-143 BR-4); 0 saves only at the end.
+        self.checkpoint_every = checkpoint_every
         self.layout = MapLayout(topic)
         self.ledger = ledger
         self.queue = queue
@@ -344,9 +400,15 @@ class TreeBuilder:
         self._sync_roots()
         apply_owner_edits(self.tree, self.edits)
         self._clean_assignments()
-        pending = [key for key in self.sections if key not in self.tree.assignments]
+        pending = [
+            key
+            for key in self.sections
+            if key not in self.tree.assignments and (self.only is None or key in self.only)
+        ]
         self.report.assigned_now = len(pending)
-        self._assign(pending, [node.id for node in self.tree.nodes.values()], fallback=None)
+        self._assign(
+            pending, [node.id for node in self.tree.nodes.values()], fallback=None, checkpoint=True
+        )
         self._refine_all()
         self._enforce_min_size()
         apply_owner_edits(self.tree, self.edits)
@@ -357,7 +419,8 @@ class TreeBuilder:
         return self.report
 
     def _sync_roots(self) -> None:
-        for root in concept_roots(self.topic):
+        concepts = concept_roots(self.topic)
+        for root in concepts:
             existing = self.tree.nodes.get(root.id)
             if existing is None:
                 self.tree.nodes[root.id] = root
@@ -365,6 +428,9 @@ class TreeBuilder:
                 existing.concept = root.concept
                 existing.criterion = existing.criterion or root.criterion
                 existing.synonyms = list(dict.fromkeys([*existing.synonyms, *root.synonyms]))
+        if not concepts and not self.tree.roots():
+            root = collection_root(self.topic)
+            self.tree.nodes[root.id] = root
 
     def _clean_assignments(self) -> None:
         for key in list(self.tree.assignments):
@@ -393,18 +459,37 @@ class TreeBuilder:
             for node in (self.tree.nodes[i] for i in node_ids)
         ]
 
-    def _assign(self, keys: list[str], candidates: list[str], fallback: str | None) -> None:
+    def _assign(
+        self, keys: list[str], candidates: list[str], fallback: str | None, checkpoint: bool = False
+    ) -> None:
         """Places sections among `candidates`; what fits none goes to review on the closest
         candidate (or `fallback`), with a proposal in the queue."""
         if not keys or not candidates:
             for key in keys:
                 self._unplaced(key, fallback, None)
             return
+        if len(candidates) == 1 and self.tree.nodes[candidates[0]].origin == COLLECTION_ORIGIN:
+            # The collection itself holds every one of its sections: no model to ask.
+            for key in keys:
+                self.tree.place(key, candidates)
+            return
         allowed = set(candidates)
-        for start in range(0, len(keys), ASSIGN_BATCH):
-            batch = keys[start : start + ASSIGN_BATCH]
-            answers = self._ask_assign(batch, candidates)
+        batches = [
+            keys[start : start + ASSIGN_BATCH] for start in range(0, len(keys), ASSIGN_BATCH)
+        ]
+        placed_before = len(self.tree.assignments)
+        for number, (batch, answers) in enumerate(self._answers(batches, candidates), start=1):
+            due = checkpoint and self.checkpoint_every and number % self.checkpoint_every == 0
+            # Only once something was placed: a run that placed nothing leaves the file as it was.
+            if due and len(self.tree.assignments) != placed_before:
+                self.tree.save(self.layout)
+                placed_before = len(self.tree.assignments)
             for key in batch:
+                if (
+                    key not in answers
+                    and key in self.report.failed_keys | self.report.unavailable_keys
+                ):
+                    continue  # its batch never got a usable answer: left as it was
                 answer = answers.get(key) or {}
                 chosen = [self.edits.resolve(str(i)) for i in answer.get("subjects") or []]
                 chosen = [i for i in chosen if i in allowed]
@@ -417,9 +502,29 @@ class TreeBuilder:
                 )
                 self._unplaced(key, closest if closest in allowed else fallback, proposal)
 
+    def _answers(
+        self, batches: list[list[str]], candidates: list[str]
+    ) -> Iterator[tuple[list[str], dict[str, dict[str, Any]]]]:
+        """Each batch with its answers, in order; with workers, asked `workers` at a time, and
+        a usage limit or the budget surfaces only after the batches before it were applied."""
+        if self.workers <= 1:
+            for batch in batches:
+                yield batch, self._ask_assign(batch, candidates)
+            return
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            futures = [pool.submit(self._ask_assign, batch, candidates) for batch in batches]
+            try:
+                for batch, future in zip(batches, futures, strict=True):
+                    yield batch, future.result()
+            finally:
+                for future in futures:
+                    future.cancel()
+
     def _ask_assign(self, batch: list[str], candidates: list[str]) -> dict[str, dict[str, Any]]:
         answers: dict[str, dict[str, Any]] = {}
         missing = list(batch)
+        errors = 0
+        outages = 0
         for _attempt in range(2):
             payload = {
                 "subjects": self._catalog(candidates),
@@ -429,7 +534,13 @@ class TreeBuilder:
                 reply = self.ledger.ask_json(
                     Request("assign", SYSTEM, ASSIGN_INSTRUCTIONS, payload, max_tokens=6000)
                 )
+            except UsageLimit:
+                raise
+            except ProviderUnavailable:
+                outages += 1
+                continue
             except ProviderError:
+                errors += 1
                 continue
             for item in reply.get("assignments") or []:
                 if isinstance(item, dict) and item.get("key") in missing:
@@ -437,6 +548,12 @@ class TreeBuilder:
             missing = [key for key in missing if key not in answers]
             if not missing:
                 break
+        if outages and outages + errors == 2:
+            self.report.unavailable_calls += 1
+            self.report.unavailable_keys.update(missing)
+        elif errors == 2:
+            self.report.failed_calls += 1
+            self.report.failed_keys.update(missing)
         return answers
 
     def _unplaced(self, key: str, closest: str | None, proposal: dict[str, Any] | None) -> None:
@@ -499,11 +616,8 @@ class TreeBuilder:
             "max": self.max_size,
             "sections": [self.sections[key].brief() for key in sample],
         }
-        try:
-            reply = self.ledger.ask_json(
-                Request("refine", SYSTEM, REFINE_INSTRUCTIONS, payload, max_tokens=12000)
-            )
-        except ProviderError:
+        reply = self._ask_refine(payload)
+        if reply is None:
             return
         groups = [g for g in reply.get("children") or [] if isinstance(g, dict) and g.get("name")]
         if len(groups) < 2:
@@ -532,6 +646,21 @@ class TreeBuilder:
         rest = [key for key in members if key not in given]
         self._assign(rest, created, fallback=node_id)
         self._merge_small(node_id)
+
+    def _ask_refine(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """The split's groups, or None when the model fails (the node stays as it is)."""
+        for max_tokens in (REFINE_TOKENS, REFINE_TOKENS_MAX):
+            try:
+                return self.ledger.ask_json(
+                    Request("refine", SYSTEM, REFINE_INSTRUCTIONS, payload, max_tokens=max_tokens)
+                )
+            except UsageLimit:
+                raise
+            except TruncatedAnswer:
+                continue  # many sections: once more with room for every group
+            except ProviderError:
+                return None
+        return None
 
     def _child_for(self, parent: str, group: dict[str, Any]) -> str | None:
         name = str(group["name"]).strip()
