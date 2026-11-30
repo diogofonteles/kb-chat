@@ -601,6 +601,26 @@ describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
       expect(line).toContain('[--exclude=/hermetismo/map/]');
   });
 
+  it('KBC-142: in a real sync a map being written is neither pruned nor checked nor sent', async () => {
+    const mac = await aMacWithMap('ok');
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm'],
+      env: { ...mac.env, FAKE_MAP_BUSY: 'hermetismo\n' },
+    });
+
+    expect(done.code, done.output).toBe(0);
+    const log = await calls(mac.log);
+    expect(log).not.toContain('update hermetismo --prune');
+    expect(log).not.toContain('check hermetismo');
+    const vaultSends = log
+      .split('\n')
+      .filter((line) => line.startsWith('rsync') && line.includes('/vault/'));
+    // The count of deletions and the real send: both leave its map where it is on the VM.
+    expect(vaultSends).toHaveLength(2);
+    for (const line of vaultSends)
+      expect(line).toContain('[--exclude=/hermetismo/map/]');
+  });
+
   it('a topic without a map never runs kb-map', async () => {
     const mac = await aMac();
     const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
