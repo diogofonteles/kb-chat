@@ -188,6 +188,8 @@ gh variable set KB_CHAT_DOMAIN --env production --body kb.<seu-domínio>
 
 ## 7. 👤 DONO — acervo e índice (aprovar o envio)
 
+> **Desde o KBC-198 (ADR 0042) o original do acervo é o servidor.** As seções 7, 7b e 7c valem só até a migração (7d). Depois dela, o `sync-vault.sh` recusa sem enviar nada, e o Mac só transcreve e baixa links de gravação.
+
 O acervo vai do Mac por SSH, **nunca pelo GitHub**. Primeiro veja o que mudaria:
 
 ```bash
@@ -235,6 +237,45 @@ uv run --project tools/transcriber transcriber --profile producao pair --api-url
 - A sincronização com a produção (7b) fica com o perfil da produção, sob a trava do cofre: nunca envia enquanto o outro perfil escreve nele. O que o app local publica deixa a marca `.kb-chat-sync-pending` no cofre, e a produção a leva na próxima vez.
 - Um despertar sem trabalho desliga na hora (sem anunciar "preparando"); com a produção fora do ar, também.
 - Na produção, a tela Transcritores mostra o Mac **desligado** entre um despertar e outro: é o normal. Para ligá-lo na hora, no Mac: `launchctl kickstart gui/$(id -u)/br.com.nova-alexandria.transcriber.producao` (o comando que a tela sugere é o do app local).
+
+### 7d. O servidor é o original do acervo (KBC-198, ADR 0042)
+
+O serviço `vault-worker` da VM faz todo o trabalho com o acervo. Ele é o único que escreve no acervo e nunca transcreve. Ele:
+
+- publica as faixas;
+- converte e ingere o que é enviado pelo app (Docling, MarkItDown, LibreOffice, Firecrawl);
+- classifica e liga (`kb`) e mantém os mapas (`kb-map`);
+- entrega o índice novo à API (a mesma troca a quente do 7b, na própria VM).
+
+Migração (uma vez, com a release do KBC-198 já em produção):
+
+```bash
+# no Mac: as chaves do kb (Keychain do transcritor) vão para o .env da VM, pela entrada do ssh
+deploy/scripts/push-kb-keys.sh --host nova-alexandria
+# no Mac: o último envio (mapas como estão, mais _extract/_convert/_duplicates/_tools); no fim
+# ele roda server-owns-vault.sh na VM: dono 10001, pastas do worker, token, perfil `vault`,
+# marca vault/.server-owns-vault, e sobe API + worker
+deploy/scripts/sync-vault.sh --host nova-alexandria --hot --final
+# no Mac: o perfil da produção deixa de publicar e de sincronizar (fica só transcrevendo e
+# baixando links): saem "vault_path" e "sync_host" do config desse perfil
+F="$HOME/Library/Application Support/nova-alexandria-transcriber/config-producao.json"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); [c.pop(k,None) for k in ("vault_path","sync_host")]; json.dump(c,open(p,"w"),indent=2)' "$F"
+```
+
+- Na produção, Transcritores mostra **Servidor** com "Publica no acervo"; nenhum outro pode ter essa marca (409). Não dá para mudar nem revogar o Servidor pela tela: ele vem do `KB_CHAT_VAULT_WORKER_TOKEN` do `.env`.
+- Links de gravação e listas (YouTube e afins) vão para um Mac que transcreve (tipo `link-audio`): o YouTube recusa o endereço da VM. O Mac só baixa o som e o devolve; não escreve em acervo nenhum.
+- Uma cópia no Mac (staging, revisões do kb no terminal): `deploy/scripts/pull-vault.sh --host nova-alexandria [--delete]`. Ela nunca volta para o servidor.
+- Revisões do kb na VM (o que antes era no terminal do Mac):
+
+```bash
+cd /srv/kb-chat/deploy && sudo docker compose --env-file .env --env-file release.env exec vault-worker kb review list hermetismo --vault /vault
+sudo docker compose --env-file .env --env-file release.env exec vault-worker uv run --project /opt/kb-map kb-map --vault /vault check hermetismo
+```
+
+- Pastas: `/srv/kb-chat/vault` (o original, do 10001), `/srv/kb-chat/qmd/work` (o índice de trabalho do worker; a API nunca o abre), `/srv/kb-chat/vault-worker` (estado, caches, modelos do Docling, arquivos de trabalho).
+- Chaves: `KB_WORKER_OPENROUTER_API_KEY` (obrigatória para publicar), `KB_WORKER_FIRECRAWL_API_KEY` e `KB_WORKER_JINA_API_KEY` (links), só no ambiente do worker. Trocar: rode `push-kb-keys.sh` de novo e depois `sudo docker compose … up -d vault-worker`.
+- Log: `sudo docker compose … logs -f vault-worker`.
+- Memória: worker até 4 GB e 1,5 CPU (`VAULT_WORKER_MEM_LIMIT`, `VAULT_WORKER_CPUS`); API até 6 GB (`API_MEM_LIMIT`).
 
 ## 8. Primeiro deploy
 
@@ -506,7 +547,17 @@ age --decrypt --identity ~/.config/kb-chat/backup-age.key backup.age |
 
 - O arquivo é extraído numa pasta temporária primeiro; links e caminhos inesperados são recusados.
 - O estado atual fica guardado em `/srv/kb-chat/state.before-restore-<stamp>`.
-- O acervo e o índice não estão no backup: a fonte é o Mac, use `sync-vault.sh`.
+- **O acervo (KBC-198)** tem arquivos próprios em `vault/`: um completo aos domingos (`…-whole…`) e, nos outros dias, só o que mudou (`…-changes…`). Para restaurar, pare o worker, extraia o completo mais recente e depois cada parcial seguinte, em ordem:
+
+  ```bash
+  for name in <completo> <parcial 1> <parcial 2>; do
+    oci os object get --namespace <ns> --bucket-name kb-chat-backups --name "vault/$name" --file v.age
+    age --decrypt --identity ~/.config/kb-chat/backup-age.key v.age |
+      ssh ubuntu@<IP> sudo tar -C /srv/kb-chat --extract --zstd --listed-incremental=/dev/null --file -
+  done
+  ```
+
+  O índice não está no backup: depois de restaurar, o worker o refaz (`kb index`, `qmd embed`) e o entrega à API.
 - **Perfis de voz (ADR 0032):** `media/backup/media.db` pode ser de antes de uma revogação. Restaure só `media.db` e **nunca** toque em `/srv/kb-chat/media/voice-revocations.list` nem em `media/voice-prints/`: essa lista, só com ids, é o que impede o consentimento revogado de voltar. Ao subir, a API revoga de novo cada perfil da lista; o relatório mostra a data desse arranque e "lista de revogações" como quem revogou.
 - **Disco perdido, com a lista junto, ou linha ilegível na lista:** o log diz `voice revocation list is lost`, a tela "Perfis de voz" avisa, e cadastrar, "Calcular de novo" e receber impressões respondem 409 (revogar continua funcionando). Isso vale em qualquer ordem: uma API que subiu no disco vazio não escreve nada na lista, e a lista começa com o primeiro consentimento. Restaure o backup **mais recente**. Depois, confira com o dono se houve revogação depois da data desse backup e revogue de novo cada uma pela tela. Só então marque a lista como conferida:
 

@@ -135,6 +135,7 @@ Dependency rules, enforced by `eslint-plugin-boundaries` or Nx module-boundary t
 ## Data ownership
 
 - **The vault is owned by kb.** kb-chat is read-only (Q7). The catalog is a derived, rebuildable cache, never a second source of truth.
+- **The vault's original is on the server (ADR 0042).** On the VM only the `vault-worker` service writes it (kb, kb-map, the transcriber's publishing side); the API's mount stays read-only (Q7). The worker hands each new search index to the API by the hot swap of `install-index.sh --hot`. The owner's Mac transcribes and downloads recording links, and writes no production vault.
 - **Frontmatter keys read:** `title`, `summary`, `genre`, `depth`, `relevance`, `concepts`, `example_of`, `extends`, `related`, `type`, `stage`, `ingest_batch`. A missing key means the facet value "(none)" and is hidden in the UI.
 - **Duplicate groups** (same normalized title, e.g. `a-natureza-s-tupla-2.md` and `-5.md`) are computed in the catalog, and search returns the best-scoring member with `duplicates: n`.
 - **Spend ledger and usage events:** owned by `spend` and `usage`, stored under `~/.kb-chat/`, with 90-day retention for events (research plan).
