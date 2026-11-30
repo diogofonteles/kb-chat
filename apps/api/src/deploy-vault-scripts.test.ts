@@ -174,6 +174,18 @@ describe('server-owns-vault.sh (KBC-198, ADR 0042)', () => {
     expect(await read(vm.envFile)).toBe(before);
   });
 
+  it('QA-10: an --undo that fails says what is left, and keeps the marker', async () => {
+    const vm = await aVm('KB_CHAT_MEDIA=on\nCOMPOSE_PROFILES=media\n');
+    await run('server-owns-vault.sh', { env: vm.env });
+    const done = await run('server-owns-vault.sh', {
+      args: ['--undo'],
+      env: { ...vm.env, FAKE_UP_FAILS: '1' },
+    });
+    expect(done.code).not.toBe(0);
+    expect(done.output).toContain('--undo stopped half way');
+    expect(existsSync(vm.marker)).toBe(true);
+  });
+
   it('--undo: the token and the profile go, the worker stops, the marker goes', async () => {
     const vm = await aVm('KB_CHAT_MEDIA=on\nCOMPOSE_PROFILES=media\n');
     await run('server-owns-vault.sh', { env: vm.env });

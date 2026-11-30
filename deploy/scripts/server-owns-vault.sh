@@ -73,6 +73,8 @@ compose() {
 without_vault() { tr ',' '\n' <<<"$1" | grep -vx 'vault' | grep -v '^$' | paste -sd, - || true; }
 
 if [ "$UNDO" -eq 1 ]; then
+  set -E
+  trap 'echo "server-owns-vault: --undo stopped half way (exit $?): the marker is still there; fix what failed above and run --undo again" >&2' ERR
   profiles="$(without_vault "$(env_value COMPOSE_PROFILES)")"
   if [ -f "$DEPLOY_DIR/release.env" ]; then compose stop vault-worker || true; fi
   drop_env KB_CHAT_VAULT_WORKER_TOKEN

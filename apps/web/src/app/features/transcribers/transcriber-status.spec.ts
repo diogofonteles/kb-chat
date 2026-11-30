@@ -359,7 +359,7 @@ describe('TranscriberStatus (KBC-114 AC-12, AC-13, AC-14)', () => {
       }),
     );
     expect(dialog.textContent).toContain(
-      'o Mac não encontra o kb ou a pasta do vault',
+      'o transcritor não encontra o kb ou a pasta do vault',
     );
   });
 
