@@ -315,3 +315,20 @@ def test_the_sections_command_marks_a_source_that_breaks_and_goes_on(
     assert f"review    {bad} (KeyError" in out
     layout = MapLayout(topic)
     assert set(layout.section_docs()) == set(topic.documents()) - {bad}
+
+
+def test_what_waited_for_the_backfill_is_mapped_when_it_ends(vault, model, capsys):
+    topic = build_corpus(vault, with_recipe=False)
+    layout = MapLayout(topic)
+    state = BackfillState.load(layout)
+    state.data["pilot"] = {"docs": [], "finished_at": "x", "approved_at": "2026-11-29"}
+    state.save()
+    assert _update(vault, "--catch-up", "--json") == 0  # the transcriber, mid-backfill
+    assert set(_json(capsys)["pending"]) == set(topic.documents())
+
+    Backfill(topic, Ledger(model.provider()), say=lambda _line: None).run(pilot=False, subject=None)
+
+    status = read_json(layout.status_file)
+    assert status["pending"] == {}
+    assert set(status["mapped"]) == set(topic.documents())
+    assert run_check(topic) == []
