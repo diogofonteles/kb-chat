@@ -7,11 +7,11 @@ that was down. The worker, when the API has no job for it, takes one collection 
   collection waiting for the backfill is never behind);
 - for a behind one it runs the bounded catch-up (`update --catch-up`: 20 sources, 10 minutes,
   100 calls, US$ 0.05, the house's key), under the vault's lock, as a publication;
-- when the map changed, the vault is marked for the automatic sync, which takes it to
-  production;
-- a collection is not asked again within `MAP_UPKEEP_RETRY_S` after a round that changed
-  nothing (or a check that found it current), unless a job published into it since; the times
-  survive a restart.
+- when any file of the map was written (progress or not), the vault is marked for the
+  automatic sync, which takes it to production;
+- a collection is not asked again within `MAP_UPKEEP_RETRY_S` after a round with no progress
+  (or a check that found it current), or after `MAP_UPKEEP_MAX_ROUNDS` rounds in a row that
+  never brought it current, unless a job published into it since; the times survive a restart.
 One collection per turn: the worker leases between rounds, so a job that arrives comes first.
 """
 
@@ -100,9 +100,11 @@ class MapUpkeep:
                 continue
             run = self.map.catch_up(topic)
             rounds = self.streak.get(topic, 0) + 1
-            if run.changed:
+            if run.changed or run.wrote:
+                # The map changed (even with no progress, as a check turned green): the
+                # automatic sync takes it to production. Progress only decides the wait.
                 mark_vault_pending(self.vault)
-                log.info("map of %s moved on (US$ %.4f)", topic, run.catch_up_usd)
+                log.info("map of %s written (US$ %.4f)", topic, run.catch_up_usd)
             if run.changed and rounds < MAP_UPKEEP_MAX_ROUNDS:
                 self.streak[topic] = rounds
                 self.waits.pop(topic, None)

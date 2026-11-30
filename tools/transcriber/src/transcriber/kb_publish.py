@@ -112,8 +112,10 @@ class MapRun:
     # The catch-up's spend (kb-map's own ceiling, CATCH_UP_MAX_USD): never booked on the job,
     # its documents or an inclusion; only logged.
     catch_up_usd: float = 0.0
-    # Whether the map changed (a source mapped, removed, newly pending, a node compiled).
+    # Real progress (a source mapped or removed, a dossier written anew): decides the wait.
     changed: bool = False
+    # Any file of the map written, progress or not: decides the sync (QA R-1).
+    wrote: bool = False
 
 
 class MapPort(Protocol):
@@ -374,7 +376,13 @@ class KbMapCli:
             changed = caught["progress"]
         else:
             changed = bool(caught.get("mapped") or caught.get("removed"))
-        return MapRun({}, catch_up_usd=_usd(caught.get("spent_usd")), changed=changed)
+        wrote = caught.get("wrote")
+        return MapRun(
+            {},
+            catch_up_usd=_usd(caught.get("spent_usd")),
+            changed=changed,
+            wrote=wrote if isinstance(wrote, bool) else changed,
+        )
 
     def _json(self, command: list[str]) -> dict | None:
         try:

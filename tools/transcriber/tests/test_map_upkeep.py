@@ -278,3 +278,79 @@ def test_a_job_published_into_a_collection_opens_its_window_again(fake_api, tmp_
     assert one.step() == "job"
 
     assert "hermetismo" not in upkeep.waits
+
+
+# ---- QA re-check R-1 / R-2 ----------------------------------------------------------------------
+
+
+def test_a_round_that_wrote_the_map_without_progress_is_for_the_sync_and_still_waits(tmp_path):
+    """QA R-1: progress decides the wait; any file of the map written decides the sync."""
+
+    class WroteOnly(FakeMap):
+        def catch_up(self, topic: str) -> MapRun:
+            self.caught.append(topic)
+            return MapRun({}, changed=False, wrote=True)
+
+    vault = a_vault(tmp_path, "udv")
+    fake = WroteOnly({"udv": True})
+    upkeep = MapUpkeep(vault, fake, clock=Clock())
+
+    assert upkeep.run_one() is True
+    assert pending_marker(vault).exists()  # the map that turned valid goes to production
+    assert upkeep.run_one() is False  # and no progress: it waits
+
+
+@pytest.mark.parametrize(
+    ("caught", "wrote"),
+    [
+        ({"progress": False, "wrote": True}, True),
+        ({"progress": False, "wrote": False}, False),
+        ({"mapped": ["raw/a.md"]}, True),  # an older kb-map: its progress is a change
+    ],
+)
+def test_the_map_tool_reads_whether_the_map_was_written(tmp_path, monkeypatch, caught, wrote):
+    from transcriber import kb_publish
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, json.dumps({"catch_up": caught}) + "\n", "")
+
+    monkeypatch.setattr(kb_publish, "run_watched", fake_run)
+    run = KbMapCli(tmp_path, "/usr/bin/uv", tmp_path / "kb-map").catch_up("udv")
+    assert run.wrote is wrote
+
+
+def test_a_transcript_published_into_a_collection_opens_its_window_again(fake_api, tmp_path):
+    """QA R-2 (mutation M3 on the kb-publish path, `worker.py` _kb_publish)."""
+    from .test_kb_publish import JOB
+
+    vault = a_vault(tmp_path, "hermetismo")
+    (vault / "hermetismo" / "raw").mkdir()
+    upkeep = MapUpkeep(vault, FakeMap({"hermetismo": False}), clock=Clock())
+    assert upkeep.run_one() is False
+    assert "hermetismo" in upkeep.waits
+    one = worker(fake_api, vault, upkeep, FakeKb(vault))
+    fake_api.jobs[:] = [dict(JOB)]
+
+    assert one.step() == "job"
+
+    assert "hermetismo" not in upkeep.waits
+
+
+def test_a_collection_that_got_current_starts_its_rounds_afresh(tmp_path):
+    """QA R-2 (mutation N6): reaching current resets the count of rounds in a row."""
+    from transcriber.map_upkeep import MAP_UPKEEP_MAX_ROUNDS
+
+    vault = a_vault(tmp_path, "udv")
+    fake = StuckMap({"udv": True})
+    clock = Clock()
+    upkeep = MapUpkeep(vault, fake, clock=clock)
+    for _ in range(MAP_UPKEEP_MAX_ROUNDS - 1):
+        assert upkeep.run_one() is True
+    fake.state["udv"] = False  # current now
+    assert upkeep.run_one() is False
+    clock.now += MAP_UPKEEP_RETRY_S
+    fake.state["udv"] = True  # behind again later
+
+    ran = [upkeep.run_one() for _ in range(MAP_UPKEEP_MAX_ROUNDS + 1)]
+
+    assert ran.count(True) == MAP_UPKEEP_MAX_ROUNDS
