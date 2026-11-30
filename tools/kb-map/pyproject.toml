@@ -8,8 +8,9 @@ dependencies = ["pyyaml>=6.0.2"]
 
 [project.optional-dependencies]
 # The converters of `kb-map convert`/`reconvert` (KBC-148): local and free, heavy (Docling
-# brings torch), so only the owner's Mac installs them: `uv sync --extra convert`.
-convert = ["docling>=2.30", "markitdown[all]>=0.1.2"]
+# brings torch): `uv sync --extra convert`, on the Mac and in the server's image (KBC-198).
+# torch and torchvision are named here only so that Linux takes them CPU-only (below).
+convert = ["docling>=2.30", "markitdown[all]>=0.1.2", "torch", "torchvision"]
 
 [project.scripts]
 kb-map = "kb_map.cli:main"
@@ -26,6 +27,16 @@ packages = ["src/kb_map"]
 
 [tool.uv]
 environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
+
+# The server has no GPU (KBC-198): Linux takes the CPU builds, never CUDA's gigabytes.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.ruff]
 line-length = 100
