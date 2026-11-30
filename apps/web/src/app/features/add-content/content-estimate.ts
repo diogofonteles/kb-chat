@@ -153,7 +153,7 @@ export class ContentEstimate {
     const money = this.money(this.store.usd(this.counts()));
     return seconds === 0
       ? money
-      : $localize`:@@estimate.totalValue:${money}:money: · cerca de ${minutesText(seconds)}:time: no Mac`;
+      : $localize`:@@estimate.totalValue:${money}:money: · cerca de ${minutesText(seconds)}:time: de processamento`;
   });
   protected readonly basis = computed(() => {
     const samples = this.kinds().reduce(

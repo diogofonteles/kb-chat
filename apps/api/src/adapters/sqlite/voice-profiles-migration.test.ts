@@ -59,9 +59,11 @@ describe('media migration 15 (KBC-071)', () => {
       `INSERT INTO jobs (id, media_id, kind, status, voice_profile_id, created_at, updated_at)
        VALUES (?, 'm1', ?, 'queued', ?, '${AT}', '${AT}')`,
     );
-    // kb-publish (KBC-099) and doc-ingest (KBC-149) have queues of their own.
+    // kb-publish (KBC-099) and doc-ingest (KBC-149) have queues of their own; link-audio
+    // (KBC-198) is a way to lease doc-ingest jobs, never a job of its own.
+    const OWN_QUEUES = ['kb-publish', 'doc-ingest', 'link-audio'];
     for (const kind of MEDIA_JOB_KINDS.filter(
-      (one) => one !== 'kb-publish' && one !== 'doc-ingest',
+      (one) => !OWN_QUEUES.includes(one),
     )) {
       const profile = kind === 'voice-profile' ? 'p1' : null;
       expect(() => insert.run(`job-${kind}`, kind, profile)).not.toThrow();

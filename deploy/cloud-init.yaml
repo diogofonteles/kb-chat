@@ -162,12 +162,14 @@ write_files:
       log "layout under /srv/kb-chat (app folders owned by uid 10001)"
       mkdir -p /srv/kb-chat/deploy/scripts /srv/kb-chat/vault /srv/kb-chat/qmd/cache /srv/kb-chat/qmd/config \
         /srv/kb-chat/qmd/incoming /srv/kb-chat/state /srv/kb-chat/claude /srv/kb-chat/codex \
-        /srv/kb-chat/media
+        /srv/kb-chat/media /srv/kb-chat/vault-worker /srv/kb-chat/qmd/work/cache /srv/kb-chat/qmd/work/config
+      # The vault is the app's: the server holds its original and the vault's worker writes it
+      # (KBC-198, ADR 0042); a rebuilt VM gets it back from the backup (runbook 11, 12).
       chown -R 10001:10001 /srv/kb-chat/qmd/cache /srv/kb-chat/qmd/config /srv/kb-chat/state /srv/kb-chat/claude \
-        /srv/kb-chat/media
+        /srv/kb-chat/media /srv/kb-chat/vault /srv/kb-chat/vault-worker /srv/kb-chat/qmd/work
       chown -R 10002:10002 /srv/kb-chat/codex
-      chmod 0700 /srv/kb-chat/state /srv/kb-chat/claude /srv/kb-chat/codex /srv/kb-chat/media
-      chown -R ubuntu:ubuntu /srv/kb-chat/vault /srv/kb-chat/qmd/incoming
+      chmod 0700 /srv/kb-chat/state /srv/kb-chat/claude /srv/kb-chat/codex /srv/kb-chat/media /srv/kb-chat/vault-worker
+      chown -R ubuntu:ubuntu /srv/kb-chat/qmd/incoming
       chown root:root /srv/kb-chat/deploy && chmod 0755 /srv/kb-chat/deploy
 
       log "host firewall, Docker, fail2ban, ssh"

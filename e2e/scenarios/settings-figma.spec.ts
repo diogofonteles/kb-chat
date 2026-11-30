@@ -486,7 +486,7 @@ test('Mídia: Transcritores, Termos, Groq, Perfis de voz', async ({
     const revoke = settings.getByRole('button', { name: `Revogar ${MAC}` });
     await expect(revoke).toBeVisible();
     await expect(
-      settings.getByText('As faixas que faltavam estão na fila para o Mac.'),
+      settings.getByText('As faixas que faltavam estão na fila de publicação.'),
     ).toBeVisible();
     await shoot(page, 'settings-transcribers', width);
     await place(settings.getByText('Pareados', { exact: true }).first(), {

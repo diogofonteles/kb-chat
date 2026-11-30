@@ -62,11 +62,11 @@ const queueText = (queue: PublicationQueue): string => {
     : waiting;
 };
 
-/** The Mac's last sync with production (KBC-100 FR-4): when, and why when it failed. */
+/** The last update of production's vault and index (KBC-100 FR-4; KBC-198: on the server). */
 const syncText = (sync: NonNullable<PublicationQueue['lastSync']>): string =>
   sync.ok
-    ? $localize`:@@publicationQueue.synced:Última sincronização com a produção: ${publicationTime(sync.finishedAt)}:time:`
-    : $localize`:@@publicationQueue.syncFailed:A sincronização com a produção falhou às ${publicationTime(sync.finishedAt)}:time:: ${sync.detail}:detail:`;
+    ? $localize`:@@publicationQueue.synced:Última atualização do acervo na busca: ${publicationTime(sync.finishedAt)}:time:`
+    : $localize`:@@publicationQueue.syncFailed:A atualização do acervo na busca falhou às ${publicationTime(sync.finishedAt)}:time:: ${sync.detail}:detail:`;
 
 const capReached = (): string =>
   $localize`:@@existingTracks.capReached:Teto mensal da mídia atingido: nada é publicado até o mês que vem.`;
@@ -74,7 +74,7 @@ const capReached = (): string =>
 /** What the live region says after publishing (UP-01). */
 const resultText = ({ queued, skipped }: PublishExistingTracksResult) =>
   queued > 0
-    ? $localize`:@@existingTracks.queued:${tracksWord(queued)}:tracks: na fila para o Mac.`
+    ? $localize`:@@existingTracks.queued:${tracksWord(queued)}:tracks: na fila de publicação.`
     : $localize`:@@existingTracks.nothingNew:Nada novo a publicar: ${tracksWord(skipped)}:tracks: já estavam no acervo ou na fila.`;
 
 /**
@@ -154,7 +154,7 @@ export class ExistingTracks {
   protected readonly busy = signal(false);
   protected readonly notice = signal('');
   /**
-   * The collections of the last request, while "na fila para o Mac" holds; the sentence
+   * The collections of the last request, while "na fila de publicação" holds; the sentence
    * goes once the counts showed them queued and then show none left (QA F-10).
    */
   private readonly waitingFor = signal<{

@@ -131,7 +131,7 @@ test('AC-16: a master publishes the tracks that already exist, sees the count an
       button.click();
     });
   await expect(section.getByRole('status')).toHaveText(
-    '2 faixas na fila para o Mac.',
+    '2 faixas na fila de publicação.',
   );
   await expect(section).toContainText(
     `${title}: 2 na fila · 0 publicadas · 0 falharam`,

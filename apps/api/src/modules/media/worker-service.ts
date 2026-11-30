@@ -16,6 +16,7 @@ import {
   type WorkerLeasedJob,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
+import type { DocLeaseScope } from '../../ports/document-uploads.js';
 import type { MediaFilesPort } from '../../ports/media-files.js';
 import type {
   LeasedJob,
@@ -43,12 +44,21 @@ export interface WorkerServiceDeps {
   readonly kb?: KbPublishQueue;
   /** Documents and links sent from the app (KBC-149, ADR 0040): no media item either. */
   readonly docs?: DocIngestJobs;
+  /**
+   * The server writes the vault (KBC-198, ADR 0042): doc-ingest leases only documents, and
+   * recordings and lists go by `link-audio` to a transcriber that downloads their sound.
+   */
+  readonly serverOwnsVault?: () => boolean;
   readonly now?: () => Date;
 }
 
 /** The doc-ingest queue as the worker protocol sees it (leased like kb-publish). */
 export interface DocIngestJobs {
-  lease(worker: string): DocIngestJob | null;
+  lease(
+    worker: string,
+    topic?: string,
+    scope?: DocLeaseScope,
+  ): DocIngestJob | null;
   isJob(jobId: string): boolean;
   heartbeat(owner: LeaseOwner): void;
   fail(
@@ -87,8 +97,13 @@ export interface KbPublishQueue {
 export const DOCUMENTS_IN_A_ROW = 5;
 const KB_PUBLISH = 'kb-publish';
 const DOC_INGEST = 'doc-ingest';
+const LINK_AUDIO = 'link-audio';
 /** The queues kept apart from `jobs` (no media item). */
-const OWN_QUEUES: readonly MediaJobKind[] = [KB_PUBLISH, DOC_INGEST];
+const OWN_QUEUES: readonly MediaJobKind[] = [
+  KB_PUBLISH,
+  DOC_INGEST,
+  LINK_AUDIO,
+];
 
 const leaseOf = (done: CompleteTranscodeRequest) => ({
   worker: done.worker,
@@ -230,9 +245,17 @@ export class WorkerService {
     request: LeaseRequest & { readonly oneAtATime?: boolean },
   ): DocIngestJob | null {
     const { docs, store } = this.deps;
-    if (!docs || !request.kinds.includes(DOC_INGEST)) return null;
+    if (!docs) return null;
     if (request.oneAtATime && store.holdsLease(request.worker)) return null;
-    return docs.lease(request.worker);
+    if (this.deps.serverOwnsVault?.() !== true)
+      return request.kinds.includes(DOC_INGEST)
+        ? docs.lease(request.worker)
+        : null;
+    const documents = request.kinds.includes(DOC_INGEST)
+      ? docs.lease(request.worker, undefined, 'documents')
+      : null;
+    if (documents || !request.kinds.includes(LINK_AUDIO)) return documents;
+    return docs.lease(request.worker, undefined, 'links');
   }
 
   /** Measuring the audio rendition on the shared disk (KBC-044 FR-1). */

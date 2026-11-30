@@ -44,6 +44,13 @@ export interface RefusedRecord {
   readonly accepted: boolean;
 }
 
+/**
+ * Which sent items a lease may take (KBC-198, ADR 0042): `documents` (files and pages, which
+ * the vault's writer converts and ingests), `links` (recordings and lists, whose sound or
+ * entries a transcriber downloads without touching the vault) or `all` (one Mac does both).
+ */
+export type DocLeaseScope = 'all' | 'documents' | 'links';
+
 /** One document or link sent from the app, from its first byte to the collection (ADR 0040). */
 export interface DocumentUploadRecord {
   readonly id: string;

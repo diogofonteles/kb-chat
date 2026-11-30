@@ -16,3 +16,8 @@ playwright-report
 .env
 **/.env
 deploy/.env
+# The Python tools' local environments and caches (KBC-198: tools/ goes into the image).
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache

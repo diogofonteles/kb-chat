@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import shutil
 import tempfile
 import time
@@ -52,7 +53,13 @@ def check_api_url(url: str) -> str:
     The token goes in every request: over plain HTTP anyone on the way could read it.
     """
     parts = urllib.parse.urlsplit(url)
-    local = parts.hostname in LOCAL_HOSTS
+    # KBC-198: the server's worker reaches the API over the containers' private network.
+    internal = {
+        host.strip()
+        for host in os.environ.get("KB_CHAT_API_INTERNAL_HOSTS", "").split(",")
+        if host.strip()
+    }
+    local = parts.hostname in LOCAL_HOSTS or parts.hostname in internal
     secure = parts.scheme == "https" or (parts.scheme == "http" and local)
     if secure and parts.hostname:
         return url.rstrip("/")
@@ -92,7 +99,9 @@ class ApiClient:
         if status != 200:
             raise ApiError(f"lease answered {status}", status)
         job = json.loads(body)
-        if job.get("kind") not in kinds:
+        # KBC-198: a recording link's job is a doc-ingest job, leased as link-audio.
+        taken = {*kinds, "doc-ingest"} if "link-audio" in kinds else set(kinds)
+        if job.get("kind") not in taken:
             raise ApiError(f"leased a job of another kind: {job.get('kind')}")
         return job
 

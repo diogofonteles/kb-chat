@@ -71,7 +71,7 @@ const FAILURE_TEXTS: Record<DocumentUploadFailure, () => string> = {
   removed: () =>
     $localize`:@@docUploads.failure.removed:Um master tirou este documento do acervo. Peça a um master para trazê-lo de volta.`,
   'gave-up': () =>
-    $localize`:@@docUploads.failure.gaveUp:O Mac tentou três vezes e desistiu. Envie de novo mais tarde.`,
+    $localize`:@@docUploads.failure.gaveUp:O processamento tentou três vezes e desistiu. Envie de novo mais tarde.`,
   'upload-abandoned': () =>
     $localize`:@@docUploads.failure.abandoned:O envio parou no meio e expirou. Envie de novo.`,
 };
@@ -99,7 +99,7 @@ export function failureTextOf({
     return $localize`:@@docUploads.failure.emptyList:Não há gravações nesta lista.`;
   if (!refused) return FAILURE_TEXTS[failure]();
   if (refused.accepted)
-    return $localize`:@@docUploads.refused.accepted:Um master o incluiu mesmo assim, mas o Mac não conseguiu colocá-lo no acervo.`;
+    return $localize`:@@docUploads.refused.accepted:Um master o incluiu mesmo assim, mas não foi possível colocá-lo no acervo.`;
   const why =
     REFUSED_TEXTS[refused.why]?.() ??
     $localize`:@@docUploads.refused.other:O kb não o reconheceu como conteúdo deste acervo.`;
@@ -154,10 +154,10 @@ export function labelOf(upload: DocumentUpload): StateLabel {
   return STATE_LABELS[state];
 }
 
-/** "No mapa" waits for the next sync to the app; the rest waits for the Mac. */
+/** "No mapa" waits for the next index update (KBC-198: on the server, minutes). */
 const WAITING_HINTS: Partial<Record<DocumentUploadState, () => string>> = {
   mapped: () =>
-    $localize`:@@docUploads.hint.mapped:Chega à busca com a próxima sincronização do acervo.`,
+    $localize`:@@docUploads.hint.mapped:Chega à busca na próxima atualização do índice, em poucos minutos.`,
   receiving: () =>
     $localize`:@@docUploads.hint.receiving:Se o envio parou, inclua o mesmo arquivo de novo: ele continua de onde estava.`,
 };

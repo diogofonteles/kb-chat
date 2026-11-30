@@ -1,6 +1,9 @@
 import type { DocIngestJob, DocIngestResultRequest } from '@kb-chat/contracts';
 import type { LeaseOwner } from '../../ports/media-store.js';
-import type { DocIngestWork } from '../document-uploads/index.js';
+import type {
+  DocIngestWork,
+  DocLeaseScope,
+} from '../document-uploads/index.js';
 import type { RemovalQueue } from './removal-queue.js';
 
 export interface VaultJobsDeps {
@@ -35,9 +38,15 @@ export class VaultJobs implements DocIngestWork {
     return removals.isHeldBy(worker) || docs.isHeldBy(worker);
   }
 
-  lease(worker: string, topic?: string): DocIngestJob | null {
+  /** Removals move files in the vault: never to a lease that only downloads links. */
+  lease(
+    worker: string,
+    topic?: string,
+    scope: DocLeaseScope = 'all',
+  ): DocIngestJob | null {
     const { docs, removals } = this.deps;
-    return removals.lease(worker, topic) ?? docs.lease(worker, topic);
+    const removal = scope === 'links' ? null : removals.lease(worker, topic);
+    return removal ?? docs.lease(worker, topic, scope);
   }
 
   heartbeat(owner: LeaseOwner): void {

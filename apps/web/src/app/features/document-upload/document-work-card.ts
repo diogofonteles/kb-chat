@@ -168,8 +168,8 @@ export class DocumentWorkCard {
     if (secondsLeft === null) return '';
     const time = aboutText(secondsLeft);
     return hasTranscription
-      ? $localize`:@@docProgress.leftAndTranscription:${time}:time: no Mac, mais a transcrição das gravações`
-      : $localize`:@@docProgress.leftText:${time}:time: no Mac`;
+      ? $localize`:@@docProgress.leftAndTranscription:${time}:time: de processamento, mais a transcrição das gravações`
+      : $localize`:@@docProgress.leftText:${time}:time: de processamento`;
   });
   protected readonly spent = computed(() => {
     const { spentUsd, capUsd } = this.summary();
@@ -195,7 +195,7 @@ export class DocumentWorkCard {
       this.locale,
       '1.2-2',
     );
-    return $localize`:@@docProgress.lowBalance:A conta da OpenRouter do kb está no fim: US$ ${left}:usd:. Sem saldo, o Mac não consegue incluir documentos.`;
+    return $localize`:@@docProgress.lowBalance:A conta da OpenRouter do kb está no fim: US$ ${left}:usd:. Sem saldo, os documentos não são incluídos.`;
   });
 
   private macOn({ busy, mac }: DocumentWork): MacLine {
@@ -207,13 +207,13 @@ export class DocumentWorkCard {
         : !busy && counts.waiting > 0
           ? $localize`:@@docProgress.mac.idle:Começa o próximo em instantes.`
           : '';
-    const pill = $localize`:@@docProgress.mac.on:Mac conectado`;
+    const pill = $localize`:@@docProgress.mac.on:Processamento ligado`;
     return { tone: 'ok', pill, text, pair: false };
   }
 
   private macOff({ mac }: DocumentWork): MacLine {
-    const pill = $localize`:@@docProgress.mac.off:Mac desligado`;
-    const wakes = $localize`:@@docProgress.mac.wakes:Ele liga sozinho quando há trabalho. Se não ligar, veja se o Mac está acordado e com internet.`;
+    const pill = $localize`:@@docProgress.mac.off:Processamento desligado`;
+    const wakes = $localize`:@@docProgress.mac.wakes:Os itens esperam até ele voltar. No servidor, um master confere o serviço do acervo; num Mac, ele liga sozinho quando há trabalho (veja se está acordado e com internet).`;
     if (mac.lastSeenAt === null)
       return { tone: 'warn', pill, text: wakes, pair: false };
     const ago = durationText(secondsSince(mac.lastSeenAt, this.at()));
@@ -222,11 +222,11 @@ export class DocumentWorkCard {
   }
 
   private macNone(): MacLine {
-    const pill = $localize`:@@docProgress.mac.none:Nenhum Mac conectado`;
+    const pill = $localize`:@@docProgress.mac.none:Nenhum processamento ligado`;
     const pair = this.isMaster();
     const text = pair
-      ? $localize`:@@docProgress.mac.noneMaster:Os itens esperam. Ligue a este app um Mac que publica no acervo.`
-      : $localize`:@@docProgress.mac.noneMember:Os itens esperam. Peça a um master para ligar o Mac a este app.`;
+      ? $localize`:@@docProgress.mac.noneMaster:Os itens esperam. Ligue a este app o processamento do acervo (o serviço do servidor ou um Mac que publica).`
+      : $localize`:@@docProgress.mac.noneMember:Os itens esperam. Peça a um master para ligar o processamento do acervo.`;
     return { tone: 'warn', pill, text, pair };
   }
 

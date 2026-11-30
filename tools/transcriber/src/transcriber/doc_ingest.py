@@ -411,10 +411,12 @@ def entries_of(listing: dict) -> list[dict]:
 
 def kb_map_or_none(vault: Path, env: dict[str, str] | None = None) -> KbMapCli | None:
     """kb-map on this Mac when uv and its project are here; else None (no doc-ingest)."""
+    # KBC-198: the server's image keeps kb-map elsewhere, as kb_publish reads it too.
+    project = Path(os.environ.get("KB_MAP_PROJECT") or KB_MAP_PROJECT)
     uv = shutil.which("uv")
-    if not uv or not (KB_MAP_PROJECT / "pyproject.toml").is_file():
+    if not uv or not (project / "pyproject.toml").is_file():
         return None
-    return KbMapCli(vault, uv=uv, env=dict(env or {}))
+    return KbMapCli(vault, project=project, uv=uv, env=dict(env or {}))
 
 
 def title_of(vault: Path, topic: str, doc_id: str) -> str:

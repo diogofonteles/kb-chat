@@ -120,7 +120,7 @@ describe('Documentos em processamento (KBC-149 FR-2)', () => {
     ).toBeTruthy();
     expect(screen.getByText('Convertendo')).toBeTruthy();
     expect(screen.getByText('No mapa')).toBeTruthy();
-    expect(screen.getByText(/próxima sincronização/)).toBeTruthy();
+    expect(screen.getByText(/próxima atualização do índice/)).toBeTruthy();
     expect(screen.getByText('Pronto')).toBeTruthy();
     expect(screen.getByText('Falhou')).toBeTruthy();
     expect(screen.getByText(/Não consegui converter/)).toBeTruthy();
@@ -389,10 +389,10 @@ describe('what is being done (KBC-184)', () => {
     expect(
       text.getByText('1 em andamento · 2 na fila · 1 falhou'),
     ).toBeTruthy();
-    expect(text.getByText('Mac conectado')).toBeTruthy();
+    expect(text.getByText('Processamento ligado')).toBeTruthy();
     expect(text.getByText('a.pdf — Convertendo, há 1 min')).toBeTruthy();
     // The last one starts in 90 s and takes 60.
-    expect(text.getByText('cerca de 3 min no Mac')).toBeTruthy();
+    expect(text.getByText('cerca de 3 min de processamento')).toBeTruthy();
     expect(text.getByText(/US\$ 0[.,]02 de US\$ 0[.,]50/)).toBeTruthy();
 
     expect(
@@ -441,7 +441,7 @@ describe('what is being done (KBC-184)', () => {
       progress: progress({ position: 1, takesSeconds: 60 }),
     });
     await renderSection([waiting], null, { work: none, master: true });
-    expect(screen.getByText('Nenhum Mac conectado')).toBeTruthy();
+    expect(screen.getByText('Nenhum processamento ligado')).toBeTruthy();
     expect(
       screen
         .getByRole('link', { name: 'Abrir Transcritores' })
@@ -467,7 +467,7 @@ describe('what is being done (KBC-184)', () => {
       waiting: 1,
     });
     await renderSection([upload({})], null, { work: off });
-    expect(screen.getByText('Mac desligado')).toBeTruthy();
+    expect(screen.getByText('Processamento desligado')).toBeTruthy();
     expect(screen.getByText(/Visto há 2 h\..*liga sozinho/)).toBeTruthy();
   });
 
@@ -481,7 +481,7 @@ describe('what is being done (KBC-184)', () => {
       .expectOne(URL)
       .flush({ items: [upload({ state: 'ready' })], work: aWork() });
     await fixture.whenStable();
-    expect(screen.queryByText(/Mac conectado/)).toBeNull();
+    expect(screen.queryByText(/Processamento ligado/)).toBeNull();
     expect(screen.getByText('1 de 1 pronto')).toBeTruthy();
   });
 
@@ -670,7 +670,7 @@ describe('what kb refused (KBC-009)', () => {
     );
   });
 
-  it("accepted and not done by the Mac, it says so, with the Mac's words", async () => {
+  it("accepted and not done, it says so, with the worker's words", async () => {
     const one = {
       ...refused({ accepted: true }),
       failure: 'gave-up' as const,
@@ -680,7 +680,9 @@ describe('what kb refused (KBC-009)', () => {
       master: true,
     });
     expect(screen.getByText('Falhou')).toBeTruthy();
-    expect(screen.getByText(/incluiu mesmo assim, mas o Mac/)).toBeTruthy();
+    expect(
+      screen.getByText(/incluiu mesmo assim, mas não foi possível/),
+    ).toBeTruthy();
     expect(screen.getByText('kb review: no item waits')).toBeTruthy();
     expect(screen.queryByText(/até você decidir/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ver o que foi lido' }));

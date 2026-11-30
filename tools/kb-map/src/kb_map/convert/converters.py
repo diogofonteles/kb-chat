@@ -135,26 +135,39 @@ class DoclingConverter:
         return Conversion(self.markdown_of(source.path), self.name, self.version())
 
 
-# What MarkItDown does not read and the Mac's own `textutil` turns into Word.
+# What MarkItDown does not read: the Mac's own `textutil`, or LibreOffice on the server
+# (KBC-198, ADR 0042), turns it into Word first.
 TEXTUTIL_EXTENSIONS = frozenset({".doc", ".odt", ".rtf"})
 TEXTUTIL_TIMEOUT_S = 120
 
 
-def as_docx(path: Path, folder: Path) -> Path:
-    """An old Word, OpenDocument or RTF file as .docx, with macOS's `textutil`."""
+def _office_command(path: Path, folder: Path) -> tuple[list[str], Path, str]:
+    """The converter here: textutil (macOS) first, else LibreOffice without a screen."""
+    source = str(path.resolve())
     binary = shutil.which("textutil")
-    if binary is None:
-        raise ConverterMissing("textutil (macOS) is needed for .doc, .odt and .rtf")
-    target = folder / "document.docx"
-    command = [binary, "-convert", "docx", "-output", str(target), str(path.resolve())]
+    if binary is not None:
+        target = folder / "document.docx"
+        return [binary, "-convert", "docx", "-output", str(target), source], target, "textutil"
+    office = shutil.which("soffice") or shutil.which("libreoffice")
+    if office is None:
+        raise ConverterMissing("textutil (macOS) or LibreOffice is needed for .doc, .odt and .rtf")
+    # Its own profile in the folder: never the user's, and two runs never share one.
+    profile = f"-env:UserInstallation={(folder / 'office-profile').resolve().as_uri()}"
+    command = [office, profile, "--headless", "--convert-to", "docx", "--outdir", str(folder)]
+    return [*command, source], folder / f"{path.stem}.docx", "libreoffice"
+
+
+def as_docx(path: Path, folder: Path) -> Path:
+    """An old Word, OpenDocument or RTF file as .docx."""
+    command, target, name = _office_command(path, folder)
     try:
         done = subprocess.run(
             command, capture_output=True, text=True, timeout=TEXTUTIL_TIMEOUT_S, check=False
         )
     except subprocess.TimeoutExpired as err:
-        raise ConversionFailed("textutil took too long") from err
+        raise ConversionFailed(f"{name} took too long") from err
     if done.returncode != 0 or not target.is_file():
-        raise ConversionFailed(f"textutil: {(done.stderr or done.stdout).strip()[:500]}")
+        raise ConversionFailed(f"{name}: {(done.stderr or done.stdout).strip()[:500]}")
     return target
 
 

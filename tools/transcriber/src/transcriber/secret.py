@@ -94,6 +94,12 @@ class CachedToken:
 
 
 def load_token() -> str:
-    """KB_CHAT_TRANSCRIBER_TOKEN_FILE when set, else the Keychain."""
+    """KB_CHAT_TRANSCRIBER_TOKEN (the server's own worker, KBC-198, set by its container),
+    else KB_CHAT_TRANSCRIBER_TOKEN_FILE, else the Keychain."""
+    given = os.environ.get("KB_CHAT_TRANSCRIBER_TOKEN", "").strip()
+    if given:
+        if len(given) < 32:
+            raise TokenError("KB_CHAT_TRANSCRIBER_TOKEN é curto demais para um token")
+        return given
     file = os.environ.get("KB_CHAT_TRANSCRIBER_TOKEN_FILE")
     return read_token_file(Path(file).expanduser()) if file else read_keychain()

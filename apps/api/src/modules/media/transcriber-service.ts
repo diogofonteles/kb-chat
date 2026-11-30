@@ -38,6 +38,11 @@ export interface TranscriberServiceDeps {
   readonly tokenKey: Buffer;
   /** The VM media worker's token (KB_CHAT_MEDIA_WORKER_TOKEN): conversions only. */
   readonly vmToken: string;
+  /**
+   * The vault's writer on the server (KBC-198, KB_CHAT_VAULT_WORKER_TOKEN): when set, it is
+   * the only transcriber that publishes into the vault (ADR 0042).
+   */
+  readonly serverToken?: string;
   readonly now?: () => Date;
 }
 
@@ -53,6 +58,14 @@ const VM_WORKER: WorkerIdentity = {
   kinds: ['transcode', 'silences', 'waveform', 'cut', 'transcribe'],
 };
 const TOKEN_PREFIX = 'nat_';
+/**
+ * The server's own transcriber (KBC-198): a fixed id, so a new token replaces the old one; a
+ * UUID like any transcriber's (the screen's contract, QA-1).
+ */
+export const SERVER_TRANSCRIBER_ID = '5e7e0000-0000-4000-8000-000000000198';
+const SERVER_NAMES = ['Servidor', 'Servidor (acervo)'] as const;
+const SERVER_KINDS: readonly MediaJobKind[] = ['kb-publish'];
+const PUBLISHES = 'kb-publish';
 /** At most one "seen" write per transcriber in this window. */
 const TOUCH_EVERY_MS = 10_000;
 
@@ -72,6 +85,46 @@ export class TranscriberService {
 
   constructor(private readonly deps: TranscriberServiceDeps) {
     this.now = deps.now ?? (() => new Date());
+  }
+
+  /** Whether the server writes the vault (KBC-198): then only it publishes. */
+  get serverOwnsVault(): boolean {
+    return (this.deps.serverToken ?? '').length > 0;
+  }
+
+  /**
+   * At start (KBC-198): the server's transcriber is saved with the token of the environment,
+   * and no other may publish any more: the vault on the server is the original (ADR 0042).
+   */
+  ensureServer(): Transcriber | null {
+    const token = this.deps.serverToken ?? '';
+    if (token.length === 0) {
+      // Going back (runbook 7d): without the token the server publishes no more, and a master
+      // marks a Mac "Publica no acervo" again.
+      this.deps.store.revoke({ id: SERVER_TRANSCRIBER_ID, now: this.now() });
+      return null;
+    }
+    const others = this.deps.store
+      .list()
+      .filter((one) => one.id !== SERVER_TRANSCRIBER_ID);
+    for (const other of others.filter((one) => one.kinds.includes(PUBLISHES)))
+      this.deps.store.setKinds({
+        id: other.id,
+        kinds: other.kinds.filter((kind) => kind !== PUBLISHES),
+      });
+    const name =
+      SERVER_NAMES.find(
+        (candidate) => !others.some((one) => sameName(one.name, candidate)),
+      ) ?? `Servidor ${SERVER_TRANSCRIBER_ID.slice(-4)}`;
+    const record = this.deps.store.ensure({
+      id: SERVER_TRANSCRIBER_ID,
+      name,
+      kinds: SERVER_KINDS,
+      tokenHash: this.hashOf(token),
+      createdBy: 'server',
+      now: this.now(),
+    });
+    return this.toTranscriber(record);
   }
 
   pair(input: { name: string; pairedBy: string }): PairedTranscriber {
@@ -104,12 +157,20 @@ export class TranscriberService {
    * its calls get 404, the lease expires and the job goes back to the queue.
    */
   setKinds(id: string, kinds: readonly MediaJobKind[]): Transcriber {
+    this.assertNotServers(id);
+    if (this.serverOwnsVault && kinds.includes(PUBLISHES))
+      throw new AppError(
+        'MEDIA_CONFLICT',
+        'The server publishes into the vault: no other transcriber may',
+        { details: { field: 'kinds' } },
+      );
     const record = this.deps.store.setKinds({ id, kinds: unique(kinds) });
     if (!record) throw new AppError('NOT_FOUND', 'Unknown transcriber');
     return this.toTranscriber(record);
   }
 
   revoke(id: string): void {
+    this.assertNotServers(id);
     if (!this.deps.store.revoke({ id, now: this.now() }))
       throw new AppError('NOT_FOUND', 'Unknown transcriber');
   }
@@ -118,11 +179,13 @@ export class TranscriberService {
   identify(token: string): WorkerIdentity | null {
     if (token.length === 0) return null;
     if (isSame(token, this.deps.vmToken)) return VM_WORKER;
-    if (!token.startsWith(TOKEN_PREFIX)) return null;
+    const server = this.deps.serverToken ?? '';
+    if (!token.startsWith(TOKEN_PREFIX) && !(server && isSame(token, server)))
+      return null;
     const record = this.deps.store.byTokenHash(this.hashOf(token));
     if (!record) return null;
     this.seen(record.id);
-    return { leaseName: leaseNameOf(record.id), kinds: record.kinds };
+    return { leaseName: leaseNameOf(record.id), kinds: this.kindsOf(record) };
   }
 
   /**
@@ -159,6 +222,27 @@ export class TranscriberService {
     if (now.getTime() - (this.lastTouch.get(id) ?? 0) < TOUCH_EVERY_MS) return;
     this.lastTouch.set(id, now.getTime());
     this.deps.store.touch({ id, now });
+  }
+
+  /**
+   * KBC-198 (ADR 0042): with the server writing the vault, a transcriber that transcribes also
+   * downloads the sound of recording links for it, which the video sites refuse to the server.
+   */
+  private kindsOf(record: TranscriberRecord): readonly MediaJobKind[] {
+    const links =
+      this.serverOwnsVault &&
+      record.id !== SERVER_TRANSCRIBER_ID &&
+      record.kinds.includes('transcribe');
+    return links ? [...record.kinds, 'link-audio'] : record.kinds;
+  }
+
+  /** The server's transcriber comes from the environment: the screen changes nothing of it. */
+  private assertNotServers(id: string): void {
+    if (this.serverOwnsVault && id === SERVER_TRANSCRIBER_ID)
+      throw new AppError(
+        'MEDIA_CONFLICT',
+        "The server's transcriber is set by its environment",
+      );
   }
 
   private hashOf(token: string): string {

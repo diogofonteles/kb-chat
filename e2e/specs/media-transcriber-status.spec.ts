@@ -193,7 +193,7 @@ test('AC-9: a master sees the transcriptions that are not documents yet, publish
       button.click();
     });
   await expect(notice.getByRole('status')).toContainText('Publicação pedida');
-  await expect(notice).toContainText('2 transcrições na fila para o Mac.');
+  await expect(notice).toContainText('2 transcrições na fila de publicação.');
   expect(posts).toHaveLength(1);
   await shot(page, 'pending-queued');
 
@@ -404,7 +404,7 @@ test('KBC-117: a Mac without the kb AI key says so in its details', async ({
     });
     await expect(details).toContainText('Não consegue agora');
     await expect(details).toContainText(
-      'no acervo: falta a chave da IA do kb neste Mac',
+      'no acervo: falta a chave da IA do kb. No Mac',
     );
     await expect(details).toContainText('transcriber keys set');
     expect(await seriousViolations(page)).toEqual([]);
