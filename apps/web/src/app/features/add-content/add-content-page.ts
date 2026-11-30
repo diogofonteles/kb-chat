@@ -51,7 +51,7 @@ import {
   isImage,
   kindOf,
   pickedOf,
-  sortFile,
+  sortPicked,
   type ChosenFile,
   type FileKind,
   type FileRole,
@@ -493,11 +493,11 @@ export class AddContentPage {
     const known = new Set(this.files().map(identityOf));
     const added = picked
       .filter((one) => !known.has(identityOf(one)))
-      .map(({ file, path }) => ({
-        ...sortFile(file, path),
+      .map((one) => ({
+        ...sortPicked(one),
         key: ++this.lastFile,
-        file,
-        path,
+        file: one.file,
+        path: one.path,
       }));
     this.files.update((all) => [...all, ...added]);
   }

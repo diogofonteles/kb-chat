@@ -1,4 +1,10 @@
-import { kindOf, droppedFiles, pickedOf, sortFile } from './content-files.js';
+import {
+  kindOf,
+  droppedFiles,
+  pickedOf,
+  sortFile,
+  sortPicked,
+} from './content-files.js';
 
 const file = (name: string, size = 1) => new File(['x'.repeat(size)], name);
 
@@ -101,18 +107,39 @@ describe('reading a folder', () => {
     expect(found.map((one) => one.path)).toContain('solto.pdf');
   });
 
-  it('a folder that cannot be read fails whole, never in part', async () => {
+  it('a file or folder that cannot be read is listed with why, and the rest goes', async () => {
     const broken = {
       isFile: false,
-      name: 'Pasta',
+      name: 'Trancada',
       createReader: () => ({
         readEntries: (_: unknown, failed: (err: Error) => void) =>
           failed(new Error('denied')),
       }),
     } as unknown as FileSystemEntry;
-    await expect(
-      droppedFiles(dropOf([entryOf('a.pdf'), broken])),
-    ).rejects.toThrow('denied');
+    const gone = {
+      isFile: true,
+      name: 'sumiu.pdf',
+      file: (_: unknown, failed: (err: Error) => void) =>
+        failed(new Error('not found')),
+    } as unknown as FileSystemEntry;
+    const found = await droppedFiles(
+      dropOf([folder('Pasta', [[entryOf('a.pdf'), gone, broken]])]),
+    );
+    expect(found.map((one) => [one.path, one.unreadable ?? false])).toEqual([
+      ['Pasta/a.pdf', false],
+      ['Pasta/sumiu.pdf', true],
+      ['Pasta/Trancada/', true],
+    ]);
+    const sorted = found.map((one) => sortPicked(one));
+    expect(sorted[0]).toEqual({ role: 'document', problem: '' });
+    expect(sorted[1]).toEqual({
+      role: 'refused',
+      problem: 'Não foi possível ler este arquivo.',
+    });
+    expect(sorted[2]).toEqual({
+      role: 'refused',
+      problem: 'Não foi possível ler esta pasta.',
+    });
   });
 
   it('a browser without entries gives the dropped files', async () => {
