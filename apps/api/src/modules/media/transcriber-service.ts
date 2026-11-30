@@ -177,7 +177,7 @@ export class TranscriberService {
     const record = this.deps.store.byTokenHash(this.hashOf(token));
     if (!record) return null;
     this.seen(record.id);
-    return { leaseName: leaseNameOf(record.id), kinds: record.kinds };
+    return { leaseName: leaseNameOf(record.id), kinds: this.kindsOf(record) };
   }
 
   /**
@@ -214,6 +214,18 @@ export class TranscriberService {
     if (now.getTime() - (this.lastTouch.get(id) ?? 0) < TOUCH_EVERY_MS) return;
     this.lastTouch.set(id, now.getTime());
     this.deps.store.touch({ id, now });
+  }
+
+  /**
+   * KBC-198 (ADR 0042): with the server writing the vault, a transcriber that transcribes also
+   * downloads the sound of recording links for it, which the video sites refuse to the server.
+   */
+  private kindsOf(record: TranscriberRecord): readonly MediaJobKind[] {
+    const links =
+      this.serverOwnsVault &&
+      record.id !== SERVER_TRANSCRIBER_ID &&
+      record.kinds.includes('transcribe');
+    return links ? [...record.kinds, 'link-audio'] : record.kinds;
   }
 
   /** The server's transcriber comes from the environment: the screen changes nothing of it. */

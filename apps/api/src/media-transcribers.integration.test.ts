@@ -148,7 +148,9 @@ describe('The server writes the vault (KBC-198, ADR 0042)', () => {
     });
     const server = serverOf();
     server.ensureServer();
-    expect(server.identify(token)?.kinds).toEqual(['transcribe']);
+    // It downloads recording links for the server instead (AC-3).
+    expect(server.identify(token)?.kinds).toEqual(['transcribe', 'link-audio']);
+    expect(service.identify(token)?.kinds).toEqual(['transcribe']);
     expect(() => server.setKinds(transcriber.id, ['kb-publish'])).toThrow(
       expect.objectContaining({ code: 'MEDIA_CONFLICT' }),
     );

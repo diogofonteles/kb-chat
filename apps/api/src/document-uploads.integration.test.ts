@@ -916,3 +916,63 @@ describe('Levels (ADR 0036 §5)', () => {
 });
 
 export type { Media };
+
+describe('The server writes the vault (KBC-198, ADR 0042)', () => {
+  const SERVER_TOKEN = 'the-vault-worker-token-of-32-chars-or-more';
+
+  async function serverWorld() {
+    const vault = await vaultWithUdv();
+    const media = await startMedia({
+      vault,
+      env: { KB_CHAT_VAULT_WORKER_TOKEN: SERVER_TOKEN },
+    });
+    const ana = await member(media, {
+      email: 'ana@example.com',
+      topics: ['hermetismo'],
+      features: ['search', 'media', 'media-upload'],
+    });
+    return { media, ana };
+  }
+
+  it('AC-2, AC-3: the server takes the document, a Mac the recording link, and no Mac publishes', async () => {
+    const { media, ana } = await serverWorld();
+    const upload = await sentFile(media, ana);
+    const link = created(
+      (
+        await ana.call('POST', DOCUMENTS, {
+          kind: 'url',
+          url: 'https://www.youtube.com/watch?v=abc123',
+        })
+      ).body,
+    );
+    // No Mac may be marked "Publica no acervo" any more (409), and none leases documents.
+    const mac = await publisherMac(media, ['transcribe']);
+    const marked = await media.owner(
+      'PATCH',
+      `/api/v1/media/transcribers/${mac.transcriber.id}`,
+      { kinds: ['transcribe', 'kb-publish'] },
+    );
+    expect(marked.statusCode).toBe(409);
+    expect((await leaseAs(media, mac.token, ['doc-ingest'])).statusCode).toBe(
+      403,
+    );
+    const asLink = await leaseAs(media, mac.token, ['link-audio']);
+    expect(asLink.statusCode, asLink.body).toBe(200);
+    const linkJob = asLink.json<{ id: string; kind: string }>();
+    expect(linkJob).toMatchObject({ id: link.id, kind: 'doc-ingest' });
+    // Its routes are open to the Mac that holds it.
+    const state = await docState(media, {
+      token: mac.token,
+      job: asLink.json(),
+      state: 'converting',
+    });
+    expect(state.statusCode, state.body).toBe(204);
+
+    const server = await leaseDoc(media, SERVER_TOKEN);
+    expect(server.id).toBe(upload.id);
+    expect(server.source.kind).toBe('file');
+    expect(
+      (await leaseAs(media, SERVER_TOKEN, ['transcribe'])).statusCode,
+    ).toBe(403);
+  });
+});

@@ -178,10 +178,7 @@ function assertJobKind(
 function mayLease(identity: WorkerIdentity, kind: MediaJobKind): boolean {
   if (identity.kinds.includes(kind)) return true;
   if (identity.leaseName === null) return false;
-  if (kind === 'doc-ingest') return identity.kinds.includes('kb-publish');
-  // KBC-198: a transcriber downloads a recording link's sound for the server, which the
-  // video sites refuse (ADR 0042); the transcription that follows is its work anyway.
-  return kind === 'link-audio' && identity.kinds.includes('transcribe');
+  return kind === 'doc-ingest' && identity.kinds.includes('kb-publish');
 }
 
 /** A sent item's job: the vault's writer works it, or a transcriber its link (KBC-198). */
