@@ -87,6 +87,10 @@ class ClaudeCliProvider:
             text=str(answer.get("result", "")),
             usd=float(answer.get("total_cost_usd") or 0.0),
             model=self.model or "claude",
+            # Past its output limit `claude -p` goes on in more turns and answers only the
+            # last piece (stop_reason still "end_turn"). No tool is allowed, so a second turn
+            # means the answer was cut: the dossier then splits its node (KBC-197).
+            truncated=int(answer.get("num_turns") or 1) > 1,
         )
 
 
