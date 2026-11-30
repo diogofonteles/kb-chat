@@ -4,7 +4,7 @@
 # here goes back. Run on the Mac:
 #   deploy/scripts/pull-vault.sh --host nova-alexandria --dry-run
 #   deploy/scripts/pull-vault.sh --host nova-alexandria [--vault <dir>] [--delete]
-# --delete also removes here what is no longer on the server (never the Mac's _* folders).
+# --delete also removes here what is no longer on the server (never this Mac's own _* files).
 # The VM's files are the app's (uid 10001) and some are its only: read there with sudo.
 set -euo pipefail
 
@@ -33,7 +33,8 @@ mkdir -p "$VAULT"
 RSYNC=(rsync -a --human-readable --itemize-changes --partial --rsync-path="sudo rsync")
 # Never the server's marker nor anything of this Mac's own (_models, the transcriber's lock).
 RSYNC+=(--exclude='/.*' --exclude='/_models/')
-[ "$DELETE" -eq 1 ] && RSYNC+=(--delete --exclude='/_*/')
+# --delete never touches this Mac's own top-level _* folders (protected, still received).
+[ "$DELETE" -eq 1 ] && RSYNC+=(--delete --filter='P /_*/')
 [ "$DRY_RUN" -eq 1 ] && RSYNC+=(--dry-run)
 "${RSYNC[@]}" "$HOST:$REMOTE_ROOT/vault/" "$VAULT/"
 if [ "$DRY_RUN" -eq 1 ]; then echo "pull-vault: dry run, nothing copied"; fi

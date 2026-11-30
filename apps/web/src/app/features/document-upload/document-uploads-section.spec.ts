@@ -389,10 +389,10 @@ describe('what is being done (KBC-184)', () => {
     expect(
       text.getByText('1 em andamento · 2 na fila · 1 falhou'),
     ).toBeTruthy();
-    expect(text.getByText('Mac conectado')).toBeTruthy();
+    expect(text.getByText('Processamento ligado')).toBeTruthy();
     expect(text.getByText('a.pdf — Convertendo, há 1 min')).toBeTruthy();
     // The last one starts in 90 s and takes 60.
-    expect(text.getByText('cerca de 3 min no Mac')).toBeTruthy();
+    expect(text.getByText('cerca de 3 min de processamento')).toBeTruthy();
     expect(text.getByText(/US\$ 0[.,]02 de US\$ 0[.,]50/)).toBeTruthy();
 
     expect(
@@ -441,7 +441,7 @@ describe('what is being done (KBC-184)', () => {
       progress: progress({ position: 1, takesSeconds: 60 }),
     });
     await renderSection([waiting], null, { work: none, master: true });
-    expect(screen.getByText('Nenhum Mac conectado')).toBeTruthy();
+    expect(screen.getByText('Nenhum processamento ligado')).toBeTruthy();
     expect(
       screen
         .getByRole('link', { name: 'Abrir Transcritores' })
@@ -467,7 +467,7 @@ describe('what is being done (KBC-184)', () => {
       waiting: 1,
     });
     await renderSection([upload({})], null, { work: off });
-    expect(screen.getByText('Mac desligado')).toBeTruthy();
+    expect(screen.getByText('Processamento desligado')).toBeTruthy();
     expect(screen.getByText(/Visto há 2 h\..*liga sozinho/)).toBeTruthy();
   });
 
@@ -481,7 +481,7 @@ describe('what is being done (KBC-184)', () => {
       .expectOne(URL)
       .flush({ items: [upload({ state: 'ready' })], work: aWork() });
     await fixture.whenStable();
-    expect(screen.queryByText(/Mac conectado/)).toBeNull();
+    expect(screen.queryByText(/Processamento ligado/)).toBeNull();
     expect(screen.getByText('1 de 1 pronto')).toBeTruthy();
   });
 

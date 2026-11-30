@@ -934,6 +934,23 @@ describe('The server writes the vault (KBC-198, ADR 0042)', () => {
     return { media, ana };
   }
 
+  it('AC-1: the screen lists the server transcriber and cannot change nor revoke it (QA-1)', async () => {
+    const { media } = await serverWorld();
+    const listed = await media.owner('GET', '/api/v1/media/transcribers');
+    expect(listed.statusCode, listed.body).toBe(200);
+    const server = (
+      listed.json() as {
+        items: { id: string; name: string; kinds: string[] }[];
+      }
+    ).items.find((one) => one.name === 'Servidor');
+    expect(server?.kinds).toEqual(['kb-publish']);
+    const url = `/api/v1/media/transcribers/${server?.id ?? ''}`;
+    expect(
+      (await media.owner('PATCH', url, { kinds: ['transcribe'] })).statusCode,
+    ).toBe(409);
+    expect((await media.owner('DELETE', url)).statusCode).toBe(409);
+  });
+
   it('AC-2, AC-3: the server takes the document, a Mac the recording link, and no Mac publishes', async () => {
     const { media, ana } = await serverWorld();
     const upload = await sentFile(media, ana);

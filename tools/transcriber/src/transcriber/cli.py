@@ -269,6 +269,10 @@ def serve_vault(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    # Work files go to the volume (TMPDIR): kb, qmd, LibreOffice and uv need it to exist.
+    work = os.environ.get("TMPDIR")
+    if work:
+        Path(work).mkdir(parents=True, exist_ok=True)
     name = (os.environ.get("KB_CHAT_TRANSCRIBER_NAME") or "servidor")[:100]
     try:
         api = ApiClient(api_url, CachedToken(load_token), name)

@@ -64,9 +64,7 @@ def test_ac5_the_server_asks_only_to_publish_never_to_transcribe(fake_api, vault
     assert asked["kinds"] == ["kb-publish"]
 
 
-def test_ac5_with_the_vault_busy_the_server_asks_nothing_and_does_not_call_the_api(
-    fake_api, vault
-):
+def test_ac5_with_the_vault_busy_the_server_asks_nothing_and_does_not_call_the_api(fake_api, vault):
     fake_api.jobs.clear()
     one = server(fake_api, vault)
     assert one.publisher is not None
@@ -182,9 +180,7 @@ def folders(tmp_path: Path) -> dict[str, Path]:
 
 
 def installer(folders: dict[str, Path], api: Api, clock) -> IndexInstaller:
-    return IndexInstaller(
-        **folders, ack_wait_s=3, ack_poll_s=1, clock=clock, sleep=api.sleep
-    )
+    return IndexInstaller(**folders, ack_wait_s=3, ack_poll_s=1, clock=clock, sleep=api.sleep)
 
 
 def ticking():
@@ -261,7 +257,7 @@ def test_a_publication_is_handed_to_the_api_at_the_next_idle_turn(tmp_path, vaul
         environ={"HOME": str(tmp_path / "home")},
     )
     ran: list[str] = []
-    install.installer = lambda _command=None: (ran.append("install") or (0, "installed"))
+    install.installer = lambda _command=None: ran.append("install") or (0, "installed")
     install.pending = False
     assert install.run_if_due() is None
     install.mark_pending()
@@ -269,3 +265,15 @@ def test_a_publication_is_handed_to_the_api_at_the_next_idle_turn(tmp_path, vaul
     assert ran == ["install"]
     assert report is not None and report["ok"] is True
     assert install.pending is False
+
+
+def test_serve_vault_makes_its_work_folder_before_anything(monkeypatch, tmp_path):
+    """Review round 1: kb, qmd, LibreOffice and uv fail on a TMPDIR that is not there."""
+    work = tmp_path / "worker" / "tmp"
+    monkeypatch.setenv("KB_CHAT_API_URL", "https://example.org")
+    monkeypatch.setenv("KB_CHAT_VAULT", str(tmp_path / "vault"))
+    monkeypatch.setenv("KB_CHAT_LIVE_INDEX", str(tmp_path / "live"))
+    monkeypatch.setenv("TMPDIR", str(work))
+    monkeypatch.setenv("KB_CHAT_TRANSCRIBER_TOKEN", "short")
+    assert cli.serve_vault(argparse.Namespace(poll=None)) == 2
+    assert work.is_dir()

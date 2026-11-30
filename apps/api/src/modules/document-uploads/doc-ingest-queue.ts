@@ -10,6 +10,7 @@ import type {
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type {
+  DocLeaseScope,
   DocumentUploadFilesPort,
   DocumentUploadRecord,
 } from '../../ports/document-uploads.js';
@@ -57,12 +58,7 @@ export interface DocIngestQueueDeps {
   readonly now?: () => Date;
 }
 
-/**
- * Which sent items a lease may take (KBC-198, ADR 0042): `documents` (files and pages, which
- * the vault's writer converts and ingests), `links` (recordings and lists, whose sound or
- * entries a transcriber downloads without touching the vault) or `all` (one Mac does both).
- */
-export type DocLeaseScope = 'all' | 'documents' | 'links';
+export type { DocLeaseScope } from '../../ports/document-uploads.js';
 
 const LINK_KINDS: ReadonlySet<DocumentUploadRecord['kind']> = new Set([
   'recording',

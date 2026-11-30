@@ -152,7 +152,7 @@ def _office_command(path: Path, folder: Path) -> tuple[list[str], Path, str]:
     if office is None:
         raise ConverterMissing("textutil (macOS) or LibreOffice is needed for .doc, .odt and .rtf")
     # Its own profile in the folder: never the user's, and two runs never share one.
-    profile = f"-env:UserInstallation=file://{(folder / 'office-profile').resolve()}"
+    profile = f"-env:UserInstallation={(folder / 'office-profile').resolve().as_uri()}"
     command = [office, profile, "--headless", "--convert-to", "docx", "--outdir", str(folder)]
     return [*command, source], folder / f"{path.stem}.docx", "libreoffice"
 

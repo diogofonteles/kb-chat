@@ -28,7 +28,9 @@ sent=()
 for name in "${NAMES[@]}"; do
   value="$(security find-generic-password -s "$SERVICE" -a "$name" -w 2>/dev/null || true)"
   [ -n "$value" ] || continue
-  lines+="KB_WORKER_${name}=${value}"$'\n'
+  # Single quotes: compose reads the value as it is (a `$` is never expanded).
+  case "$value" in *"'"* | *$'\n'*) die "$name in the Keychain has a quote or a line break; fix it there first" ;; esac
+  lines+="KB_WORKER_${name}='${value}'"$'\n'
   sent+=("$name")
 done
 [ "${#sent[@]}" -gt 0 ] || die "no kb key in this Mac's Keychain ($SERVICE): transcriber keys set"
@@ -39,7 +41,7 @@ while IFS= read -r line; do
   [ -n "$line" ] || continue
   name="${line%%=*}"
   case "$name" in KB_WORKER_*) ;; *) exit 3 ;; esac
-  grep -v "^$name=" "$f" >"$f.next" || true
+  { grep -v "^$name=" "$f" || [ $? -eq 1 ]; } >"$f.next"
   printf "%s\n" "$line" >>"$f.next"
   chmod 0600 "$f.next"
   mv -f "$f.next" "$f"

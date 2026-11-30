@@ -36,7 +36,8 @@ const STATES: Record<
   { readonly text: () => string; readonly tone: Tone }
 > = {
   removing: {
-    text: () => $localize`:@@removed.removing:Fora; o Mac ainda move o arquivo`,
+    text: () =>
+      $localize`:@@removed.removing:Fora; o arquivo ainda está sendo movido`,
     tone: 'info',
   },
   removed: {
@@ -44,7 +45,8 @@ const STATES: Record<
     tone: 'muted',
   },
   restoring: {
-    text: () => $localize`:@@removed.restoring:Voltando; espera o Mac`,
+    text: () =>
+      $localize`:@@removed.restoring:Voltando; espera o processamento`,
     tone: 'info',
   },
 };
@@ -53,12 +55,12 @@ const STATES: Record<
 const FAILED = {
   removed: {
     text: () =>
-      $localize`:@@removed.failedOut:Fora do app; o Mac não moveu o arquivo`,
+      $localize`:@@removed.failedOut:Fora do app; o arquivo não foi movido`,
     tone: 'err',
   },
   present: {
     text: () =>
-      $localize`:@@removed.failedBack:O Mac não conseguiu trazer de volta`,
+      $localize`:@@removed.failedBack:Não foi possível trazer de volta`,
     tone: 'err',
   },
 } as const;

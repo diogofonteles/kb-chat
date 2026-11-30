@@ -200,6 +200,8 @@ services:
     restart: unless-stopped
     init: false # tini is the image's entrypoint
     command: ['/opt/transcriber/bin/transcriber', 'serve-vault']
+    # A stop waits for the job in hand and for the API's answer to an index swap (60 s).
+    stop_grace_period: 90s
     environment:
       KB_CHAT_API_URL: http://api:3000
       KB_CHAT_API_INTERNAL_HOSTS: api

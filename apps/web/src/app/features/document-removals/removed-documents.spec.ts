@@ -59,7 +59,7 @@ describe('RemovedDocuments (KBC-187)', () => {
       .expectOne(URL)
       .flush({ items: [removal({ state: 'restoring', asked: 'present' })] });
     await fixture.whenStable();
-    expect(screen.getByText('Voltando; espera o Mac')).toBeTruthy();
+    expect(screen.getByText('Voltando; espera o processamento')).toBeTruthy();
     expect(
       screen.queryByRole('button', { name: 'Trazer de volta O Livro' }),
     ).toBeNull();
@@ -76,10 +76,12 @@ describe('RemovedDocuments (KBC-187)', () => {
         detail: 'kb review: no',
       }),
     ]);
-    expect(screen.getByText('Fora; o Mac ainda move o arquivo')).toBeTruthy();
+    expect(
+      screen.getByText('Fora; o arquivo ainda está sendo movido'),
+    ).toBeTruthy();
     expect(screen.getByText('kb review: no')).toBeTruthy();
     expect(
-      screen.getByText('Fora do app; o Mac não moveu o arquivo'),
+      screen.getByText('Fora do app; o arquivo não foi movido'),
     ).toBeTruthy();
     // It failed on the way out: it may be asked again, or given up.
     for (const name of ['Tentar de novo Outro', 'Trazer de volta Outro'])
@@ -90,9 +92,7 @@ describe('RemovedDocuments (KBC-187)', () => {
     await shown([
       removal({ state: 'failed', asked: 'present', detail: 'kb: no' }),
     ]);
-    expect(
-      screen.getByText('O Mac não conseguiu trazer de volta'),
-    ).toBeTruthy();
+    expect(screen.getByText('Não foi possível trazer de volta')).toBeTruthy();
     expect(
       screen.queryByRole('button', { name: 'Trazer de volta O Livro' }),
     ).toBeNull();

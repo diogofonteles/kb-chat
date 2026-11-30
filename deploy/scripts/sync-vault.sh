@@ -17,6 +17,10 @@
 #                      the server keeps them from now on), kb's work folders (_extract,
 #                      _convert, _duplicates, _tools) go too, and then the VM is made the
 #                      vault's original (server-owns-vault.sh): no sync is accepted after it.
+#                      It holds this vault's publication lock throughout (nothing published
+#                      here is left behind), refuses while a map is being written, and at the
+#                      end this Mac's transcriber profiles that synced to that host stop
+#                      publishing and syncing (their sync_host and vault_path go).
 # Refused, with nothing sent, once the VM holds the original (vault/.server-owns-vault).
 # The collection map (ADR 0039, KBC-141 FR-3): every topic (and sub-topic) with a map/ folder runs
 # `kb-map check` first; when it fails, the paths kb-map owns in that topic (`kb-map paths`) are
@@ -82,6 +86,21 @@ case "$owns" in
   *) die "could not ask the VM whether it holds the vault's original (ssh exit $owns); nothing was sent" ;;
 esac
 
+# --final (KBC-198): the whole run holds the transcriber's publication lock, so nothing is
+# published into this vault after it was sent; a publication under way makes it refuse.
+if [ "$FINAL" -eq 1 ] && [ -z "${KB_CHAT_PUBLISH_HELD:-}" ]; then
+  KB_CHAT_PUBLISH_HELD=1 exec python3 - "$VAULT/.kb-chat-publish.lock" "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"} <<'PY'
+import fcntl, os, sys
+lock = open(sys.argv[1], "a+")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit("sync-vault: --final: a publication is under way in this vault (its lock is taken); nothing was sent. Run it again when it ends")
+os.set_inheritable(lock.fileno(), True)
+os.execvp("bash", ["bash", *sys.argv[2:]])
+PY
+fi
+
 # The collection map (KBC-141 FR-3): kb-map runs from this checkout unless KB_MAP says.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [ -n "${KB_MAP:-}" ]; then
@@ -112,6 +131,9 @@ MAP_BUSY=""
 if [ -n "${KB_MAP_SYNC_BUSY:-}" ]; then
   MAP_BUSY="$(cat "$KB_MAP_SYNC_BUSY" 2>/dev/null || true)"
   rm -f "$KB_MAP_SYNC_BUSY"
+fi
+if [ "$FINAL" -eq 1 ] && [ -n "$MAP_BUSY" ]; then
+  die "--final: a map is being written ($(tr '\n' ' ' <<<"$MAP_BUSY")); nothing was sent. Run it again when it ends"
 fi
 [ -f "$INDEX" ] || die "no QMD index at $INDEX (run qmd update && qmd embed)"
 command -v sqlite3 >/dev/null || die "sqlite3 is required for a consistent index snapshot"
@@ -266,6 +288,23 @@ ssh "$HOST" sudo "${INSTALL[@]}"
 if [ "$FINAL" -eq 1 ]; then
   # shellcheck disable=SC2029 # the path is meant to expand here, on the Mac
   ssh "$HOST" sudo "$REMOTE_ROOT/deploy/scripts/server-owns-vault.sh"
+  # This Mac's transcriber profiles that synced to that host neither publish nor sync again.
+  for config in "$HOME/Library/Application Support/nova-alexandria-transcriber"/config*.json; do
+    [ -f "$config" ] || continue
+    python3 - "$config" "$HOST" <<'PY'
+import json, sys
+path, host = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    config = json.load(f)
+if config.get("sync_host") == host:
+    for key in ("sync_host", "vault_path"):
+        config.pop(key, None)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2)
+        f.write("\n")
+    print(f"sync-vault: {path}: this profile no longer publishes nor syncs")
+PY
+  done
   echo "sync-vault: the server holds the vault's original now; this Mac syncs no more"
 fi
 echo "sync-vault: done"

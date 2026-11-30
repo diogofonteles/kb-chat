@@ -78,39 +78,56 @@ tar -C "$ROOT" --create --zstd --file - "${paths[@]}" |
   age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/state.age"
 size="$(du -h "$work/state.age" | cut -f1)"
 
-# The vault, when this server holds its original (KBC-198). The record of what was saved is
-# updated only after the upload: a failed day is saved again the next one.
+# The vault, when this server holds its original (KBC-198), in an archive of its own and after
+# the state (a vault that cannot be saved never costs the state's backup). Read under the vault
+# worker's lock, so no publication is half in it; a file changed meanwhile (the map's rounds
+# take no such lock) is a warning, not a failure. The record of what was saved is updated only
+# after the upload: a failed day is saved again the next one.
 VAULT_RECORD="$ROOT/deploy/vault-backup.snar"
-vault_object=""
-if [ -f "$ROOT/vault/.server-owns-vault" ]; then
-  vault_kind=changes
+VAULT_LOCK_WAIT_S="${KB_CHAT_VAULT_LOCK_WAIT_S:-1800}"
+backup_vault() {
+  [ -f "$ROOT/vault/.server-owns-vault" ] || return 0
+  local kind=changes code=0 object size
   if [ "$(date -u +%u)" = 7 ] || [ ! -f "$VAULT_RECORD" ]; then
-    vault_kind=whole
+    kind=whole
   else
     cp "$VAULT_RECORD" "$work/vault.snar"
   fi
-  vault_object="vault/kb-chat-vault-$stamp-$vault_kind.tar.zst.age"
-  tar -C "$ROOT" --create --zstd --listed-incremental="$work/vault.snar" --file - vault |
-    age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/vault.age"
-  vault_size="$(du -h "$work/vault.age" | cut -f1)"
-fi
+  object="vault/kb-chat-vault-$stamp-$kind.tar.zst.age"
+  # The worker's lock file, the worker's own: a file root made would shut the worker out.
+  local lock="$ROOT/vault/.kb-chat-publish.lock"
+  [ -e "$lock" ] || install -o 10001 -g 10001 -m 0644 /dev/null "$lock"
+  flock -w "$VAULT_LOCK_WAIT_S" "$lock" \
+    tar -C "$ROOT" --create --zstd --warning=no-file-changed \
+    --listed-incremental="$work/vault.snar" --file "$work/vault.tar.zst" vault || code=$?
+  # GNU tar: 1 is "some files differ" (changed while read); 2 and up is a real failure.
+  if [ "$code" -gt 1 ]; then
+    log "the vault could not be read (tar exit $code); the state was saved"
+    return 1
+  fi
+  age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/vault.age" "$work/vault.tar.zst"
+  rm -f "$work/vault.tar.zst"
+  size="$(du -h "$work/vault.age" | cut -f1)"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "dry run: and $object ($size, $kind)"
+    return 0
+  fi
+  "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
+    --name "$object" --file "$work/vault.age" --no-overwrite >/dev/null
+  install -m 0600 "$work/vault.snar" "$VAULT_RECORD"
+  log "uploaded $object ($size, $kind)"
+}
 
 if [ "$DRY_RUN" -eq 1 ]; then
   log "dry run: would upload $object ($size) to $BACKUP_BUCKET with:"
   printf '  %s\n' "${paths[@]}"
-  [ -n "$vault_object" ] && log "dry run: and $vault_object ($vault_size, $vault_kind)"
+  backup_vault
   exit 0
 fi
 
 "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
   --name "$object" --file "$work/state.age" --no-overwrite >/dev/null
 log "uploaded $object ($size)"
-if [ -n "$vault_object" ]; then
-  "${OCI[@]}" os object put --namespace "$BACKUP_NAMESPACE" --bucket-name "$BACKUP_BUCKET" \
-    --name "$vault_object" --file "$work/vault.age" --no-overwrite >/dev/null
-  install -m 0600 "$work/vault.snar" "$VAULT_RECORD"
-  log "uploaded $vault_object ($vault_size, $vault_kind)"
-fi
 
 date -u +"ok %Y-%m-%dT%H:%M:%SZ" >"$ROOT/deploy/backup-status"
 
@@ -125,3 +142,7 @@ if [ -n "${BACKUP_REGION:-}" ] && [ -n "${BACKUP_COMPARTMENT_OCID:-}" ]; then
 else
   log "BACKUP_REGION/BACKUP_COMPARTMENT_OCID unset: no heartbeat for the absence alarm"
 fi
+
+# The vault last: a failure here fails the run (kb-chat-backup-failed.service records it)
+# after the state was saved.
+backup_vault

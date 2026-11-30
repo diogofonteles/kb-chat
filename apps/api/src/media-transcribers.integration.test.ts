@@ -3,6 +3,7 @@ import { openMediaDatabase } from './adapters/sqlite/media-database.js';
 import { MEDIA_MIGRATIONS } from './adapters/sqlite/media-migrations.js';
 import { SqliteTranscriberStore } from './adapters/sqlite/sqlite-transcriber-store.js';
 import { TranscriberService } from './modules/media/index.js';
+import { SERVER_TRANSCRIBER_ID } from './modules/media/transcriber-service.js';
 
 const T0 = new Date('2026-11-03T12:00:00.000Z');
 const HOUR = 60 * 60 * 1000;
@@ -117,12 +118,12 @@ describe('The server writes the vault (KBC-198, ADR 0042)', () => {
   it('AC-1: saves the server transcriber, which publishes and only publishes, named by its token', () => {
     const server = serverOf();
     expect(server.ensureServer()).toMatchObject({
-      id: 'server-vault',
+      id: SERVER_TRANSCRIBER_ID,
       name: 'Servidor',
       kinds: ['kb-publish'],
     });
     expect(server.identify(SERVER_TOKEN)).toEqual({
-      leaseName: 'transcriber:server-vault',
+      leaseName: `transcriber:${SERVER_TRANSCRIBER_ID}`,
       kinds: ['kb-publish'],
     });
     expect(server.serverOwnsVault).toBe(true);
@@ -134,11 +135,11 @@ describe('The server writes the vault (KBC-198, ADR 0042)', () => {
     next.ensureServer();
     expect(next.identify(SERVER_TOKEN)).toBeNull();
     expect(next.identify(`${SERVER_TOKEN}-new`)?.leaseName).toBe(
-      'transcriber:server-vault',
+      `transcriber:${SERVER_TRANSCRIBER_ID}`,
     );
-    expect(next.list().filter((one) => one.id === 'server-vault')).toHaveLength(
-      1,
-    );
+    expect(
+      next.list().filter((one) => one.id === SERVER_TRANSCRIBER_ID),
+    ).toHaveLength(1);
   });
 
   it('AC-2: no paired transcriber keeps publishing once the server writes the vault', () => {
@@ -162,10 +163,10 @@ describe('The server writes the vault (KBC-198, ADR 0042)', () => {
   it('AC-2: the screen neither changes nor revokes the server transcriber', () => {
     const server = serverOf();
     server.ensureServer();
-    expect(() => server.setKinds('server-vault', ['transcribe'])).toThrow(
-      expect.objectContaining({ code: 'MEDIA_CONFLICT' }),
-    );
-    expect(() => server.revoke('server-vault')).toThrow(
+    expect(() =>
+      server.setKinds(SERVER_TRANSCRIBER_ID, ['transcribe']),
+    ).toThrow(expect.objectContaining({ code: 'MEDIA_CONFLICT' }));
+    expect(() => server.revoke(SERVER_TRANSCRIBER_ID)).toThrow(
       expect.objectContaining({ code: 'MEDIA_CONFLICT' }),
     );
   });
@@ -173,6 +174,18 @@ describe('The server writes the vault (KBC-198, ADR 0042)', () => {
   it('takes another name when a paired one is called Servidor', () => {
     service.pair({ name: 'servidor', pairedBy: 'owner' });
     expect(serverOf().ensureServer()?.name).toBe('Servidor (acervo)');
+  });
+
+  it('going back: without the token the server transcriber is revoked and a Mac may publish again', () => {
+    serverOf().ensureServer();
+    expect(service.ensureServer()).toBeNull();
+    expect(service.list().some((one) => one.id === SERVER_TRANSCRIBER_ID)).toBe(
+      false,
+    );
+    const { transcriber } = service.pair({ name: 'Mac', pairedBy: 'owner' });
+    expect(service.setKinds(transcriber.id, ['kb-publish']).kinds).toEqual([
+      'kb-publish',
+    ]);
   });
 
   it('AC-4: without the token nothing changes: no server, and a Mac may publish', () => {

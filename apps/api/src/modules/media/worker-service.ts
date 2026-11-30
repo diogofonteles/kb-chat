@@ -16,6 +16,7 @@ import {
   type WorkerLeasedJob,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
+import type { DocLeaseScope } from '../../ports/document-uploads.js';
 import type { MediaFilesPort } from '../../ports/media-files.js';
 import type {
   LeasedJob,
@@ -56,7 +57,7 @@ export interface DocIngestJobs {
   lease(
     worker: string,
     topic?: string,
-    scope?: 'all' | 'documents' | 'links',
+    scope?: DocLeaseScope,
   ): DocIngestJob | null;
   isJob(jobId: string): boolean;
   heartbeat(owner: LeaseOwner): void;

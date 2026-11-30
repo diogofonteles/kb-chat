@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,12 +42,12 @@ def copy_index(source: Path, target: Path) -> None:
     """A consistent copy of an index another process may be writing (SQLite's backup)."""
     partial = target.with_name(f".{target.name}.part")
     partial.unlink(missing_ok=True)
-    with sqlite3.connect(f"file:{source}?mode=ro", uri=True) as reader:
-        writer = sqlite3.connect(partial)
-        try:
-            reader.backup(writer)
-        finally:
-            writer.close()
+    # `with sqlite3.connect()` only commits: closing() is what closes both (review).
+    with (
+        closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as reader,
+        closing(sqlite3.connect(partial)) as writer,
+    ):
+        reader.backup(writer)
     partial.chmod(0o644)
     os.replace(partial, target)
 

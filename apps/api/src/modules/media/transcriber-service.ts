@@ -58,8 +58,11 @@ const VM_WORKER: WorkerIdentity = {
   kinds: ['transcode', 'silences', 'waveform', 'cut', 'transcribe'],
 };
 const TOKEN_PREFIX = 'nat_';
-/** The server's own transcriber (KBC-198): a fixed id, so a new token replaces the old one. */
-export const SERVER_TRANSCRIBER_ID = 'server-vault';
+/**
+ * The server's own transcriber (KBC-198): a fixed id, so a new token replaces the old one; a
+ * UUID like any transcriber's (the screen's contract, QA-1).
+ */
+export const SERVER_TRANSCRIBER_ID = '5e7e0000-0000-4000-8000-000000000198';
 const SERVER_NAMES = ['Servidor', 'Servidor (acervo)'] as const;
 const SERVER_KINDS: readonly MediaJobKind[] = ['kb-publish'];
 const PUBLISHES = 'kb-publish';
@@ -95,7 +98,12 @@ export class TranscriberService {
    */
   ensureServer(): Transcriber | null {
     const token = this.deps.serverToken ?? '';
-    if (token.length === 0) return null;
+    if (token.length === 0) {
+      // Going back (runbook 7d): without the token the server publishes no more, and a master
+      // marks a Mac "Publica no acervo" again.
+      this.deps.store.revoke({ id: SERVER_TRANSCRIBER_ID, now: this.now() });
+      return null;
+    }
     const others = this.deps.store
       .list()
       .filter((one) => one.id !== SERVER_TRANSCRIBER_ID);
@@ -107,7 +115,7 @@ export class TranscriberService {
     const name =
       SERVER_NAMES.find(
         (candidate) => !others.some((one) => sameName(one.name, candidate)),
-      ) ?? `Servidor ${SERVER_TRANSCRIBER_ID}`;
+      ) ?? `Servidor ${SERVER_TRANSCRIBER_ID.slice(-4)}`;
     const record = this.deps.store.ensure({
       id: SERVER_TRANSCRIBER_ID,
       name,
