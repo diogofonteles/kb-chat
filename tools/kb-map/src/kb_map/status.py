@@ -81,11 +81,15 @@ class MapStatus:
                 continue  # gone since it was listed: the next run takes it out
             if data.get("body_sha256") == current:
                 mapped[doc] = data["body_sha256"]
+        pending = dict(sorted(self.pending.items()))
+        current = read_json(self.layout.status_file, default=None) or {}
+        if current.get("mapped") == mapped and current.get("pending") == pending:
+            return current  # unchanged: not written again, nor sent again by the sync
         value = {
             "format": FORMAT_VERSION,
             "generated_at": now(),
             "mapped": mapped,
-            "pending": dict(sorted(self.pending.items())),
+            "pending": pending,
         }
         write_json(self.layout.status_file, value)
         return value

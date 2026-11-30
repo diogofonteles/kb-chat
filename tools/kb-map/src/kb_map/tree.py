@@ -103,18 +103,23 @@ class Tree:
         return tree
 
     def save(self, layout: MapLayout) -> None:
-        write_json(
-            layout.tree_file,
-            {
-                "format": FORMAT_VERSION,
-                "updated": now(),
-                "nodes": [asdict(node) for node in self.ordered()],
-                "assignments": {
-                    key: {"nodes": a.nodes, **({"review": True} if a.review else {})}
-                    for key, a in sorted(self.assignments.items())
-                },
+        """Writes `tree.json`; a tree equal to the one on disk is not written again, so a rollback
+        stays byte for byte and the sync does not send an unchanged file."""
+        content = {
+            "nodes": [asdict(node) for node in self.ordered()],
+            "assignments": {
+                key: {"nodes": a.nodes, **({"review": True} if a.review else {})}
+                for key, a in sorted(self.assignments.items())
             },
-        )
+        }
+        current = read_json(layout.tree_file, default=None) or {}
+        if (
+            current.get("format") == FORMAT_VERSION
+            and current.get("nodes") == content["nodes"]
+            and current.get("assignments") == content["assignments"]
+        ):
+            return
+        write_json(layout.tree_file, {"format": FORMAT_VERSION, "updated": now(), **content})
 
     def roots(self) -> list[Node]:
         return [node for node in self.nodes.values() if node.parent is None]

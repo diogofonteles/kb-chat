@@ -309,3 +309,23 @@ def test_a_doc_outside_raw_is_refused(vault, model, capsys):
     _full_map(vault, model)
     assert _update(vault, "--doc", "wiki/concepts/Cabala.md") == 1
     assert "is not a source" in capsys.readouterr().err
+
+
+def test_a_rolled_back_tree_is_byte_for_byte_whatever_the_clock_says(vault, model, monkeypatch):
+    """The rollback restores the file and nothing writes it again (`updated` would move)."""
+    from kb_map import tree as tree_module
+
+    topic, layout = _full_map(vault, model)
+    tree_before = layout.tree_file.read_bytes()
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(tree_module, "now", lambda: f"2030-01-01T00:00:{next(ticks):04d}")
+    doc = write_doc(vault, "raw/articles/ritmo-pratica.md", NEW_RITMO, title="Prática", **ML)
+
+    def down(_request: Request):
+        raise ProviderError("OpenRouter could not be reached")
+
+    model.fake.handlers["assign"] = down
+    assert _update(vault, "--doc", doc) == 0
+
+    assert layout.tree_file.read_bytes() == tree_before
+    assert run_check(topic) == []
