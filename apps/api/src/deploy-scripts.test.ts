@@ -432,6 +432,10 @@ async function aMacWithMap(check: 'ok' | 'fails') {
     [
       `echo "kb-map $*" >>"${mac.log}"`,
       'case "$3" in',
+      // `hold`: the busy topics (FAKE_MAP_BUSY) to --busy-out, then the command after --.
+      '  hold) shift 3; out=""',
+      '    while [ "$1" != "--" ]; do case "$1" in --busy-out) out="$2"; shift 2 ;; --wait) shift 2 ;; *) shift ;; esac; done',
+      '    shift; printf "%s" "${FAKE_MAP_BUSY:-}" >"$out"; exec "$@" ;;',
       `  check) ${check === 'ok' ? 'echo "kb-map check: hermetismo: 0 problems"; exit 0' : 'echo "unplaced: raw/a.md#s001: an ok section is in no node of the tree"; exit 1'} ;;`,
       "  paths) printf 'map/\\nindex.md\\nwiki/concepts/Sete Princípios.md\\n' ;;",
       'esac',
@@ -533,6 +537,11 @@ describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
       .filter((line) => line.startsWith('kb-map'))
       .map((line) => line.replace(/--vault \S+ /, ''));
     expect(mapCalls).toEqual([
+      'kb-map hold --wait 120 --busy-out ' +
+        mapCalls[0]?.split('--busy-out ')[1]?.split(' ')[0] +
+        ' hermetismo -- ' +
+        join(SCRIPTS, 'sync-vault.sh') +
+        ' --host ubuntu@vm',
       'kb-map update hermetismo --prune',
       'kb-map check hermetismo',
     ]);
@@ -567,6 +576,29 @@ describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
     // udv itself has no map: kb-map never runs for it.
     expect(log).not.toMatch(/check udv\n/);
     expect(log).toContain('[--exclude=/udv/palavra-do-mestre/map/]');
+  });
+
+  it('KBC-142: the sync runs holding the map lock, and a map being written is held back alone', async () => {
+    const mac = await aMacWithMap('ok');
+    const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
+      args: ['--host', 'ubuntu@vm', '--dry-run'],
+      env: { ...mac.env, FAKE_MAP_BUSY: 'hermetismo\n' },
+    });
+
+    expect(done.code, done.output).toBe(0);
+    expect(done.output).toContain(
+      'the map of hermetismo is being written (its lock is taken)',
+    );
+    const log = await calls(mac.log);
+    expect(log).toMatch(
+      /kb-map --vault \S+ hold --wait \d+ --busy-out \S+ hermetismo -- /,
+    );
+    // Busy: never checked now, its paths held back, the rest of the vault sent.
+    expect(log).not.toContain('check hermetismo');
+    const rsyncs = log.split('\n').filter((line) => line.startsWith('rsync'));
+    expect(rsyncs).toHaveLength(2);
+    for (const line of rsyncs)
+      expect(line).toContain('[--exclude=/hermetismo/map/]');
   });
 
   it('a topic without a map never runs kb-map', async () => {

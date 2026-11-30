@@ -34,6 +34,7 @@ def test_every_subcommand_is_registered_by_discovery():
         "check",
         "convert",
         "dossier",
+        "hold",
         "index",
         "paths",
         "reconvert",

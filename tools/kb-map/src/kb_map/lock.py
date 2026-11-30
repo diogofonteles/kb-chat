@@ -7,6 +7,7 @@ pending for the next run instead of holding up the transcriber (KBC-143 NFR-1).
 """
 
 import fcntl
+import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -15,6 +16,8 @@ from pathlib import Path
 from .vault import Topic, VaultError
 
 POLL_S = 0.5
+# Topics whose lock an ancestor process holds (`kb-map hold`, the sync): not waited for again.
+HELD_ENV = "KB_MAP_LOCK_HELD"
 
 
 class MapBusy(VaultError):
@@ -30,6 +33,9 @@ def lock_file(topic: Topic) -> Path:
 def map_lock(
     topic: Topic, wait_s: float, sleep: Callable[[float], None] = time.sleep
 ) -> Iterator[None]:
+    if topic.slug in os.environ.get(HELD_ENV, "").split(","):
+        yield
+        return
     path = lock_file(topic)
     with open(path, "a+") as handle:
         deadline = time.monotonic() + max(0.0, wait_s)
