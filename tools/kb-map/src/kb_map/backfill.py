@@ -34,9 +34,11 @@ from .status import MapStatus
 from .textutil import fold
 from .titles import page_titles
 from .tree import Tree, TreeBuilder
-from .update import REASON_BUILDING
+from .update import REASON_AWAITS_BACKFILL, REASON_BUILDING
 from .vault import Topic
 
+# What a job left waiting for the backfill: resolved when the backfill has placed it.
+WAITED = (REASON_BUILDING, REASON_AWAITS_BACKFILL)
 PILOT_DOCS = 50
 DEFAULT_WAIT_S = 30 * 60
 WAIT_MARGIN_S = 60
@@ -373,7 +375,7 @@ class Backfill:
             # cut and placed is mapped, in the pilot as in the whole run.
             placed = set(tree.assignments)
             for doc, entry in list(status.pending.items()):
-                if entry.get("reason") == REASON_BUILDING and self._placed(doc, placed):
+                if entry.get("reason") in WAITED and self._placed(doc, placed):
                     status.resolve(doc)
             status.save(self.topic)
             return run_check(self.topic)

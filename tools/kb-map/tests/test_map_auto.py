@@ -787,3 +787,19 @@ def test_the_catch_up_stops_at_its_call_ceiling_even_when_calls_cost_nothing(
     update_module.run_catch_up(topic, Ledger(free))
 
     assert len(free.calls) <= 2
+
+
+def test_the_pilot_resolves_what_awaited_the_backfill(vault, model, capsys):
+    from kb_map.update import BOOTSTRAP_MAX_SOURCES, REASON_AWAITS_BACKFILL
+
+    topic = _without_concepts(vault)
+    doc = _many(vault, BOOTSTRAP_MAX_SOURCES)[0]
+    assert _update(vault, "--doc", doc, "--catch-up", "--json") == 0
+    assert _json(capsys)["pending"] == {doc: REASON_AWAITS_BACKFILL}
+
+    Backfill(topic, Ledger(model.provider()), say=lambda _line: None).run(
+        pilot=True, subject=None, pilot_docs=100, pinned=[doc]
+    )
+
+    status = read_json(MapLayout(topic).status_file)
+    assert doc not in status["pending"] and doc in status["mapped"]
