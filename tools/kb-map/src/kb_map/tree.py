@@ -724,7 +724,7 @@ class TreeBuilder:
         `refine_error` says why)."""
         for max_tokens in (REFINE_TOKENS, REFINE_TOKENS_MAX):
             try:
-                return self.ledger.ask_json(
+                reply = self.ledger.ask_json(
                     Request("refine", SYSTEM, REFINE_INSTRUCTIONS, payload, max_tokens=max_tokens)
                 )
             except UsageLimit:
@@ -735,6 +735,8 @@ class TreeBuilder:
             except ProviderError as err:
                 self.refine_error = err
                 return None
+            self.refine_error = None  # a later try answered: an earlier cut is no failure
+            return reply
         return None
 
     def _child_for(self, parent: str, group: dict[str, Any]) -> str | None:

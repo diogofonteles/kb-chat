@@ -8,10 +8,11 @@ import pytest
 from conftest import TOPIC, write_doc
 from corpus import ML, build_corpus, build_tree, extract_all
 from fakes import Model
-from kb_map import cli, dossier
+from kb_map import cli, dossier, update
 from kb_map.backfill import Backfill, BackfillState
 from kb_map.check import run_check
 from kb_map.commands import _common
+from kb_map.commands.behind import behind
 from kb_map.dossier import compile_dossiers
 from kb_map.layout import MapLayout, ReviewQueue, read_json
 from kb_map.providers import BudgetExceeded, Ledger, ProviderUnavailable, Reply
@@ -297,7 +298,7 @@ def test_a_single_section_cut_goes_to_review_without_looping(vault):
     report, provider = _compile(layout, model, only="polaridade")
 
     assert report.review == ["polaridade"]
-    assert len(provider.calls) <= 10
+    assert len(provider.calls) <= 16  # whole twice, then each part down to one section, twice
     assert not layout.dossier_file("polaridade").exists()
     reason = ReviewQueue(layout).items("dossier")[0]["reason"]
     assert "one section alone does not fit" in reason
@@ -428,36 +429,139 @@ def test_qa1_a_split_child_that_fails_never_takes_out_the_old_sources(vault, mod
     assert not set(OLD_RITMO) & set(pending)
 
 
-def test_qa1_a_split_child_that_keeps_failing_never_sends_old_sections_to_review(
-    vault, model, capsys
-):
-    _topic, layout = _tree_with_ritmo(vault, model)
+def _subject_calls(model: Model, subject: str) -> list:
+    return [c for c in model.fake.calls if c.payload.get("subject", {}).get("name") == subject]
+
+
+def test_qa9_a_child_that_gives_up_goes_to_review_and_the_check_turns_green(vault, model, capsys):
+    topic, layout = _tree_with_ritmo(vault, model)
     _compile(layout, model)
     old_keys = set(Tree.load(layout).confirmed("ritmo"))
     _by_teaching(model)
     model.cut_above = {"dossier": 12}
-    _always_cut(model, "Pêndulo")
+    _fails(model, "Pêndulo", times=1000)  # its own sections never close, round after round
     doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
-
     assert _update(vault, "--doc", doc, "--json") == 0
+    pendulo = set(Tree.load(layout).confirmed("pendulo"))
     for _ in range(MAX_ATTEMPTS):
         assert _update(vault, "--catch-up", "--json") == 0
     model.fake.calls.clear()
 
     assert _update(vault, "--catch-up", "--json") == 0
 
+    assert run_check(topic) == []  # the collection's map is never held back for it
+    assert behind(topic)["behind"] is False
+    assert not _subject_calls(model, "Pêndulo")  # nothing paid again
     pending = read_json(layout.status_file)["pending"]
     assert not set(OLD_RITMO) & set(pending)
     tree = Tree.load(layout)
-    assert old_keys <= set(tree.assignments)
-    assert all(not tree.assignments[k].review for k in old_keys)
-    # Counted against the child's own sections: after its attempts no job pays for it again,
-    # and it waits in the queue with why.
-    assert not [
-        c for c in model.fake.calls if c.payload.get("subject", {}).get("name") == "Pêndulo"
-    ]
-    item = next(i for i in ReviewQueue(layout).items("dossier") if i["node"] == "pendulo")
-    assert item["attempts"] >= MAX_ATTEMPTS and item["reason"]
+    assert old_keys <= set(tree.assignments)  # still placed: to review, on the parent
+    assert all(tree.assignments[k].review and "ritmo" in tree.assignments[k].nodes for k in pendulo)
+    assert tree.confirmed("pendulo") == []
+    proposals = ReviewQueue(layout).items("node")
+    assert any(set(item["sections"]) >= pendulo for item in proposals)
+
+
+def test_qa9_only_the_sections_that_do_not_close_go_to_review_the_rest_gets_its_article(
+    vault, model, capsys
+):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+    assert _update(vault, "--doc", doc, "--json") == 0
+    tree = Tree.load(layout)
+    stuck = tree.confirmed("pendulo")[0]
+    real = model.fake.handlers["dossier"]
+
+    def one_never_fits(request):
+        keys = [s["key"] for s in request.payload["sections"]]
+        if request.payload["subject"]["name"] == "Pêndulo" and stuck in keys:
+            return Reply(text='{"aspects": [', usd=0.0, model="fake-model", truncated=True)
+        return real(request)
+
+    model.fake.handlers["dossier"] = one_never_fits
+    layout.dossier_file("pendulo").unlink()
+    for _ in range(MAX_ATTEMPTS + 1):
+        assert _update(vault, "--catch-up", "--json") == 0
+
+    tree = Tree.load(layout)
+    assert tree.assignments[stuck].review
+    compiled = read_json(layout.dossier_file("pendulo"))
+    assert compiled["sections"] == tree.confirmed("pendulo") != []
+    assert stuck not in compiled["sections"]
+    assert run_check(topic) == []
+
+
+def test_qa7_a_child_that_fails_in_runs_stopped_at_a_ceiling_is_still_counted(
+    vault, model, capsys, monkeypatch
+):
+    _topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    _fails(model, "Pêndulo", times=1000)
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+    assert _update(vault, "--doc", doc, "--json") == 0
+    # Room for the child's two calls, not for the node after it: every round stops after the
+    # child failed.
+    monkeypatch.setattr(update, "CATCH_UP_MAX_CALLS", 2)
+    paid = []
+    for _ in range(MAX_ATTEMPTS + 3):
+        layout.dossier_file("vibracao").unlink(missing_ok=True)  # another node left inexact
+        model.fake.calls.clear()
+        assert _update(vault, "--catch-up", "--json") == 0
+        paid.append(len(_subject_calls(model, "Pêndulo")))
+
+    assert paid[-1] == 0 and paid[-2] == 0  # counted in stopped runs too, then never paid
+    assert sum(1 for n in paid if n) <= MAX_ATTEMPTS
+    assert Tree.load(layout).confirmed("pendulo") == []
+
+
+def test_qa7_a_failing_child_cut_short_by_the_ceiling_round_after_round_stops_being_paid(
+    vault, model, capsys, monkeypatch
+):
+    topic, layout = _tree_with_ritmo(vault, model)
+    _compile(layout, model)
+    _by_teaching(model)
+    model.cut_above = {"dossier": 12}
+    _always_cut(model, "Pêndulo")  # its compilation needs more calls than a round allows
+    doc = write_doc(vault, "raw/articles/ritmo-novo.md", _ritmo_chapters(1, 50), title="N", **ML)
+    assert _update(vault, "--doc", doc, "--json") == 0  # the job: it fails by itself once
+    monkeypatch.setattr(update, "CATCH_UP_MAX_CALLS", 8)
+    paid = []
+    for _ in range(MAX_ATTEMPTS + 3):
+        layout.dossier_file("vibracao").unlink(missing_ok=True)
+        model.fake.calls.clear()
+        assert _update(vault, "--catch-up", "--json") == 0
+        paid.append(len(_subject_calls(model, "Pêndulo")))
+
+    assert sum(1 for n in paid if n) <= MAX_ATTEMPTS - 1
+    assert paid[-1] == 0
+    assert run_check(topic) == []
+
+
+def test_qa8_a_split_cut_once_then_answered_with_no_effect_is_compiled_in_parts(vault):
+    model = Model()
+    _topic, layout = _tree_with_ritmo(vault, model)
+    model.cut_above = {"dossier": FITS}
+    provider = model.provider()
+    real = provider.handlers["refine"]
+    asked = {"n": 0}
+
+    def refine(request):
+        asked["n"] += 1
+        if asked["n"] == 1:
+            return Reply(text='{"children": [', usd=0.0, model="fake-model", truncated=True)
+        return real(request)  # every Ritmo section is "ritmo": one group, nothing taken
+
+    provider.handlers["refine"] = refine
+    queue = ReviewQueue(layout)
+
+    report = compile_dossiers(layout, Ledger(provider), queue, only="ritmo")
+
+    assert report.parts == ["ritmo"] and report.review == []
 
 
 def test_qa2_a_child_that_existed_is_rewritten_after_the_split(vault):

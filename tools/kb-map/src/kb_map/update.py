@@ -38,15 +38,16 @@ from pathlib import Path
 from typing import Any
 
 from .check import Problem, run_check
-from .dossier import DossierReport, compile_dossiers
+from .dossier import DossierIncomplete, DossierReport, compile_dossiers
 from .entities import MIN_MENTIONS, compile_entities, write_affects
 from .extract import STATUS_OK, extract_safely
 from .index_md import write_index
-from .layout import MapLayout, ReviewQueue, read_json
+from .layout import MapLayout, ReviewQueue, read_json, write_json
 from .providers import BudgetExceeded, Ledger, UsageLimit
 from .retract import doc_of, retract
 from .sectionsdb import load_document_sections, load_sections
 from .status import MAX_ATTEMPTS, MapStatus
+from .textutil import slugify
 from .titles import page_titles
 from .tree import Tree, TreeBuilder
 from .vault import EXCLUDED_SEGMENT, Topic, VaultError
@@ -429,15 +430,15 @@ class Updater:
                 report = compile_dossiers(self.layout, self.ledger, self.queue, nodes=pages)
             except (BudgetExceeded, UsageLimit) as err:
                 # What was compiled before the stop is written; the rest waits for the next
-                # run (the check holds this collection's map back until then).
+                # run (the check holds this collection's map back until then). What failed
+                # before the stop is counted all the same.
                 self.report.stopped = err
+                report = getattr(err, "report", None)
         # Compiling may have split a node too large for one answer (KBC-197): the tree on disk
         # is the one to roll back from, never the one loaded before.
         tree = Tree.load(self.layout)
-        if report is not None and report.review:
-            self._undo_new(tree, list(report.review))
-        if report is not None and report.unavailable:
-            self._undo_new(tree, list(report.unavailable), counted=False)
+        if report is not None:
+            self._settle(tree, report)
         if self.report.stopped is not None:
             self._wait_for_dossiers()
         # A node split by this run (KBC-197) and its children: a child emptied by a rollback
@@ -455,7 +456,23 @@ class Updater:
                 except BudgetExceeded:
                     continue
 
-    def _undo_new(self, tree: Tree, failed: list[str], *, counted: bool = True) -> None:
+    def _settle(self, tree: Tree, report: DossierReport) -> None:
+        """What the compilation could not close, also when it stopped at a ceiling."""
+        if report.review:
+            self._undo_new(tree, list(report.review), failures=report.failures)
+        if report.unavailable:
+            self._undo_new(tree, list(report.unavailable), counted=False)
+        if report.interrupted:
+            self._count_interrupted(tree, report.interrupted)
+
+    def _undo_new(
+        self,
+        tree: Tree,
+        failed: list[str],
+        *,
+        counted: bool = True,
+        failures: dict[str, DossierIncomplete] | None = None,
+    ) -> None:
         """A node whose dossier could not be compiled: the sources not in its last dossier are
         taken out again, failed, so the node is exact once more (or empty)."""
         culprits: set[str] = set()
@@ -482,14 +499,15 @@ class Updater:
             if counted and node_id in tree.nodes and not self._exact(tree, node_id):
                 # Still with no exact dossier (a split's child whose own sections fail): it
                 # stays in the queue, counted against its sections, and after `MAX_ATTEMPTS`
-                # the catch-up no longer pays for it until its sections change.
-                self._count_node_failure(tree, node_id)
+                # it gives up: what did not close goes to review, so the check is green.
+                if self._count_node_failure(tree, node_id) >= MAX_ATTEMPTS:
+                    self._give_up(tree, node_id, (failures or {}).get(node_id))
                 continue
             # Exact again (its last dossier, or empty): nothing waits for a person there.
             self.queue.drop("dossier", node_id)
         tree.save(self.layout)
 
-    def _count_node_failure(self, tree: Tree, node_id: str) -> None:
+    def _count_node_failure(self, tree: Tree, node_id: str) -> int:
         signature = _signature(tree.confirmed(node_id))
         last = self._node_failures.get(node_id) or {}
         attempts = int(last.get("attempts") or 0) + 1 if last.get("signature") == signature else 1
@@ -503,6 +521,65 @@ class Updater:
             reason=item.get("reason") or "o dossiê não pôde ser compilado",
             attempts=attempts,
             signature=signature,
+        )
+        return attempts
+
+    def _count_interrupted(self, tree: Tree, nodes: list[str]) -> None:
+        """A node that already failed by itself, on these very sections, and that a stop cut
+        short again after it had paid for calls, counts as failing again: a node whose
+        compilation needs more than a round's ceiling is never paid for round after round."""
+        for node_id in nodes:
+            last = self._node_failures.get(node_id) or {}
+            if (
+                node_id not in tree.nodes
+                or self._exact(tree, node_id)
+                or not last.get("attempts")
+                or last.get("signature") != _signature(tree.confirmed(node_id))
+            ):
+                continue
+            if self._count_node_failure(tree, node_id) >= MAX_ATTEMPTS:
+                self._give_up(tree, node_id, None)
+        tree.save(self.layout)
+
+    def _give_up(self, tree: Tree, node_id: str, failure: DossierIncomplete | None) -> None:
+        """A node whose own sections failed `MAX_ATTEMPTS` times never holds the collection's
+        map back (the sync sends it only with the check green): the sections that did not close
+        go to review on the node, as the tree does with a section that fits nowhere, and the
+        rest's dossier, built with no further call, is written. When that is not known, the
+        whole node goes to review on its parent and gets an empty dossier."""
+        confirmed = tree.confirmed(node_id)
+        unclosed = set(failure.unclosed) if failure else set()
+        partial = failure.partial if failure else None
+        rest = [k for k in confirmed if k not in unclosed]
+        node = tree.nodes[node_id]
+        if partial and unclosed and rest and partial.get("sections") == rest:
+            for key in sorted(unclosed & set(confirmed)):
+                _to_review(tree, key, node_id, at=node_id)
+            write_json(self.layout.dossier_file(node_id), partial)
+            self._propose(node_id, None, sorted(unclosed & set(confirmed)))
+        else:
+            parent = node.parent or node_id
+            for key in confirmed:
+                _to_review(tree, key, node_id, at=parent)
+            self._propose(parent, node.name, confirmed)
+        self.queue.drop("dossier", node_id)
+        tree.save(self.layout)
+
+    def _propose(self, closest: str, name: str | None, keys: list[str]) -> None:
+        """A proposal in the review queue for sections waiting on `closest` (as KBC-140)."""
+        queue_key = f"{slugify(name) if name else 'sem-nome'}@{closest}"
+        current = next(
+            (i for i in self.queue.items("node") if i["key"] == f"node:{queue_key}"), None
+        )
+        self.queue.put(
+            "node",
+            queue_key,
+            name=name,
+            parent=closest,
+            description="o dossiê não fechou com estes trechos (KBC-197)",
+            criterion="",
+            synonyms=[],
+            sections=sorted({*(current or {}).get("sections", []), *keys}),
         )
 
     def _node_gave_up(self, tree: Tree, node_id: str) -> bool:
@@ -606,6 +683,16 @@ class Updater:
         if data and data.get("body_sha256") != sha:
             self.layout.sections_file(doc).unlink()  # sections of an older content
         self._mark(doc, reason, sha if failed and sha is not None else None)
+
+
+def _to_review(tree: Tree, key: str, node_id: str, *, at: str) -> None:
+    """`key` leaves `node_id`: still confirmed in its other nodes, or to review on `at`."""
+    assignment = tree.assignments[key]
+    others = [n for n in assignment.nodes if n != node_id]
+    if others:
+        tree.place(key, others, assignment.review)
+    else:
+        tree.place(key, [at], review=True)
 
 
 def _signature(keys: list[str]) -> str:

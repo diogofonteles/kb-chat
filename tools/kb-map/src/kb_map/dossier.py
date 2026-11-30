@@ -78,7 +78,21 @@ Answer: {"placements": [{"key": str, "aspect": str}],
 
 
 class DossierIncomplete(Exception):
-    """The model left sections out twice: nothing is written for the node."""
+    """The model left sections out twice: nothing is written for the node.
+
+    `unclosed`: the sections that did not close (left out twice, or one that alone does not
+    fit), when known; `partial`: the dossier of every other section of the node, built with no
+    further call, for a node that gives up (KBC-197)."""
+
+    def __init__(
+        self,
+        message: str,
+        unclosed: list[str] | None = None,
+        partial: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.unclosed = unclosed or []
+        self.partial = partial
 
 
 class DossierTooLarge(DossierIncomplete):
@@ -143,6 +157,8 @@ class DossierBuilder:
         divergences: list[dict[str, Any]] = []
         answered = 0
         fit = 0
+        unfit: list[str] = []
+        problem = ""
         if members:
             subject = {
                 "name": node.name,
@@ -163,27 +179,43 @@ class DossierBuilder:
                 except DossierTooLarge as err:
                     if not parts:
                         raise
-                    if len(batch) < 2:
-                        raise DossierIncomplete(f"one section alone does not fit: {err}") from err
+                    if len(batch) < 2:  # the other parts go on: this one does not close
+                        unfit.append(batch[0])
+                        problem = f"one section alone does not fit: {err}"
+                        continue
                     half = len(batch) // 2
                     batches[:0] = [batch[:half], batch[half:]]
                     continue
                 answered += 1
                 fit = max(fit, len(batch))
                 self._take(answer, aspects, agreements, divergences, allowed)
-            missing = allowed - self._covered(aspects)
+            missing = allowed - self._covered(aspects) - set(unfit)
             if missing:
                 try:
                     self._fill(subject, aspects, sorted(missing), allowed, parts)
                 except DossierTooLarge as err:
-                    if parts:  # already in parts: nothing smaller to try
-                        raise DossierIncomplete(str(err)) from err
-                    raise
-            missing = allowed - self._covered(aspects)
-            if missing:
-                raise DossierIncomplete(
+                    if not parts:
+                        raise
+                    problem = problem or str(err)  # already in parts: nothing smaller to try
+            missing = allowed - self._covered(aspects) - set(unfit)
+            if missing and not problem:
+                problem = (
                     f"{len(missing)} sections left out twice: {', '.join(sorted(missing)[:5])}"
                 )
+            unclosed = set(unfit) | missing
+            if unclosed:
+                partial = self._assemble(
+                    tree,
+                    node_id=node_id,
+                    members=[k for k in members if k not in unclosed],
+                    aspects=aspects,
+                    agreements=agreements,
+                    divergences=divergences,
+                    parts=answered if parts and answered > 1 else 0,
+                    part_size=fit,
+                    unsplit=unsplit,
+                )
+                raise DossierIncomplete(problem, unclosed=sorted(unclosed), partial=partial)
         return self._assemble(
             tree,
             node_id=node_id,
@@ -440,6 +472,10 @@ class DossierReport:
     # now, or compiled in parts.
     split: dict[str, list[str]] = field(default_factory=dict)
     parts: list[str] = field(default_factory=list)
+    # Why each node in `review` failed, with what did not close and the rest's dossier.
+    failures: dict[str, DossierIncomplete] = field(default_factory=dict)
+    # Nodes a stop cut short after they had paid for some calls.
+    interrupted: list[str] = field(default_factory=list)
 
 
 def _is_current(
@@ -488,7 +524,14 @@ def compile_dossiers(
         if not force and _is_current(read_json(layout.dossier_file(node_id)), tree, node_id, layout)
     }
     stale = [node_id for node_id in targets if node_id not in current]
-    built, stop = _build_all(builder, tree, stale, workers, _known_parts(layout, tree, stale))
+    built, stop = _build_all(
+        builder,
+        tree,
+        stale,
+        workers,
+        by_parts=_known_parts(layout, tree, stale),
+        interrupted=report.interrupted,
+    )
     if stop is None and any(isinstance(d, DossierTooLarge) for d in built.values()):
         tree, stop = _resolve_too_large(
             layout, ledger, queue, builder, built=built, workers=workers, report=report
@@ -519,6 +562,7 @@ def compile_dossiers(
             if isinstance(dossier, DossierIncomplete):
                 queue.put("dossier", node_id, node=node_id, reason=str(dossier))
                 report.review.append(node_id)
+                report.failures[node_id] = dossier
                 continue
             queue.drop("dossier", node_id)
             write_json(layout.dossier_file(node_id), dossier)
@@ -538,6 +582,8 @@ def compile_dossiers(
             )
         )
     if stop is not None:
+        # What was compiled, and what failed, before the stop: the update counts it too.
+        stop.report = report  # type: ignore[attr-defined]
         raise stop
     _remove_stale_dossiers(layout, tree)
     return report
@@ -608,7 +654,14 @@ def _resolve_too_large(
             if n not in split and n not in outcome.unavailable and n not in outcome.failed
         }
         report.parts.extend(n for n in in_parts if n not in report.parts)
-        more, stop = _build_all(builder, tree, [*again, *in_parts], workers, in_parts)
+        more, stop = _build_all(
+            builder,
+            tree,
+            [*again, *in_parts],
+            workers,
+            by_parts=in_parts,
+            interrupted=report.interrupted,
+        )
         for node_id in [*again, *in_parts]:
             built.pop(node_id, None)
         built.update(more)
@@ -625,18 +678,25 @@ def _build_all(
     tree: Tree,
     stale: list[str],
     workers: int,
+    *,
     by_parts: Parts | None = None,
+    interrupted: list[str] | None = None,
 ) -> tuple[Built, BaseException | None]:
+    """Builds the stale nodes; `interrupted` gets each node a stop cut short after it had paid
+    for some calls (the update counts it against a node that already fails by itself)."""
     by_parts = by_parts or {}
     built: Built = {}
 
     def one(node_id: str) -> "dict[str, Any] | DossierIncomplete":
+        calls = builder.ledger.attempts
         try:
             size, why = by_parts.get(node_id, (None, None))
             return builder.build(tree, node_id, parts=size, unsplit=why)
         except DossierIncomplete as err:
             return err
         except (UsageLimit, BudgetExceeded):
+            if interrupted is not None and builder.ledger.attempts > calls:
+                interrupted.append(node_id)
             raise
         except Exception as err:
             # One node that breaks in a way nobody foresaw goes to the review queue with why;
