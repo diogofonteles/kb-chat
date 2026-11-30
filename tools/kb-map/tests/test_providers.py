@@ -169,6 +169,23 @@ def test_claude_gets_the_prompt_on_stdin_and_reports_its_cost():
     assert "kb-map-claude-" in seen["cwd"]
 
 
+def test_claude_answers_within_the_requests_token_budget(monkeypatch):
+    # The CLI ignores a budget it is not told: without it a larger second try of a cut dossier
+    # or split would get the same room again (KBC-197).
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "999")
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen["env"] = kwargs["env"]
+        envelope = {"result": "{}", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    ClaudeCliProvider(runner=runner).ask(REQUEST)
+    assert seen["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "100"
+    assert seen["env"]["PATH"] == "/usr/bin:/bin"
+
+
 def test_a_claude_answer_that_ran_past_its_output_limit_is_a_truncated_answer():
     # Measured on claude 2026-11-30: past its output limit, `claude -p` goes on by itself in
     # more turns and answers only the last piece, with `stop_reason: end_turn`. With no tool

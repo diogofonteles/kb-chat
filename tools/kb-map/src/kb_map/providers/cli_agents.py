@@ -6,6 +6,7 @@ subscription), which the ledger counts; Codex reports none, so `--max-usd` canno
 """
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -66,6 +67,9 @@ class ClaudeCliProvider:
                     check=False,
                     cwd=empty,
                     timeout=TIMEOUT_S,
+                    # The request's budget, as OpenRouter gets it: a cut answer asked again
+                    # with more room really gets more (KBC-197).
+                    env={**os.environ, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(request.max_tokens)},
                 )
             except (FileNotFoundError, subprocess.TimeoutExpired) as err:
                 raise ProviderUnavailable(f"claude could not run: {err}") from None
