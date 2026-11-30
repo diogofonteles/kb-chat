@@ -139,6 +139,31 @@ def test_the_command_names_each_document_and_the_budget(tmp_path):
     assert command[command.index("update") + 1] == "hermetismo"
     assert command[command.index("--max-usd") + 1] == "0.2500"
     assert command.count("--doc") == 2 and "--json" in command
+    # What an earlier run never recorded is found again by the next job (BR-3).
+    assert "--catch-up" in command
+
+
+def test_a_stuck_update_leaves_the_documents_pending_and_a_stopped_job_stops_it(
+    tmp_path, monkeypatch
+):
+    from transcriber import kb_publish
+    from transcriber.watched import StepEnded, StepStopped
+
+    cli = KbMapCli(tmp_path, "/usr/bin/uv", tmp_path / "kb-map")
+
+    def stuck(command, **kwargs):
+        raise StepEnded("stalled for 20 min", stdout="cutting raw/media/a.md")
+
+    monkeypatch.setattr(kb_publish, "run_watched", stuck)
+    run = cli.update("hermetismo", ["raw/media/a.md"], 0.1)
+    assert "stalled" in run.pending["raw/media/a.md"]
+
+    def stopped(command, **kwargs):
+        raise StepStopped("the job stopped")
+
+    monkeypatch.setattr(kb_publish, "run_watched", stopped)
+    with pytest.raises(StepStopped):
+        cli.update("hermetismo", ["raw/media/a.md"], 0.1)
 
 
 def test_kb_map_is_used_only_when_uv_and_the_tool_are_there(tmp_path, monkeypatch):

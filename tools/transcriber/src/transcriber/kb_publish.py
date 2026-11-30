@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -342,7 +342,9 @@ class KbMapCli:
 
     def command(self, topic: str, docs: list[str], budget_usd: float) -> list[str]:
         command = [self.uv, "run", "--quiet", "--project", str(self.project), "kb-map"]
-        command += ["--vault", str(self.vault), "update", topic, "--json"]
+        # --catch-up: after these, whatever the map is behind on (a source an earlier run never
+        # recorded, one it left pending), so nothing waits for a person (KBC-142 BR-3).
+        command += ["--vault", str(self.vault), "update", topic, "--json", "--catch-up"]
         command += ["--max-usd", f"{budget_usd:.4f}", "--lock-wait", str(MAP_LOCK_WAIT_S)]
         for doc in docs:
             command += ["--doc", doc]
@@ -644,7 +646,11 @@ class KbPublisher:
             raise KbStepFailed("review accept", done.output)
 
     def run_kb(
-        self, topic: str, budget_usd: float, docs: list[str] | None = None
+        self,
+        topic: str,
+        budget_usd: float,
+        docs: list[str] | None = None,
+        before_map: Callable[[], None] | None = None,
     ) -> tuple[float, set[str], bool]:
         """The steps in order, classify and link within what is left of the budget, and the
         map's update of `docs` after `link` (KBC-142 FR-2).
@@ -664,6 +670,8 @@ class KbPublisher:
             named |= undecided
             unnamed = unnamed or anonymous
             if step == "link" and STEPS[number + 1 :] == ("index",):
+                if self.map is not None and docs and before_map is not None:
+                    before_map()
                 spent += self.update_map(topic, docs or [], max(0.0, budget_usd - spent))
         return spent, named, unnamed
 
