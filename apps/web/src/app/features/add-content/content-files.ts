@@ -115,7 +115,7 @@ export interface PickedFile {
 
 /** A file or folder (its path ends in `/`) the browser could not read. */
 const unreadableOf = (name: string, path: string): PickedFile => ({
-  file: new File([], name),
+  file: new File([], name, { lastModified: 0 }),
   path,
   unreadable: true,
 });

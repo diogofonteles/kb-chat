@@ -130,6 +130,9 @@ describe('reading a folder', () => {
       ['Pasta/sumiu.pdf', true],
       ['Pasta/Trancada/', true],
     ]);
+    // The same marker every time: dropping the folder again adds no second line.
+    expect(found[1]?.file.lastModified).toBe(0);
+    expect(found[2]?.file.lastModified).toBe(0);
     const sorted = found.map((one) => sortPicked(one));
     expect(sorted[0]).toEqual({ role: 'document', problem: '' });
     expect(sorted[1]).toEqual({
