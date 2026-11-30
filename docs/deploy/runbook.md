@@ -258,7 +258,10 @@ deploy/scripts/push-kb-keys.sh --host nova-alexandria
 #   .env.before-vault; põe o dono 10001, as pastas do worker, o token e o perfil `vault`; sobe
 #   API + worker; só então grava a marca vault/.server-owns-vault (se algo falhar, o .env volta);
 # - no Mac, os perfis do transcritor que sincronizavam com esse host perdem "sync_host" e
-#   "vault_path": continuam transcrevendo e baixando links, sem publicar nem sincronizar
+#   "vault_path" e o LaunchAgent deles é reescrito sem KB_CHAT_VAULT: continuam transcrevendo e
+#   baixando links, sem publicar nem sincronizar
+# rode do checkout principal (~/dev/personal/kb-chat), nunca de um worktree: o LaunchAgent do
+# perfil é reescrito apontando para o checkout de onde o comando rodou
 deploy/scripts/sync-vault.sh --host nova-alexandria --hot --final
 ```
 
