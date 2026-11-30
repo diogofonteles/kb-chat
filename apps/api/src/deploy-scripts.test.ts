@@ -549,7 +549,10 @@ describe('sync-vault.sh and the collection map (KBC-141 FR-3)', () => {
     const mac = await aMacWithMap('fails');
     const nested = join(mac.env.KB_VAULT, 'udv', 'palavra-do-mestre');
     await mkdir(join(nested, 'map'), { recursive: true });
-    await writeFile(join(mac.env.KB_VAULT, 'udv', 'topic.yaml'), 'title: UDV\n');
+    await writeFile(
+      join(mac.env.KB_VAULT, 'udv', 'topic.yaml'),
+      'title: UDV\n',
+    );
     await writeFile(join(nested, 'topic.yaml'), 'title: Palavra\n');
     const done = await run(join(SCRIPTS, 'sync-vault.sh'), {
       args: ['--host', 'ubuntu@vm', '--dry-run'],
