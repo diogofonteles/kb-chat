@@ -3,7 +3,8 @@
 The cut points come from the splitter (headings, time anchors, paragraphs); the model only
 chooses which of them to use and annotates each section. Its answer is validated before
 anything is written (FR-3): positions on block edges inside the window, contiguous coverage
-from the window's first to its last character, every heading honoured. One retry per window;
+from the window's first to its last character, every heading honoured. One retry per window (an
+answer cut at its output budget is first asked again with more room);
 a second failure sends the document to the review queue and writes nothing for it.
 """
 
@@ -22,6 +23,7 @@ from .providers import (
     ProviderError,
     ProviderUnavailable,
     Request,
+    TruncatedAnswer,
     UsageLimit,
 )
 from .splitter import Block, Window, blocks_of, windows_of
@@ -36,6 +38,10 @@ NO_TEACHING = "sem ensinamento"
 # KBC-148 BR-4: a model's description of an image is never the author's teaching.
 GENERATED_REASON = "descrição gerada por modelo, não é texto do autor"
 ATTEMPTS = 2
+# A window's answer cut at its output budget is asked again with twice the room, up to the
+# ceiling, before it counts as a failed try: a dense window's propositions outgrow 8,000 tokens.
+SECTIONS_TOKENS = 8_000
+SECTIONS_TOKENS_MAX = 32_000
 
 SYSTEM = (
     "You index a study collection of Hermetic and esoteric teachings written in Brazilian "
@@ -294,16 +300,23 @@ def _read_window(ledger: Ledger, doc: Document, window: Window) -> _WindowResult
     """One window with its tries: its sections, or why not (an outage is no fault of the
     source and nothing for a person). A usage limit or the budget goes up to the run."""
     problem, outage = "", False
-    for _attempt in range(ATTEMPTS):
-        request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window))
+    max_tokens, attempt = SECTIONS_TOKENS, 0
+    while attempt < ATTEMPTS:
+        request = Request("sections", SYSTEM, INSTRUCTIONS, _payload(doc, window), max_tokens)
         try:
             return _WindowResult(validate_window(window, ledger.ask_json(request), doc))
         except UsageLimit:
             raise
         except ProviderUnavailable as err:
             problem, outage = str(err), True
+        except TruncatedAnswer as err:
+            problem, outage = str(err), False
+            if max_tokens < SECTIONS_TOKENS_MAX:
+                max_tokens = min(max_tokens * 2, SECTIONS_TOKENS_MAX)
+                continue  # more room, not another try
         except (InvalidSections, ProviderError) as err:
             problem, outage = str(err), False
+        attempt += 1
     return _WindowResult(None, problem, outage)
 
 

@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import threading
 
 import pytest
 
@@ -353,3 +354,33 @@ def run_check_ok(topic) -> bool:
     from kb_map.check import run_check
 
     return run_check(topic) == []
+
+
+def test_a_slow_source_does_not_hold_the_other_workers(vault):
+    topic = _collection(vault, 8)
+    _approve(topic)
+    inner = Model().provider()
+    others = threading.Semaphore(0)
+    waited: list[bool] = []
+
+    class SlowFirst:
+        name = "claude"
+
+        def ask(self, request: Request):
+            if request.task == "sections":
+                doc = request.payload["document"]["id"]
+                if doc.endswith("aula-00.md"):
+                    # Ends only after the other 7 sources were asked: a wave of 2 would wait.
+                    waited.append(all(others.acquire(timeout=5) for _ in range(7)))
+                else:
+                    others.release()
+            return inner.ask(request)
+
+    code = Backfill(
+        topic, Ledger(SlowFirst()), sleep=lambda _s: None, say=lambda _l: None, workers=2
+    ).run(pilot=False, subject=None)
+
+    assert code == 0
+    assert waited == [True]
+    state = read_json(MapLayout(topic).backfill_file)
+    assert all(d["state"] == "done" for d in state["docs"].values())
