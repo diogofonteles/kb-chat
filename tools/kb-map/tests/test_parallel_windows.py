@@ -164,3 +164,25 @@ def test_the_backfill_passes_its_window_workers(vault, monkeypatch):
     )
     assert code == 0
     assert seen and all(w == 3 for w in seen)
+
+
+def test_a_window_cut_at_its_output_budget_is_asked_again_with_more_room(vault):
+    topic = _book(vault, parts=2)
+    model = Model()
+    model.cut_below["sections"] = 12_000  # 8,000 tokens are not enough for these windows
+    asked: list[int] = []
+    provider = model.provider()
+    answer = provider.ask
+
+    def spy(request):
+        asked.append(request.max_tokens)
+        return answer(request)
+
+    provider.ask = spy
+    queue = ReviewQueue(MapLayout(topic))
+
+    outcome = extract_document(topic, Ledger(provider), queue, DOC)
+
+    assert outcome.state == "written"
+    assert 8_000 in asked and max(asked) >= 12_000
+    assert asked.count(8_000) == _windows(topic)  # a cut is never asked again at the same size
