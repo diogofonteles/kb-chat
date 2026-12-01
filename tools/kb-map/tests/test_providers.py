@@ -222,6 +222,17 @@ def test_a_claude_cli_with_no_account_is_refused_before_any_step(monkeypatch, sa
     assert asked == [["claude", "auth", "status"]]
 
 
+@pytest.mark.parametrize(
+    "failure", [FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 60)]
+)
+def test_a_claude_cli_that_cannot_say_its_account_is_refused(failure):
+    def runner(command, **kwargs):
+        raise failure
+
+    with pytest.raises(ProviderError, match=r"claude could not run"):
+        ClaudeCliProvider(runner=runner).ensure_signed_in()
+
+
 def test_a_signed_in_claude_cli_passes_the_check():
     def runner(command, **kwargs):
         return subprocess.CompletedProcess(command, 0, stdout='{"loggedIn": true}', stderr="")
