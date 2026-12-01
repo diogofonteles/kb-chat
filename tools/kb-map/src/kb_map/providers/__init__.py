@@ -251,5 +251,9 @@ def build_provider(name: str, kb_config: dict[str, Any], model: str | None = Non
     if name in ("claude", "codex"):
         from .cli_agents import ClaudeCliProvider, CodexCliProvider
 
-        return ClaudeCliProvider(model=model) if name == "claude" else CodexCliProvider(model=model)
+        if name == "codex":
+            return CodexCliProvider(model=model)
+        claude = ClaudeCliProvider(model=model)
+        claude.ensure_signed_in()
+        return claude
     raise ProviderError(f"unknown provider {name!r} (one of {', '.join(PROVIDER_NAMES)})")
