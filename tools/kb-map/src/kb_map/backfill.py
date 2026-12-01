@@ -14,6 +14,7 @@
   check passes.
 """
 
+import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -46,6 +47,9 @@ MAX_WAIT_S = 6 * 3600
 MAX_PAUSES = 48
 LOCK_WAIT_S = 3600.0
 TREE_CHECKPOINT_EVERY = 10
+# Sources per worker in one hold of the map lock (`backfill --workers`): few holds, short waits
+# for the transcriber's update between them.
+SOURCES_PER_HOLD = 8
 
 # Claude Code's aliases: the fastest model cuts sections, the strongest builds the tree and
 # writes the dossiers (KBC-143 scope). Codex and OpenRouter keep their own defaults.
@@ -265,9 +269,10 @@ class Backfill:
             )
         ]
         if self.workers > 1:
-            for start in range(0, len(todo), self.workers):
-                wave = todo[start : start + self.workers]
-                self._retrying("sections", lambda wave=wave: self._wave(wave, total))
+            size = self.workers * SOURCES_PER_HOLD
+            for start in range(0, len(todo), size):
+                batch = todo[start : start + size]
+                self._retrying("sections", lambda batch=batch: self._batch(batch, total))
             return
         for number, doc in todo:
             begun = time.monotonic()
@@ -281,12 +286,17 @@ class Backfill:
         detail = f" ({outcome.detail})" if outcome.detail else ""
         self.say(f"[{number}/{total}] {outcome.state:9} {doc}{detail}")
 
-    def _wave(self, wave: list[tuple[int, str]], total: int) -> None:
-        """Up to `workers` sources cut at once (the model calls are what takes the time), under
-        one hold of the map lock; the transcriber's update can run between waves (NFR-1). A
-        usage limit or the budget in one source stops the wave after the others are kept."""
+    def _batch(self, batch: list[tuple[int, str]], total: int) -> None:
+        """`workers` sources cut at once from a queue: a worker that ends takes the next source,
+        so one long book holds one worker, not the others (the model calls are what takes the
+        time). One hold of the map lock per batch, so the transcriber's update can run between
+        batches (NFR-1). A usage limit or the budget lets no new source leave; the ones in
+        flight end and are kept, then the stop goes up and the batch is asked again."""
+        halt = threading.Event()
 
         def cut(doc: str):
+            if halt.is_set():
+                return None  # never left: the retry asks it
             begun = time.monotonic()
             return (
                 extract_safely(
@@ -302,15 +312,19 @@ class Backfill:
         stop: BaseException | None = None
         with map_lock(self.topic, LOCK_WAIT_S):
             try:
-                with ThreadPoolExecutor(max_workers=len(wave)) as pool:
-                    futures = {pool.submit(cut, doc): (number, doc) for number, doc in wave}
+                with ThreadPoolExecutor(max_workers=min(self.workers, len(batch))) as pool:
+                    futures = {pool.submit(cut, doc): (number, doc) for number, doc in batch}
                     for future in as_completed(futures):
                         number, doc = futures[future]
                         try:
-                            outcome, begun = future.result()
+                            done = future.result()
                         except (UsageLimit, BudgetExceeded) as err:
+                            halt.set()
                             stop = stop or err
                             continue
+                        if done is None:
+                            continue
+                        outcome, begun = done
                         self._record(number, total, doc, outcome, time.monotonic() - begun)
             finally:
                 self.queue.save()
