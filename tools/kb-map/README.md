@@ -89,6 +89,7 @@ of every section (BR-4). YouTube links are refused: they go through the transcri
   CLAUDE_CONFIG_DIR=~/.claude-map claude        # once: /login with the other account, then /exit
   CLAUDE_CONFIG_DIR=~/.claude-map kb-map --vault <vault> backfill <topic> --provider claude ...
   ```
+
 - `--max-usd <n>` is a hard budget. The run stops before a call that would pass it, keeps what
   it saved, and exits 3. Run the command again to resume, since every step is incremental.
   Codex reports no cost, so `--max-usd` cannot limit it.
