@@ -1,8 +1,9 @@
 """The owner's subscriptions through their CLIs: Claude Code (`claude -p`) and Codex (`codex exec`).
 
-The prompt goes on stdin, never in argv; each run happens in an empty temporary folder so the
-agent has no vault files around to wander into. Claude reports a cost (notional on a
-subscription), which the ledger counts; Codex reports none, so `--max-usd` cannot bound it.
+The prompt goes on stdin (Claude's system prompt in a file), never in argv; each run happens
+in an empty temporary folder so the agent has no vault files around to wander into. Claude
+reports a cost (notional on a subscription), which the ledger counts; Codex reports none, so
+`--max-usd` cannot bound it.
 """
 
 import json
@@ -20,10 +21,15 @@ TIMEOUT_S = 900
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
+_NO_TOOL = "Do not use any tool. Read the input and answer."
+
+
+def _system(request: Request) -> str:
+    return f"{request.system}\n\n{_NO_TOOL}"
+
+
 def _prompt(request: Request) -> str:
-    return (
-        f"{request.system}\n\nDo not use any tool. Read the input and answer.\n\n{request.prompt()}"
-    )
+    return f"{_system(request)}\n\n{request.prompt()}"
 
 
 # What a command line says when its API failed, not the content: an outage (KBC-142).
@@ -46,6 +52,22 @@ def _raise_limit(output: str) -> None:
         raise limit
 
 
+# What `claude -p` loads by itself and the map never uses: the user's and project's settings
+# (with their plugins and hooks), MCP servers, skills and commands, the default system prompt
+# and its dynamic sections, and the saved session. Measured 2026-12-01: a one-word question
+# took about 65,000 input tokens with them and 576 without, on the subscription's usage limit
+# (KBC-200). The account stays the CLI's own: `CLAUDE_CONFIG_DIR` picks another one.
+_CLAUDE_LEAN = [
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--exclude-dynamic-system-prompt-sections",
+]
+_CLAUDE_SYSTEM_FILE = "system.txt"
+
+
 class ClaudeCliProvider:
     name = "claude"
 
@@ -53,16 +75,47 @@ class ClaudeCliProvider:
         self.model = model
         self._run = runner
 
+    def ensure_signed_in(self) -> None:
+        """Refuses a CLI with no account before any step: no model is called (KBC-200).
+
+        Signed out, every call is an outage, so a backfill would go through all its sources
+        asking for nothing. `claude auth status` reads the account `CLAUDE_CONFIG_DIR` names.
+        """
+        try:
+            done = self._run(
+                ["claude", "auth", "status"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired) as err:
+            raise ProviderUnavailable(f"claude could not run: {err}") from None
+        try:
+            status = json.loads(done.stdout)
+        except json.JSONDecodeError:
+            status = None
+        if not isinstance(status, dict) or status.get("loggedIn") is not True:
+            folder = os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
+            raise ProviderUnavailable(
+                f"claude has no account signed in at {folder}: run `claude` there and /login"
+            )
+
     def ask(self, request: Request) -> Reply:
-        # No tool at all: a second turn can then only be the CLI going on past its limit.
-        command = ["claude", "-p", "--output-format", "json", "--tools", ""]
-        if self.model:
-            command += ["--model", self.model]
         with tempfile.TemporaryDirectory(prefix="kb-map-claude-") as empty:
+            # The request's own instructions are the whole system prompt, from a file: argv
+            # carries no text of the request.
+            system = Path(empty) / _CLAUDE_SYSTEM_FILE
+            system.write_text(_system(request), encoding="utf-8")
+            # No tool at all: a second turn can then only be the CLI going on past its limit.
+            command = ["claude", "-p", "--output-format", "json", "--tools", ""]
+            command += ["--system-prompt-file", str(system), *_CLAUDE_LEAN]
+            if self.model:
+                command += ["--model", self.model]
             try:
                 done = self._run(
                     command,
-                    input=_prompt(request),
+                    input=request.prompt(),
                     capture_output=True,
                     text=True,
                     check=False,

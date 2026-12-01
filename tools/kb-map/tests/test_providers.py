@@ -164,18 +164,83 @@ def test_claude_gets_the_prompt_on_stdin_and_reports_its_cost():
 
     reply = ClaudeCliProvider(model="haiku", runner=runner).ask(REQUEST)
     assert reply.usd == 0.02
-    assert seen["command"] == [
-        "claude",
-        "-p",
-        "--output-format",
-        "json",
-        "--tools",
-        "",
-        "--model",
-        "haiku",
-    ]
+    command = seen["command"]
+    assert command[:6] == ["claude", "-p", "--output-format", "json", "--tools", ""]
+    assert command[-2:] == ["--model", "haiku"]
     assert '"blocks"' in seen["input"]
     assert "kb-map-claude-" in seen["cwd"]
+
+
+def test_claude_loads_nothing_the_map_does_not_use():
+    # Measured 2026-12-01: the CLI's own prompt, settings, plugins, MCP servers and skills took
+    # about 65,000 input tokens of the subscription per call; without them, 576 (KBC-200).
+    seen = {}
+
+    def runner(command, **kwargs):
+        file = command[command.index("--system-prompt-file") + 1]
+        seen["command"], seen["input"] = command, kwargs["input"]
+        with open(file, encoding="utf-8") as system:
+            seen["system"] = system.read()
+        envelope = {"result": "{}", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    ClaudeCliProvider(runner=runner).ask(Request("sections", "Split it.", "do it", {"a": 1}))
+    command = seen["command"]
+    assert command[command.index("--setting-sources") + 1] == ""
+    for flag in (
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--exclude-dynamic-system-prompt-sections",
+    ):
+        assert flag in command
+    # The request's instructions are the whole system prompt, read from a file, never argv.
+    assert seen["system"].startswith("Split it.")
+    assert "Split it." not in seen["input"]
+    assert not any("Split it." in part for part in command)
+    assert '"a": 1' in seen["input"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        '{"loggedIn": false, "authMethod": "none"}',
+        "not json",
+        "",
+    ],
+)
+def test_a_claude_cli_with_no_account_is_refused_before_any_step(monkeypatch, said):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/Users/owner/.claude-second")
+    asked = []
+
+    def runner(command, **kwargs):
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=said, stderr="")
+
+    with pytest.raises(ProviderError, match=r"no account signed in at /Users/owner/.claude-second"):
+        ClaudeCliProvider(runner=runner).ensure_signed_in()
+    assert asked == [["claude", "auth", "status"]]
+
+
+def test_a_signed_in_claude_cli_passes_the_check():
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, stdout='{"loggedIn": true}', stderr="")
+
+    ClaudeCliProvider(runner=runner).ensure_signed_in()
+
+
+def test_claude_runs_on_the_account_its_config_folder_names(monkeypatch):
+    # Another subscription is another CLAUDE_CONFIG_DIR, signed in once with `claude`.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/Users/owner/.claude-second")
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen["env"] = kwargs["env"]
+        envelope = {"result": "{}", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    ClaudeCliProvider(runner=runner).ask(REQUEST)
+    assert seen["env"]["CLAUDE_CONFIG_DIR"] == "/Users/owner/.claude-second"
 
 
 def test_claude_answers_within_the_requests_token_budget(monkeypatch):
