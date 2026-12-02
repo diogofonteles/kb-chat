@@ -4,6 +4,7 @@ import io
 import json
 import subprocess
 import urllib.error
+from collections.abc import Callable
 
 import pytest
 
@@ -11,9 +12,11 @@ from kb_map.providers import (
     BudgetExceeded,
     Ledger,
     ProviderError,
+    ProviderUnavailable,
     Reply,
     Request,
     TruncatedAnswer,
+    UsageLimit,
     build_provider,
     parse_json_object,
 )
@@ -495,3 +498,68 @@ def test_the_call_ceiling_counts_an_invalid_answer_once():
     assert len(provider.calls) == 2  # both asked: one invalid answer is one call
     with pytest.raises(BudgetExceeded):
         ledger.ask_json(REQUEST)
+
+
+def _failed(envelope: dict) -> Callable[..., subprocess.CompletedProcess]:
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stdout=json.dumps(envelope), stderr="")
+
+    return runner
+
+
+def test_a_claude_answer_over_its_output_maximum_is_a_truncated_answer():
+    # Measured on claude 2.1.334 (2026-12-02): past its output limit the CLI exits 1 with
+    # is_error and says so in the result; it is a cut, not an outage.
+    said = (
+        "API Error: Claude's response exceeded the 8000 output token maximum. To configure "
+        "this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable."
+    )
+    runner = _failed({"result": said, "is_error": True, "total_cost_usd": 0.1, "num_turns": 4})
+    provider = ClaudeCliProvider(runner=runner)
+    assert provider.ask(REQUEST).truncated is True
+    with pytest.raises(TruncatedAnswer):
+        Ledger(provider).ask_json(REQUEST)
+
+
+def test_a_failed_claude_run_is_a_usage_limit_only_by_what_it_says_not_by_its_envelope():
+    # The envelope's own fields are no message: only its result says why the run failed.
+    envelope = {
+        "result": "API Error: 500 Internal server error",
+        "is_error": True,
+        "rate_limit_tier": "default_claude_max",
+        "note": "quota",
+    }
+    with pytest.raises(ProviderUnavailable) as err:
+        ClaudeCliProvider(runner=_failed(envelope)).ask(REQUEST)
+    assert not isinstance(err.value, UsageLimit)
+
+    limited = _failed({"result": "Claude AI usage limit reached|1763290800", "is_error": True})
+    with pytest.raises(UsageLimit, match="usage limit reached"):
+        ClaudeCliProvider(runner=limited).ask(REQUEST)
+
+
+@pytest.mark.parametrize(
+    "gone", [FileNotFoundError(2, "No such file"), OSError(8, "Exec format error")]
+)
+def test_a_claude_cli_being_updated_is_waited_for_and_asked_again(gone):
+    calls, slept = [], []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if len(calls) < 3:
+            raise gone
+        envelope = {"result": '{"ok": true}', "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    provider = ClaudeCliProvider(runner=runner, pause=slept.append)
+    assert Ledger(provider).ask_json(REQUEST) == {"ok": True}
+    assert len(calls) == 3 and len(slept) == 2
+
+
+def test_a_claude_cli_gone_for_good_is_an_outage():
+    def runner(command, **kwargs):
+        raise FileNotFoundError(2, "No such file")
+
+    provider = ClaudeCliProvider(runner=runner, pause=lambda _s: None)
+    with pytest.raises(ProviderUnavailable, match="could not run"):
+        provider.ask(REQUEST)
