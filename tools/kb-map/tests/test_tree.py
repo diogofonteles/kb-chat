@@ -242,3 +242,17 @@ def test_the_review_file_and_the_index_show_the_tree_with_counts(vault):
     assert "## Sete Princípios" in index
     assert "  - [[Ritmo]] — O princípio: Ritmo (3 trechos, 1 fontes)" in index
     assert "## Fila de revisão" in index
+
+
+def test_an_assignment_cut_at_max_tokens_is_asked_again_with_more_room(vault):
+    topic = build_corpus(vault)
+    model = Model()
+    extract_all(topic, model)
+    model.cut_below = {"assign": 10_000}
+
+    report, provider = build_tree(topic, model)
+
+    assigns = [c.max_tokens for c in provider.calls if c.task == "assign"]
+    assert assigns[:2] == [6_000, 16_000]
+    assert report.unplaced == []
+    assert all(_tree(topic).assignments[k].nodes for k in load_sections(MapLayout(topic)))
