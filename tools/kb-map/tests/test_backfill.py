@@ -384,3 +384,21 @@ def test_a_slow_source_does_not_hold_the_other_workers(vault):
     assert waited == [True]
     state = read_json(MapLayout(topic).backfill_file)
     assert all(d["state"] == "done" for d in state["docs"].values())
+
+
+@pytest.mark.parametrize(
+    ("said", "within_a_day"),
+    [
+        ("You've hit your 5-hour limit · resets 12:50pm (America/Sao_Paulo)", True),
+        ("You've hit your weekly limit · resets Dec 8, 9am (America/Sao_Paulo)", False),
+    ],
+)
+def test_the_cli_s_named_limits_are_usage_limits(said, within_a_day):
+    # Seen 2026-12-02 (claude 2.1.334): the tree and the dossiers failed on it, never paused.
+    limit = usage_limit_in(said, now=0)
+    assert limit is not None
+    if within_a_day:
+        assert 0 < limit.resume_after_s <= 24 * 3600
+    claude = ClaudeCliProvider(runner=_done(1, json.dumps({"is_error": True, "result": said})))
+    with pytest.raises(UsageLimit):
+        claude.ask(Request("dossier", "s", "i", {}))

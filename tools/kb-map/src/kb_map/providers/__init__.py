@@ -83,9 +83,11 @@ class UsageLimit(ProviderError):
 
 # What Claude Code and Codex print when the subscription's window is used up (seen in their
 # output: "Claude AI usage limit reached|1763290800", "5-hour limit reached ∙ resets 3pm",
-# "You've hit your usage limit ... try again in 2 hours", `usage_limit_reached`).
+# "You've hit your usage limit ... try again in 2 hours", `usage_limit_reached`, and since
+# claude 2.1.334 "You've hit your 5-hour limit · resets 12:50pm" or "your weekly limit").
 _LIMIT = re.compile(
-    r"usage[ _]limit|limit reached|hit your (?:usage )?limit|rate[ _]limit|quota|too many requests",
+    r"usage[ _]limit|limit reached|hit your (?:[\w-]+ )?limit|rate[ _]limit|quota"
+    r"|too many requests",
     re.IGNORECASE,
 )
 _RESET_EPOCH = re.compile(r"\|(\d{10})\b")
