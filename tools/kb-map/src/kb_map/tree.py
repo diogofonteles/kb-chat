@@ -384,6 +384,11 @@ class SplitOutcome:
     failed: dict[str, str] = field(default_factory=dict)
 
 
+# An assignment cut at its output budget is asked again once with more room.
+ASSIGN_TOKENS = 6_000
+ASSIGN_TOKENS_MAX = 16_000
+
+
 class TreeBuilder:
     def __init__(
         self,
@@ -554,6 +559,7 @@ class TreeBuilder:
         missing = list(batch)
         errors = 0
         outages = 0
+        max_tokens = ASSIGN_TOKENS
         for _attempt in range(2):
             payload = {
                 "subjects": self._catalog(candidates),
@@ -561,12 +567,16 @@ class TreeBuilder:
             }
             try:
                 reply = self.ledger.ask_json(
-                    Request("assign", SYSTEM, ASSIGN_INSTRUCTIONS, payload, max_tokens=6000)
+                    Request("assign", SYSTEM, ASSIGN_INSTRUCTIONS, payload, max_tokens=max_tokens)
                 )
             except UsageLimit:
                 raise
             except ProviderUnavailable:
                 outages += 1
+                continue
+            except TruncatedAnswer:
+                errors += 1
+                max_tokens = ASSIGN_TOKENS_MAX  # the second try gets room for the whole batch
                 continue
             except ProviderError:
                 errors += 1
