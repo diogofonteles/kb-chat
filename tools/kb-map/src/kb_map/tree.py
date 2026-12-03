@@ -25,6 +25,7 @@ from typing import Any
 
 from .layout import FORMAT_VERSION, MapLayout, ReviewQueue, now, read_json, write_json
 from .providers import (
+    BudgetExceeded,
     Ledger,
     ProviderError,
     ProviderUnavailable,
@@ -443,7 +444,13 @@ class TreeBuilder:
         self._assign(
             pending, [node.id for node in self.tree.nodes.values()], fallback=None, checkpoint=True
         )
-        self._refine_all()
+        try:
+            self._refine_all()
+        except (UsageLimit, BudgetExceeded):
+            # Every split already applied leaves each section placed: a pause keeps them, so
+            # the run after it goes on from there instead of splitting everything again.
+            self.tree.save(self.layout)
+            raise
         self._enforce_min_size()
         apply_owner_edits(self.tree, self.edits)
         self._filter_synonyms()
@@ -621,23 +628,59 @@ class TreeBuilder:
     # ---- splitting and merging -------------------------------------------------------------
 
     def _refine_all(self) -> None:
-        work = [node.id for node in self.tree.roots()]
-        while work:
-            node_id = work.pop(0)
-            if node_id not in self.tree.nodes:
-                continue
-            members = self.tree.confirmed(node_id)
-            kids = self.tree.children(node_id)
-            is_root = self.tree.nodes[node_id].parent is None
-            first_split = not kids and is_root and len(members) >= 2 * self.min_size
-            if self.tree.depth(node_id) < MAX_DEPTH and (
-                self._grew_past_limit(node_id, members) or first_split
-            ):
-                self._split(node_id, members)
-            elif kids and members:
-                # New sections that landed on a parent go down to its children.
-                self._assign(members, [k.id for k in kids], fallback=node_id)
-            work.extend(child.id for child in self.tree.children(node_id))
+        """Splits what grew too large, level by level from the roots: the splits of one level
+        are asked `workers` at a time (each touches only its own node), then applied in order."""
+        level = [node.id for node in self.tree.roots()]
+        while level:
+            due = [node_id for node_id in level if self._due_split(node_id)]
+            payloads = [self._refine_payload(n, self.tree.confirmed(n)) for n in due]
+            replies = self._refine_replies(payloads)
+            try:
+                for node_id in level:
+                    reply = next(replies)[0] if node_id in due else None
+                    if node_id not in self.tree.nodes:
+                        continue
+                    members = self.tree.confirmed(node_id)
+                    kids = self.tree.children(node_id)
+                    if node_id in due:
+                        self._apply_split(node_id, members, reply)
+                    elif kids and members:
+                        # New sections that landed on a parent go down to its children.
+                        self._assign(members, [k.id for k in kids], fallback=node_id)
+            finally:
+                replies.close()
+            level = [
+                child.id
+                for node_id in level
+                if node_id in self.tree.nodes
+                for child in self.tree.children(node_id)
+            ]
+
+    def _due_split(self, node_id: str) -> bool:
+        if node_id not in self.tree.nodes or self.tree.depth(node_id) >= MAX_DEPTH:
+            return False
+        members = self.tree.confirmed(node_id)
+        is_root = self.tree.nodes[node_id].parent is None
+        first_split = not self.tree.children(node_id) and is_root
+        first_split = first_split and len(members) >= 2 * self.min_size
+        return self._grew_past_limit(node_id, members) or first_split
+
+    def _refine_replies(
+        self, payloads: list[dict[str, Any]]
+    ) -> Iterator[tuple[dict[str, Any] | None, ProviderError | None]]:
+        """Each split's answer, in order (see `_answers`)."""
+        if self.workers <= 1:
+            for payload in payloads:
+                yield self._refine_reply(payload)
+            return
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            futures = [pool.submit(self._refine_reply, payload) for payload in payloads]
+            try:
+                for future in futures:
+                    yield future.result()
+            finally:
+                for future in futures:
+                    future.cancel()
 
     def _grew_past_limit(self, node_id: str, members: list[str]) -> bool:
         """Over `max_size`, not pinned by the owner, and, in an update, holding some of its own
@@ -683,11 +726,17 @@ class TreeBuilder:
         return outcome
 
     def _split(self, node_id: str, members: list[str], most: int | None = None) -> None:
+        reply = self._ask_refine(self._refine_payload(node_id, members, most))
+        self._apply_split(node_id, members, reply)
+
+    def _refine_payload(
+        self, node_id: str, members: list[str], most: int | None = None
+    ) -> dict[str, Any]:
         node = self.tree.nodes[node_id]
         sample = members
         if len(members) > REFINE_SAMPLE:
             sample = sorted(self.rng.sample(members, REFINE_SAMPLE))
-        payload = {
+        return {
             "subject": {
                 "name": node.name,
                 "description": node.description,
@@ -698,7 +747,8 @@ class TreeBuilder:
             "max": most or self.max_size,
             "sections": [self.sections[key].brief() for key in sample],
         }
-        reply = self._ask_refine(payload)
+
+    def _apply_split(self, node_id: str, members: list[str], reply: dict[str, Any] | None) -> None:
         if reply is None:
             return
         groups = [g for g in reply.get("children") or [] if isinstance(g, dict) and g.get("name")]
@@ -732,6 +782,14 @@ class TreeBuilder:
     def _ask_refine(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """The split's groups, or None when the model fails (the node stays as it is, and
         `refine_error` says why)."""
+        reply, self.refine_error = self._refine_reply(payload)
+        return reply
+
+    def _refine_reply(
+        self, payload: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, ProviderError | None]:
+        """The split's groups and no error, or None and why the model failed."""
+        error: ProviderError | None = None
         for max_tokens in (REFINE_TOKENS, REFINE_TOKENS_MAX):
             try:
                 reply = self.ledger.ask_json(
@@ -740,14 +798,12 @@ class TreeBuilder:
             except UsageLimit:
                 raise
             except TruncatedAnswer as err:
-                self.refine_error = err
+                error = err
                 continue  # many sections: once more with room for every group
             except ProviderError as err:
-                self.refine_error = err
-                return None
-            self.refine_error = None  # a later try answered: an earlier cut is no failure
-            return reply
-        return None
+                return None, err
+            return reply, None  # a later try answered: an earlier cut is no failure
+        return None, error
 
     def _child_for(self, parent: str, group: dict[str, Any]) -> str | None:
         name = str(group["name"]).strip()
