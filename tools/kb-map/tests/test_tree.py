@@ -1,13 +1,19 @@
 """KBC-140: the subject tree with synonyms, the owner's review and its fixed corrections."""
 
+import threading
+
+import pytest
+
 from conftest import write_concept, write_doc
 from corpus import ML, build_corpus, build_tree, extract_all
 from fakes import Model
 from kb_map.index_md import write_index
 from kb_map.layout import MapLayout, ReviewQueue
+from kb_map.providers import Ledger, UsageLimit
 from kb_map.sectionsdb import load_sections
+from kb_map.textutil import fold
 from kb_map.titles import page_titles
-from kb_map.tree import Tree, apply_corrections
+from kb_map.tree import Tree, TreeBuilder, apply_corrections
 from kb_map.tree_review import render_review
 from kb_map.vault import Vault
 
@@ -256,3 +262,85 @@ def test_an_assignment_cut_at_max_tokens_is_asked_again_with_more_room(vault):
     assert assigns[:2] == [6_000, 16_000]
     assert report.unplaced == []
     assert all(_tree(topic).assignments[k].nodes for k in load_sections(MapLayout(topic)))
+
+
+def _two_subjects_to_split(vault):
+    """Ritmo and Polaridade, 12 sections each in two kinds: each root is split in two."""
+    write_concept(vault, "Ritmo", "O princípio do ritmo.")
+    write_concept(vault, "Polaridade", "O princípio da polaridade.")
+    chapters = []
+    for n in range(24):
+        teaching = [
+            "o pêndulo do ritmo oscila",
+            "o fluxo e refluxo do ritmo",
+            "a polaridade do quente",
+            "a polaridade do frio",
+        ][n % 4]
+        chapters.append(f"# Parte {n}\n\nNesta parte, {teaching}.\n")
+    write_doc(vault, "raw/articles/tratado.md", "\n".join(chapters), title="Tratado", **ML)
+    topic = Vault(vault).topic("hermetismo")
+    model = Model()
+    model.refine_key = lambda text: next(
+        (k for k in ("pendulo", "fluxo", "quente", "frio") if k in fold(text)), None
+    )
+    model.refine_names = {
+        "pendulo": ("Pêndulo", ["pêndulo"]),
+        "fluxo": ("Fluxo e refluxo", ["fluxo e refluxo"]),
+        "quente": ("Quente", ["quente"]),
+        "frio": ("Frio", ["frio"]),
+    }
+    extract_all(topic, model)
+    return topic, model
+
+
+class _RefinesTogether:
+    """The model, but a split answers only once the other root's split was asked too."""
+
+    def __init__(self, model):
+        self.inner = model.provider()
+        self.name = "fake"
+        self.together = threading.Barrier(2, timeout=5)
+
+    def ask(self, request):
+        if request.task == "refine":
+            self.together.wait()
+        return self.inner.ask(request)
+
+
+def test_the_splits_of_one_level_are_asked_at_once(vault):
+    topic, model = _two_subjects_to_split(vault)
+    provider = _RefinesTogether(model)
+    queue = ReviewQueue(MapLayout(topic))
+
+    TreeBuilder(topic, Ledger(provider), queue, workers=2).build()
+
+    tree = _tree(topic)
+    assert {n.name for n in tree.children("ritmo")} == {"Pêndulo", "Fluxo e refluxo"}
+    assert {n.name for n in tree.children("polaridade")} == {"Quente", "Frio"}
+
+
+class _LimitAtSecondRefine:
+    def __init__(self, model):
+        self.inner = model.provider()
+        self.name = "claude"
+        self.refines = 0
+
+    def ask(self, request):
+        if request.task == "refine":
+            self.refines += 1
+            if self.refines == 2:
+                raise UsageLimit("You've hit your 5-hour limit", resume_after_s=60)
+        return self.inner.ask(request)
+
+
+def test_a_usage_limit_between_splits_keeps_the_splits_already_made(vault):
+    topic, model = _two_subjects_to_split(vault)
+    queue = ReviewQueue(MapLayout(topic))
+
+    with pytest.raises(UsageLimit):
+        TreeBuilder(topic, Ledger(_LimitAtSecondRefine(model)), queue).build()
+
+    tree = _tree(topic)
+    split = [root for root in ("ritmo", "polaridade") if tree.children(root)]
+    assert len(split) == 1
+    assert all(tree.assignments[key].nodes for key in load_sections(MapLayout(topic)))
