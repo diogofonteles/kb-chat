@@ -156,11 +156,6 @@ export class StudyService {
     this.deps.store.setHidden(topic, hidden, this.deps.now());
   }
 
-  /** The collections whose study mode a master hid (D2), for the sidebar. */
-  hiddenTopics(): string[] {
-    return this.deps.store.hiddenTopics();
-  }
-
   hidden(topic: string): boolean {
     return this.deps.store.hidden(topic);
   }

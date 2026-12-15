@@ -1,10 +1,9 @@
-import { HttpClient, httpResource } from '@angular/common/http';
-import { Injectable, computed, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
 import {
   researchEventSchema,
   studyCloseSchema,
   studyDraftSchema,
-  studyHiddenListSchema,
   studyStateSchema,
   type ResearchEvent,
   type StudyAnswers,
@@ -13,7 +12,6 @@ import {
   type StudyState,
 } from '@kb-chat/contracts';
 import { map, type Observable } from 'rxjs';
-import { SessionStore } from '@core/auth/session-store.js';
 import { parseEvents } from './research-api.js';
 
 /** Study mode's address for a collection (KBC-200). */
@@ -66,31 +64,5 @@ export class StudyApi {
     return this.http
       .post(`${lessonUrl(topic, node)}/close`, { summary })
       .pipe(map((body) => studyCloseSchema.parse(body)));
-  }
-}
-
-/**
- * The collections whose study mode a master hid (D2): members are offered none there.
- * Masters still are (they may show it again).
- */
-@Injectable({ providedIn: 'root' })
-export class StudyHidden {
-  private readonly session = inject(SessionStore);
-  private readonly list = httpResource(
-    () => (this.session.can('research') ? '/api/v1/study/hidden' : undefined),
-    { parse: (body) => studyHiddenListSchema.parse(body).topics },
-  );
-  private readonly hidden = computed(
-    () => new Set(this.list.hasValue() ? this.list.value() : []),
-  );
-
-  /** Whether the person may be offered study mode in `topic`. */
-  offered(topic: string): boolean {
-    return this.session.me()?.role === 'master' || !this.hidden().has(topic);
-  }
-
-  /** After a master hid or showed it. */
-  reload(): void {
-    this.list.reload();
   }
 }

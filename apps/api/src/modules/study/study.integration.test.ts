@@ -245,12 +245,17 @@ describe('study routes (KBC-200)', () => {
       headers: bia,
     });
     expect(removed.statusCode).toBe(403);
-    const list = await app.inject({
+    // The collection list carries the flag, for the sidebar (no request of its own).
+    const listed = await app.inject({
       method: 'GET',
-      url: '/api/v1/study/hidden',
+      url: '/api/v1/topics',
       headers: bia,
     });
-    expect(list.json()).toEqual({ topics: ['hermetismo'] });
+    expect(
+      listed
+        .json()
+        .items.find((one: { slug: string }) => one.slug === 'hermetismo'),
+    ).toMatchObject({ studyHidden: true });
     expect((await as([app, bia], 'PUT', ['/goal', GOAL])).statusCode).toBe(403);
     const draft = ['/goal/draft', { answers: GOAL.answers }] as [
       string,
@@ -262,13 +267,13 @@ describe('study routes (KBC-200)', () => {
       (await call(app, 'PUT', ['/hidden', { hidden: false }])).statusCode,
     ).toBe(204);
     expect((await as([app, bia], 'PUT', ['/goal', GOAL])).statusCode).toBe(200);
-    // Someone without the collection learns nothing of it.
+    // Someone without the collection is not told of it at all.
     const other = await member(['outro'], ['research']);
     const theirs = await app.inject({
       method: 'GET',
-      url: '/api/v1/study/hidden',
+      url: '/api/v1/topics',
       headers: other,
     });
-    expect(theirs.json()).toEqual({ topics: [] });
+    expect(JSON.stringify(theirs.json())).not.toContain('hermetismo');
   });
 });

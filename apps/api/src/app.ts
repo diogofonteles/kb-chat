@@ -545,6 +545,7 @@ async function registerCollections(
       catalog,
       service,
       mainAuthorOf: (slug) => authors.mainOf(slug),
+      studyHidden: (slug) => deps.study.hidden(slug),
       preferredTopic: (principal) =>
         deps.ai.settings.snapshot(principal)?.preferences.defaultTopic ??
         config.KB_TOPIC,

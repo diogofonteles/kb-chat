@@ -136,13 +136,6 @@ export class SqliteStudyStore implements StudyStorePort {
     );
   }
 
-  hiddenTopics(): string[] {
-    return this.db
-      .prepare('SELECT topic FROM study_hidden ORDER BY topic')
-      .all()
-      .map((row) => String(row['topic']));
-  }
-
   setHidden(topic: string, hidden: boolean, now: string): void {
     if (hidden)
       this.db

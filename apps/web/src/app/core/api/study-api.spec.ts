@@ -5,15 +5,7 @@ import {
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import type { ResearchEvent } from '@kb-chat/contracts';
-import { ApplicationRef, signal } from '@angular/core';
-import { SessionStore } from '@core/auth/session-store.js';
-import {
-  StudyApi,
-  StudyHidden,
-  lessonUrl,
-  studyPagePath,
-  studyUrl,
-} from './study-api.js';
+import { StudyApi, lessonUrl, studyPagePath, studyUrl } from './study-api.js';
 
 const BASE = '/api/v1/topics/bio%2Faulas/study';
 const ANSWERS = { purpose: 'prova', deadline: '', start: '', materials: '' };
@@ -91,37 +83,5 @@ describe('StudyApi (KBC-200)', () => {
     hide.flush(null, { status: 204, statusText: 'No Content' });
     expect(hidden).toBe(true);
     http.verify();
-  });
-});
-
-describe('StudyHidden (KBC-200 D2)', () => {
-  const hiddenFor = async (role: string) => {
-    TestBed.configureTestingModule({
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        {
-          provide: SessionStore,
-          useValue: { me: signal({ role }), can: () => true },
-        },
-      ],
-    });
-    const hidden = TestBed.inject(StudyHidden);
-    TestBed.tick();
-    TestBed.inject(HttpTestingController)
-      .expectOne('/api/v1/study/hidden')
-      .flush({ topics: ['bio'] });
-    await TestBed.inject(ApplicationRef).whenStable();
-    return hidden;
-  };
-
-  it('a member is not offered study mode where a master hid it', async () => {
-    const hidden = await hiddenFor('member');
-    expect(hidden.offered('bio')).toBe(false);
-    expect(hidden.offered('outro')).toBe(true);
-  });
-
-  it('a master still is, to show it again', async () => {
-    expect((await hiddenFor('master')).offered('bio')).toBe(true);
   });
 });

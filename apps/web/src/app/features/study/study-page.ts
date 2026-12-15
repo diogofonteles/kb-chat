@@ -23,7 +23,7 @@ import {
   type StudyState,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
-import { StudyApi, StudyHidden, studyUrl } from '@core/api/study-api.js';
+import { StudyApi, studyUrl } from '@core/api/study-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
 import { ChatStore } from '@features/chat/chat-store.js';
 import { CollectionHeading } from '@features/chat/collection-heading.js';
@@ -68,7 +68,6 @@ export class StudyPage {
   private readonly chat = inject(ChatStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly session = inject(SessionStore);
-  private readonly studyHidden = inject(StudyHidden);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
@@ -221,7 +220,7 @@ export class StudyPage {
   /** "Esconder/Mostrar o modo de estudo" (D2): masters only. */
   protected setHidden(hidden: boolean): void {
     this.run(this.api.setHidden(this.slug(), hidden), () => {
-      this.studyHidden.reload();
+      this.chat.topics.reload();
       this.written.set(null);
       this.loaded.reload();
     });
