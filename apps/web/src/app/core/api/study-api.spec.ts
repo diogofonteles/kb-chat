@@ -75,6 +75,13 @@ describe('StudyApi (KBC-200)', () => {
     expect(close.request.body).toEqual({ summary: 'Resumo.' });
     close.flush({ comment: 'Bom.', nextStep: 'Estudar Lipídios' });
     expect(next).toBe('Estudar Lipídios');
+
+    let hidden = false;
+    api.setHidden('bio/aulas', true).subscribe(() => (hidden = true));
+    const hide = http.expectOne(`${BASE}/hidden`);
+    expect(hide.request.body).toEqual({ hidden: true });
+    hide.flush(null, { status: 204, statusText: 'No Content' });
+    expect(hidden).toBe(true);
     http.verify();
   });
 });

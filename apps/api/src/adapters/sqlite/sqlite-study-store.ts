@@ -55,6 +55,16 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 2,
+    name: 'collections where a master hid study mode',
+    sql: `
+      CREATE TABLE study_hidden (
+        topic TEXT PRIMARY KEY,
+        at TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 const sourcesSchema = z.array(answerSourceSchema);
@@ -107,6 +117,33 @@ export class SqliteStudyStore implements StudyStorePort {
       .prepare('DELETE FROM study_goals WHERE person = ? AND topic = ?')
       .run(key.person, key.topic);
     return Number(result.changes) > 0;
+  }
+
+  deleteLesson(key: StudyKey, node: string): void {
+    this.db
+      .prepare(
+        `DELETE FROM study_lessons WHERE node = ? AND goal_id =
+           (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
+      )
+      .run(node, key.person, key.topic);
+  }
+
+  hidden(topic: string): boolean {
+    return (
+      this.db
+        .prepare('SELECT 1 FROM study_hidden WHERE topic = ?')
+        .get(topic) !== undefined
+    );
+  }
+
+  setHidden(topic: string, hidden: boolean, now: string): void {
+    if (hidden)
+      this.db
+        .prepare(
+          'INSERT INTO study_hidden (topic, at) VALUES (?, ?) ON CONFLICT (topic) DO NOTHING',
+        )
+        .run(topic, now);
+    else this.db.prepare('DELETE FROM study_hidden WHERE topic = ?').run(topic);
   }
 
   lesson(key: StudyKey, node: string): StoredLesson | null {

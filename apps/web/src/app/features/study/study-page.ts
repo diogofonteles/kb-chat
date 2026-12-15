@@ -4,8 +4,12 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
+  linkedSignal,
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
@@ -20,6 +24,7 @@ import {
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
 import { StudyApi, studyUrl } from '@core/api/study-api.js';
+import { SessionStore } from '@core/auth/session-store.js';
 import { ChatStore } from '@features/chat/chat-store.js';
 import { CollectionHeading } from '@features/chat/collection-heading.js';
 import { DocumentPanel } from '@features/document/document-panel.js';
@@ -62,6 +67,9 @@ export class StudyPage {
   private readonly api = inject(StudyApi);
   private readonly chat = inject(ChatStore);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly session = inject(SessionStore);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   /** The collection, from the route (`/acervos/:slug/estudar`). */
   protected readonly slug = toSignal(
@@ -74,7 +82,10 @@ export class StudyPage {
     parse: (body) => studyStateSchema.parse(body),
   });
   /** The latest answer of a write, over what was loaded. */
-  private readonly written = signal<StudyState | null>(null);
+  private readonly written = linkedSignal<string, StudyState | null>({
+    source: this.slug,
+    computation: () => null,
+  });
   protected readonly state = computed<StudyState | null>(
     () =>
       this.written() ?? (this.loaded.hasValue() ? this.loaded.value() : null),
@@ -85,12 +96,25 @@ export class StudyPage {
       this.slug(),
   );
 
-  protected readonly answers = signal<StudyAnswers>(EMPTY_ANSWERS);
+  // What the page holds for one collection starts over with another (the route reuses it).
+  protected readonly answers = linkedSignal<string, StudyAnswers>({
+    source: this.slug,
+    computation: () => EMPTY_ANSWERS,
+  });
   /** The card being written or edited; null when the goal is shown as kept. */
-  protected readonly card = signal<string[] | null>(null);
-  protected readonly editing = signal(false);
+  protected readonly card = linkedSignal<string, string[] | null>({
+    source: this.slug,
+    computation: () => null,
+  });
+  protected readonly editing = linkedSignal({
+    source: this.slug,
+    computation: () => false,
+  });
   protected readonly busy = signal(false);
-  protected readonly failure = signal('');
+  protected readonly failure = linkedSignal({
+    source: this.slug,
+    computation: () => '',
+  });
   protected readonly cardMin = STUDY_CARD_MIN;
   protected readonly cardMax = STUDY_CARD_MAX;
   protected readonly cardValid = computed(() => {
@@ -101,10 +125,18 @@ export class StudyPage {
   });
 
   /** The subject whose lesson is open. */
-  protected readonly lesson = signal<{ node: string; name: string } | null>(
-    null,
+  protected readonly lesson = linkedSignal<
+    string,
+    { node: string; name: string } | null
+  >({ source: this.slug, computation: () => null });
+  protected readonly opened = linkedSignal<string, LessonOpening | null>({
+    source: this.slug,
+    computation: () => null,
+  });
+  /** Masters may hide study mode from the collection (D2). */
+  protected readonly master = computed(
+    () => this.session.me()?.role === 'master',
   );
-  protected readonly opened = signal<LessonOpening | null>(null);
   /** On a phone the source covers the page as a sheet, as it does beside an answer. */
   protected readonly phone = signal(
     !(
@@ -175,6 +207,36 @@ export class StudyPage {
   protected study(node: string, name: string): void {
     this.opened.set(null);
     this.lesson.set({ node, name });
+    this.focusAfterRender('#lesson-title');
+  }
+
+  /** Back from a lesson: to the subject list, focus on its heading (WCAG 2.4.3). */
+  protected backToSubjects(): void {
+    this.lesson.set(null);
+    this.opened.set(null);
+    this.focusAfterRender('#subjects-title', '#next-title', '#study-title');
+  }
+
+  /** "Esconder/Mostrar o modo de estudo" (D2): masters only. */
+  protected setHidden(hidden: boolean): void {
+    this.run(this.api.setHidden(this.slug(), hidden), () => {
+      this.written.set(null);
+      this.loaded.reload();
+    });
+  }
+
+  /** Focus on the first of `selectors` the page shows, once it renders. */
+  private focusAfterRender(...selectors: string[]): void {
+    afterNextRender(
+      () => {
+        const root = this.host.nativeElement;
+        const target = selectors
+          .map((one) => root.querySelector<HTMLElement>(one))
+          .find((one) => one !== null);
+        target?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected goalLabel(index: number): string {

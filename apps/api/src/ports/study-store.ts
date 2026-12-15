@@ -35,6 +35,11 @@ export interface StudyStorePort {
   /** Deletes the goal with its lessons and progress; nothing else (BR-1). */
   deleteGoal(key: StudyKey): boolean;
   lesson(key: StudyKey, node: string): StoredLesson | null;
+  /** Drops a stored lesson whose sources the person no longer sees all of (BR-5). */
+  deleteLesson(key: StudyKey, node: string): void;
+  /** Whether a master hid study mode from the collection (KBC-200 D2). */
+  hidden(topic: string): boolean;
+  setHidden(topic: string, hidden: boolean, now: string): void;
   /** The nodes with a stored lesson. */
   lessonNodes(key: StudyKey): ReadonlySet<string>;
   /** Stores a complete lesson; a second one for the same node keeps the first (BR-6). */

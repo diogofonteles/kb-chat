@@ -1,4 +1,4 @@
-import { signedInApp } from '../../../test/auth-factories.js';
+import { createTestAuth, signInAs } from '../../../test/auth-factories.js';
 import {
   researchEventSchema,
   studyLessonSchema,
@@ -8,6 +8,8 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIXTURE_VAULT } from '../../../test/fixture-paths.js';
+import type { Feature } from '@kb-chat/contracts';
+import { buildApp } from '../../app.js';
 import { FsVaultAdapter } from '../../adapters/fs-vault-adapter.js';
 import { MemorySpendLedger } from '../../adapters/memory-spend-ledger.js';
 import { StubLlmAdapter } from '../../adapters/stub-llm-adapter.js';
@@ -37,16 +39,41 @@ async function start() {
     log: createLogger('silent'),
   });
   const llm = new StubLlmAdapter();
-  app = await signedInApp(HOST)({
+  const auth = createTestAuth();
+  app = await buildApp({
     config,
     vault,
     index,
     llm,
+    auth,
     ledger: new MemorySpendLedger(),
     logger: createLogger('silent'),
   });
-  return { app, llm };
+  Object.assign(HOST, (await signInAs(auth)).headers);
+  /** Bia, a member with the collections and features given. */
+  const member = async (topics: string[], features: Feature[]) => {
+    const { person, headers } = await signInAs(auth, 'bia@example.com');
+    await auth.people.update(
+      person.id,
+      { topics, features },
+      'owner@example.com',
+    );
+    return { host: 'localhost', ...headers };
+  };
+  return { app, llm, member };
 }
+
+const as = (
+  [server, headers]: [FastifyInstance, Record<string, string>],
+  method: 'GET' | 'POST' | 'PUT',
+  [path, payload]: [string, object?],
+) =>
+  server.inject({
+    method,
+    url: `${STUDY}${path}`,
+    headers,
+    ...(payload && { payload }),
+  });
 
 const call = (
   server: FastifyInstance,
@@ -177,5 +204,46 @@ describe('study routes (KBC-200)', () => {
     await call(app, 'PUT', ['/goal', GOAL]);
     expect((await call(app, 'DELETE', ['/goal'])).statusCode).toBe(204);
     expect((await call(app, 'GET', [''])).json().goal).toBeNull();
+  });
+
+  it('refuses a person without “Pesquisa com IA”, and hides the collection from one without it', async () => {
+    const { app, member } = await start();
+    const noResearch = await member(['hermetismo'], ['search']);
+    expect((await as([app, noResearch], 'GET', [''])).statusCode).toBe(403);
+    const noTopic = await member([], ['search', 'research']);
+    expect((await as([app, noTopic], 'GET', [''])).statusCode).toBe(404);
+  });
+
+  it('each person has their own goal: another never reads it', async () => {
+    const { app, member } = await start();
+    expect((await call(app, 'PUT', ['/goal', GOAL])).statusCode).toBe(200);
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    const hers = studyStateSchema.parse(
+      (await as([app, bia], 'GET', [''])).json(),
+    );
+    expect(hers.goal).toBeNull();
+  });
+
+  it('D2: a master hides study mode from a collection; members are refused, masters are not', async () => {
+    const { app, member } = await start();
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    const hide = ['/hidden', { hidden: true }] as [string, object];
+    expect((await as([app, bia], 'PUT', hide)).statusCode).toBe(403);
+    expect((await call(app, 'PUT', hide)).statusCode).toBe(204);
+    const seen = studyStateSchema.parse(
+      (await as([app, bia], 'GET', [''])).json(),
+    );
+    expect(seen.hidden).toBe(true);
+    expect((await as([app, bia], 'PUT', ['/goal', GOAL])).statusCode).toBe(403);
+    const draft = ['/goal/draft', { answers: GOAL.answers }] as [
+      string,
+      object,
+    ];
+    expect((await as([app, bia], 'POST', draft)).statusCode).toBe(403);
+    expect((await call(app, 'PUT', ['/goal', GOAL])).statusCode).toBe(200);
+    expect(
+      (await call(app, 'PUT', ['/hidden', { hidden: false }])).statusCode,
+    ).toBe(204);
+    expect((await as([app, bia], 'PUT', ['/goal', GOAL])).statusCode).toBe(200);
   });
 });

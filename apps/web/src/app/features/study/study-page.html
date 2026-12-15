@@ -39,8 +39,19 @@
         [name]="current.name"
         (opened)="opened.set($event)"
         (closedLesson)="lessonClosed()"
-        (back)="lesson.set(null); opened.set(null)"
+        (back)="backToSubjects()"
       />
+    } @else if (state()?.hidden && !master()) {
+      <ui-banner
+        tone="info"
+        i18n-title="@@study.hiddenTitle"
+        title="O modo de estudo está desligado neste acervo"
+      >
+        <p i18n="@@study.hiddenText">
+          Um master do acervo o desligou. Para estudar este material, fale com
+          ele.
+        </p>
+      </ui-banner>
     } @else {
       @let current = state()!;
       @if (current.mapMissing) {
@@ -189,7 +200,9 @@
 
         @if (current.next; as next) {
           <section class="next" aria-labelledby="next-title">
-            <h2 id="next-title" i18n="@@study.nextTitle">Próxima atividade</h2>
+            <h2 id="next-title" tabindex="-1" i18n="@@study.nextTitle">
+              Próxima atividade
+            </h2>
             <p class="next-name">{{ next.name }}</p>
             <p class="next-reason">{{ reason(next) }}</p>
             <button
@@ -225,7 +238,9 @@
 
         @if (current.subjects.length) {
           <section class="subjects" aria-labelledby="subjects-title">
-            <h2 id="subjects-title" i18n="@@study.subjects">Assuntos</h2>
+            <h2 id="subjects-title" tabindex="-1" i18n="@@study.subjects">
+              Assuntos
+            </h2>
             <ul>
               @for (subject of current.subjects; track subject.node) {
                 <li [style.padding-inline-start.rem]="subject.depth * 1.25">
@@ -248,6 +263,36 @@
           </section>
         }
       }
+    }
+    @if (master() && state(); as shown) {
+      <div class="master">
+        @if (shown.hidden) {
+          <p i18n="@@study.hiddenForMembers">
+            O modo de estudo está escondido dos membros deste acervo.
+          </p>
+          <button
+            uiButton="outline"
+            size="sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="setHidden(false)"
+            i18n="@@study.show"
+          >
+            Mostrar o modo de estudo
+          </button>
+        } @else {
+          <button
+            uiButton="ghost"
+            size="sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="setHidden(true)"
+            i18n="@@study.hide"
+          >
+            Esconder o modo de estudo deste acervo
+          </button>
+        }
+      </div>
     }
   </section>
 

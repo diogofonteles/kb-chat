@@ -1,4 +1,5 @@
 <article class="lesson" aria-labelledby="lesson-title">
+  <p class="visually-hidden" role="status">{{ announcement() }}</p>
   <button
     uiButton="ghost"
     size="sm"
@@ -18,7 +19,7 @@
     <p class="status" role="status" i18n="@@study.writing">
       Preparando a aula com a sua IA…
     </p>
-    <div class="answer body" aria-live="polite" [innerHTML]="liveHtml()"></div>
+    <div class="answer body" aria-busy="true" [innerHTML]="liveHtml()"></div>
   } @else if (lesson.isLoading() && !lesson.hasValue()) {
     <div class="skeleton" aria-busy="true">
       <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
@@ -26,10 +27,11 @@
   } @else if (missing()) {
     <div class="generate">
       <p i18n="@@study.generateHelp">
-        A aula é escrita a partir dos trechos do mapa deste assunto, com a
-        citação de cada página. Ela usa a sua IA, com o mesmo teto e a mesma
-        cota da Pesquisa com IA, e fica guardada: abrir de novo não gasta nada.
+        A sua IA lê os documentos que o mapa liga a este assunto e escreve uma
+        aula curta, com a página de cada citação. A aula fica guardada: abrir de
+        novo não gasta nada.
       </p>
+      <p class="payer">{{ payer() }}</p>
       <button uiButton="primary" type="button" (click)="generate()">
         <ui-icon name="sparkle" [size]="18" />
         <span i18n="@@study.generate">Gerar aula</span>

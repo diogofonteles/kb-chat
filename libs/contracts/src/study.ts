@@ -82,8 +82,12 @@ export const studyStateSchema = z.object({
   resume: studyResumeSchema.nullable(),
   /** The collection has no map yet (ADR 0039): no subjects to study. */
   mapMissing: z.boolean(),
+  /** A master hid study mode from the collection (D2): only masters may use it. */
+  hidden: z.boolean().default(false),
 });
 export type StudyState = z.infer<typeof studyStateSchema>;
+
+export const studyHiddenRequestSchema = z.object({ hidden: z.boolean() });
 
 /** A lesson (FR-4): text with [n@p.N] citations, and the sources it numbers. */
 export const studyLessonSchema = z.object({

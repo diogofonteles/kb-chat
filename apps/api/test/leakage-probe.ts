@@ -155,6 +155,15 @@ export const WRITE_BODIES: Readonly<Record<string, (ids: BodyIds) => object>> =
       into: 2,
     }),
     'PUT /api/v1/media/preferences': () => ({ speed: 1 }),
+    // A goal card has 3 to 8 lines (KBC-200).
+    'PUT /api/v1/topics/:topic/study/goal': () => ({
+      answers: { purpose: 'lua' },
+      card: [
+        'Vou conseguir a lua',
+        'Vou conseguir o sol',
+        'Vou conseguir a tábua',
+      ],
+    }),
     'POST /api/v1/topics/:topic/media': (ids) => ({
       title: 'Envio da Ana',
       author: null,
@@ -231,6 +240,8 @@ export const NO_CONTENT: Readonly<Record<string, string>> = {
   'GET /api/v1/media-worker/jobs/:id/audio': WORKER,
   'GET /api/v1/media-worker/jobs/:id/audio/:mediaId': WORKER,
   'GET /api/v1/media-worker/jobs/:id/voice-profiles': WORKER,
+  'GET /api/v1/topics/:topic/study/lessons/:node':
+    "a subject of the collection map, and this world has no map; a lesson's sources are held to the level in the study tests (KBC-200)",
   'GET /mcp/turn':
     'a lent model by the turn token on loopback only; its tools are the research tools, probed through the research stream',
   'GET /mcp/turns/:token':

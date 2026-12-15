@@ -91,6 +91,29 @@ export class StudyMap {
     return placed;
   }
 
+  /** The documents a subject's dossier points at; null without a dossier. */
+  async dossierDocs(
+    topic: string,
+    node: string,
+  ): Promise<ReadonlySet<string> | null> {
+    if (!isNodeId(node)) return null;
+    const dossier = await this.json(
+      topic,
+      `dossiers/${node}.json`,
+      dossierSchema,
+    );
+    if (!dossier) return null;
+    const keys = [
+      ...dossier.sections,
+      ...dossier.aspects.flatMap((aspect) => aspect.central),
+    ];
+    return new Set(
+      keys
+        .map((key) => key.slice(0, Math.max(0, key.lastIndexOf('#'))))
+        .filter(Boolean),
+    );
+  }
+
   private async place(
     topic: string,
     key: string,

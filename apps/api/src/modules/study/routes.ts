@@ -5,6 +5,7 @@ import {
   studyDraftSchema,
   studyGoalInputSchema,
   studyLessonSchema,
+  studyHiddenRequestSchema,
   studyStateSchema,
   topicSlugSchema,
   type ResearchEvent,
@@ -24,7 +25,7 @@ import { z } from 'zod';
 import { AppError } from '../../app-error.js';
 import type { ResearchRunnerPort } from '../../ports/research-runner.js';
 import { levelViewOf } from '../access-levels/index.js';
-import { principalOf, type RouteAccess } from '../auth/index.js';
+import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
 import { isNodeId } from './study-map.js';
 import type { StudyService, StudyTurn } from './study-service.js';
 
@@ -38,6 +39,9 @@ export interface StudyRouteOptions {
 
 /** Study mode lives in "Pesquisa com IA" (KBC-200 D2: no permission of its own). */
 const STUDY_ACCESS: RouteAccess = { topicParam: 'topic', feature: 'research' };
+
+/** A master hides study mode from a collection (D2). */
+const MASTER_ACCESS: RouteAccess = { ...STUDY_ACCESS, master: true };
 
 const topicParams = z.object({ topic: topicSlugSchema });
 const lessonParams = topicParams.extend({
@@ -98,11 +102,7 @@ export const studyRoutes =
         access: STUDY_ACCESS,
         rateLimit: { max: options.ratePerMinute, timeWindow: '1 minute' },
       },
-      turnOf: (request, reply, topic) => ({
-        runner: options.runner(principalOf(request)),
-        view: levelViewOf(request, topic),
-        signal: abortOnDisconnect(reply),
-      }),
+      turnOf: turnFor(options),
     };
     registerState(typed, wiring);
     registerGoal(typed, wiring);
@@ -110,8 +110,25 @@ export const studyRoutes =
     registerLessons(typed, wiring);
     registerLessonRun(typed, wiring);
     registerClose(typed, wiring);
+    registerHidden(typed, wiring);
     await Promise.resolve();
   };
+
+/** The person's turn: refused when study mode is hidden or no AI is set up. */
+function turnFor(options: StudyRouteOptions): Wiring['turnOf'] {
+  return (request, reply, topic) => {
+    refuseWhenHidden(options.service, request, topic);
+    const runner = options.runner(principalOf(request));
+    if (!runner.configured())
+      throw new AppError('LLM_NOT_CONFIGURED', 'No AI provider configured');
+    return {
+      runner,
+      view: levelViewOf(request, topic),
+      signal: abortOnDisconnect(reply),
+      log: request.log,
+    };
+  };
+}
 
 function registerState(typed: Typed, { service }: Wiring): void {
   typed.get(
@@ -120,11 +137,17 @@ function registerState(typed: Typed, { service }: Wiring): void {
       config: { access: STUDY_ACCESS },
       schema: { params: topicParams, response: { 200: studyStateSchema } },
     },
-    (request) => service.state(keyOf(request, request.params.topic)),
+    (request) => {
+      const { topic } = request.params;
+      return service.state(keyOf(request, topic), levelViewOf(request, topic));
+    },
   );
   typed.delete(
     '/api/v1/topics/:topic/study/goal',
-    { config: { access: STUDY_ACCESS }, schema: { params: topicParams } },
+    {
+      config: { access: STUDY_ACCESS },
+      schema: { params: topicParams, response: { 204: z.undefined() } },
+    },
     async (request, reply) => {
       service.deleteGoal(keyOf(request, request.params.topic));
       return reply.status(204).send();
@@ -164,8 +187,12 @@ function registerGoalSave(typed: Typed, { service }: Wiring): void {
         response: { 200: studyStateSchema },
       },
     },
-    (request) =>
-      service.saveGoal(keyOf(request, request.params.topic), request.body),
+    (request) => {
+      const { topic } = request.params;
+      refuseWhenHidden(service, request, topic);
+      const view = levelViewOf(request, topic);
+      return service.saveGoal(keyOf(request, topic), request.body, view);
+    },
   );
 }
 
@@ -196,14 +223,18 @@ function registerLessonRun(typed: Typed, wiring: Wiring): void {
       const { topic, node } = request.params;
       const key = keyOf(request, topic);
       const plan = await service.plan(key, node, levelViewOf(request, topic));
+      const turn =
+        plan.kind === 'generate' ? turnOf(request, reply, topic) : null;
       const send = openStream(reply);
-      if (plan.kind !== 'generate') send(noCall());
-      else
-        await service.generate(key, plan, {
-          ...turnOf(request, reply, topic),
-          onEvent: send,
-        });
-      reply.raw.end();
+      try {
+        if (plan.kind !== 'generate' || !turn) send(noCall());
+        else await service.generate(key, plan, { ...turn, onEvent: send });
+      } catch (err) {
+        request.log.warn({ err }, 'study lesson failed');
+        send({ type: 'error', code: 'INTERNAL' });
+      } finally {
+        reply.raw.end();
+      }
     },
   );
 }
@@ -227,6 +258,34 @@ function registerClose(typed: Typed, wiring: Wiring): void {
       return service.close(keyOf(request, topic), closing, turn);
     },
   );
+}
+
+function registerHidden(typed: Typed, { service }: Wiring): void {
+  typed.put(
+    '/api/v1/topics/:topic/study/hidden',
+    {
+      config: { access: MASTER_ACCESS },
+      schema: {
+        params: topicParams,
+        body: studyHiddenRequestSchema,
+        response: { 204: z.undefined() },
+      },
+    },
+    async (request, reply) => {
+      service.setHidden(request.params.topic, request.body.hidden);
+      return reply.status(204).send();
+    },
+  );
+}
+
+/** Study mode a master hid from the collection: only masters may use it (D2). */
+function refuseWhenHidden(
+  service: StudyService,
+  request: FastifyRequest,
+  topic: string,
+): void {
+  if (service.hidden(topic) && viewerOf(request).person.role !== 'master')
+    throw new AppError('FORBIDDEN', 'Study mode is hidden in this collection');
 }
 
 /** A lesson already kept, or one with no material: done with nothing spent (BR-6, AC-4). */

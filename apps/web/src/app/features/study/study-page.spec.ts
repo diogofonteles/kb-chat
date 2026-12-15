@@ -12,8 +12,11 @@ import {
 } from '@angular/router';
 import type { StudyState } from '@kb-chat/contracts';
 import { fireEvent, render, screen } from '@testing-library/angular';
-import { of, throwError } from 'rxjs';
+import { BehaviorSubject, map, of, throwError } from 'rxjs';
 import { StudyApi } from '@core/api/study-api.js';
+import { SessionStore } from '@core/auth/session-store.js';
+import { SpendStore } from '@core/spend/spend-store.js';
+import { SettingsStore } from '@features/settings/settings-store.js';
 import { ChatStore } from '@features/chat/chat-store.js';
 import { StudyPage } from './study-page.js';
 
@@ -57,6 +60,7 @@ const withGoal = (over: Partial<StudyState> = {}): StudyState => ({
   next: { node: 'metabolismo', name: 'Metabolismo', reason: 'first' },
   resume: null,
   mapMissing: false,
+  hidden: false,
   ...over,
 });
 
@@ -66,14 +70,33 @@ const NO_GOAL: StudyState = {
   next: null,
   resume: null,
   mapMissing: false,
+  hidden: false,
 };
 
 async function open(
   answer: StudyState | 'fails',
   api: Partial<Record<keyof StudyApi, unknown>> = {},
+  {
+    role = 'member',
+    slugs,
+  }: { role?: string; slugs?: BehaviorSubject<string> } = {},
 ) {
+  const slug = slugs ?? new BehaviorSubject('bioquimica');
   const rendered = await render(StudyPage, {
     providers: [
+      { provide: SessionStore, useValue: { me: signal({ role }) } },
+      {
+        provide: SettingsStore,
+        useValue: { aiStatus: { hasValue: () => false, value: () => null } },
+      },
+      {
+        provide: SpendStore,
+        useValue: {
+          configured: () => true,
+          label: () => '',
+          refresh: () => undefined,
+        },
+      },
       provideZonelessChangeDetection(),
       provideHttpClient(),
       provideHttpClientTesting(),
@@ -81,7 +104,9 @@ async function open(
       { provide: StudyApi, useValue: api },
       {
         provide: ActivatedRoute,
-        useValue: { paramMap: of(convertToParamMap({ slug: 'bioquimica' })) },
+        useValue: {
+          paramMap: slug.pipe(map((one) => convertToParamMap({ slug: one }))),
+        },
       },
       {
         provide: ChatStore,
@@ -196,9 +221,15 @@ describe('StudyPage (KBC-200)', () => {
       .flush('', { status: 404, statusText: 'Not Found' });
     await fixture.whenStable();
     expect(screen.getByRole('heading', { name: 'Metabolismo' })).toBeTruthy();
+    // WCAG 2.4.3: focus goes to the lesson, and back to the subjects.
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: 'Metabolismo' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: '← Assuntos' }));
     await fixture.whenStable();
-    expect(screen.getByRole('heading', { name: 'Assuntos' })).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: 'Assuntos' }),
+    );
   });
 
   it('"Editar metas" brings the kept goal back to the form', async () => {
@@ -226,5 +257,53 @@ describe('StudyPage (KBC-200)', () => {
     http.expectOne(URL).flush(NO_GOAL);
     await fixture.whenStable();
     expect(purpose()).toBeTruthy();
+  });
+
+  it('another collection starts over: no goal, answers nor lesson of the first one', async () => {
+    const slugs = new BehaviorSubject('bioquimica');
+    const { fixture, http } = await open(NO_GOAL, {}, { slugs });
+    fireEvent.input(purpose(), { target: { value: 'passar na prova' } });
+    await fixture.whenStable();
+    slugs.next('fisiologia');
+    TestBed.tick();
+    http.expectOne('/api/v1/topics/fisiologia/study').flush(NO_GOAL);
+    await fixture.whenStable();
+    expect((purpose() as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('D2: a member sees that study mode is off here, and nothing else', async () => {
+    await open(withGoal({ hidden: true }));
+    expect(
+      screen.getByText('O modo de estudo está desligado neste acervo'),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('heading', { name: 'Próxima atividade' }),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: /Mostrar o modo/ })).toBeNull();
+  });
+
+  it('D2: a master hides it, and can show it again', async () => {
+    const setHidden = vi.fn(() => of(undefined));
+    const { fixture, http } = await open(
+      withGoal(),
+      { setHidden },
+      { role: 'master' },
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Esconder o modo de estudo deste acervo',
+      }),
+    );
+    expect(setHidden).toHaveBeenCalledWith('bioquimica', true);
+    TestBed.tick();
+    http.expectOne(URL).flush(withGoal({ hidden: true }));
+    await fixture.whenStable();
+    expect(
+      screen.getByRole('heading', { name: 'Próxima atividade' }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Mostrar o modo de estudo' }),
+    );
+    expect(setHidden).toHaveBeenCalledWith('bioquimica', false);
   });
 });

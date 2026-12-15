@@ -43,6 +43,13 @@ export class StudyApi {
       .pipe(map((body) => studyStateSchema.parse(body)));
   }
 
+  /** A master hides study mode from the collection, or shows it again (D2). */
+  setHidden(topic: string, hidden: boolean): Observable<void> {
+    return this.http
+      .put(`${studyUrl(topic)}/hidden`, { hidden })
+      .pipe(map(() => undefined));
+  }
+
   /** The lesson as the person's AI writes it, event by event (NFR-1). */
   generate(topic: string, node: string): Observable<ResearchEvent> {
     const events = this.http.post(

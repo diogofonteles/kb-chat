@@ -29,6 +29,7 @@ const TREE = {
     { id: 'glicolise', name: 'Glicólise', parent: 'metabolismo' },
     { id: 'ciclo-de-krebs', name: 'Ciclo de Krebs', parent: 'metabolismo' },
     { id: 'enzimas', name: 'Enzimas', parent: null },
+    { id: 'lipidios', name: 'Lipídios', parent: null },
   ],
   assignments: {},
 };
@@ -41,6 +42,7 @@ const MAP: Record<string, unknown> = {
     sections: [`${HANDOUT}#s002`, `${SECRET}#s001`],
     aspects: [{ central: [`${HANDOUT}#s002`] }],
   },
+  'dossiers/lipidios.json': { node: 'lipidios', sections: [], aspects: [] },
   'dossiers/enzimas.json': {
     node: 'enzimas',
     sections: [`${SECRET}#s001`],
@@ -96,12 +98,14 @@ const SOURCE: AnswerSource = {
 /** A research runner that answers with `answer`, counting its turns and keeping their questions. */
 function fakeRunner(answer: string) {
   const questions: string[] = [];
+  const views: unknown[] = [];
   const runner: ResearchRunnerPort = {
     model: 'stub/model',
     billing: 'per-token',
     configured: () => true,
     async *run(input: ResearchInput): AsyncIterable<ResearchEvent> {
       questions.push(input.question);
+      views.push(input.view);
       await Promise.resolve();
       yield { type: 'sources', sources: [SOURCE] };
       yield { type: 'token', text: answer, segment: 0 };
@@ -115,7 +119,7 @@ function fakeRunner(answer: string) {
       };
     },
   };
-  return { runner, questions };
+  return { runner, questions, views };
 }
 
 function setup() {
@@ -159,16 +163,16 @@ const LESSON = [
 describe('StudyService (KBC-200)', () => {
   it('AC-2: lists the map subjects in the tree order with one next activity', async () => {
     const { service, key } = setup();
-    const state = await service.state(key);
+    const state = await service.state(key, studentView);
     expect(state.subjects.map((s) => [s.node, s.depth])).toEqual([
-      ['enzimas', 0],
+      ['lipidios', 0],
       ['metabolismo', 0],
       ['ciclo-de-krebs', 1],
       ['glicolise', 1],
     ]);
     expect(state.next).toEqual({
-      node: 'enzimas',
-      name: 'Enzimas',
+      node: 'lipidios',
+      name: 'Lipídios',
       reason: 'first',
     });
     expect(state.mapMissing).toBe(false);
@@ -176,7 +180,7 @@ describe('StudyService (KBC-200)', () => {
 
   it('AC-3: the lesson cites by page and the tutor’s explanation carries no citation', async () => {
     const { service, key } = setup();
-    const { runner, questions } = fakeRunner(LESSON);
+    const { runner, questions, views } = fakeRunner(LESSON);
     const plan = await service.plan(key, 'glicolise', studentView);
     expect(plan.kind).toBe('generate');
     if (plan.kind !== 'generate') return;
@@ -184,6 +188,8 @@ describe('StudyService (KBC-200)', () => {
     expect(plan.question).toContain('- Apostila de Bioquímica (p. 12)');
     const lesson = await service.generate(key, plan, turnOf(runner));
     expect(questions).toHaveLength(1);
+    // AC-6: the agent searches and reads with the person's view, never wider.
+    expect(views).toEqual([studentView]);
     expect(lesson?.body).toContain('piruvato [1@p.12].');
     expect(lesson?.body).toContain(
       '> **Explicação do tutor:** é como uma linha de produção.',
@@ -200,7 +206,7 @@ describe('StudyService (KBC-200)', () => {
 
   it('AC-4: a subject with nothing the person may read says what is missing and calls no AI', async () => {
     const { service, key } = setup();
-    const plan = await service.plan(key, 'enzimas', studentView);
+    const plan = await service.plan(key, 'lipidios', studentView);
     expect(plan.kind).toBe('insufficient');
     if (plan.kind !== 'insufficient') return;
     expect(plan.lesson.status).toBe('insufficient');
@@ -217,6 +223,73 @@ describe('StudyService (KBC-200)', () => {
     const again = await service.plan(key, 'glicolise', studentView);
     expect(again.kind).toBe('stored');
     expect(questions).toHaveLength(1);
+  });
+
+  it('BR-5: a subject whose material is all above the person’s level is not even named', async () => {
+    const { service, key } = setup();
+    const state = await service.state(key, studentView);
+    expect(state.subjects.map((s) => s.name)).not.toContain('Enzimas');
+    await expect(
+      service.plan(key, 'enzimas', studentView),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const everything = { allows: () => true } as unknown as LevelView;
+    const master = await service.state(key, everything);
+    expect(master.subjects.map((s) => s.name)).toContain('Enzimas');
+  });
+
+  it('BR-5: a stored lesson whose source was restricted since is written again, not served', async () => {
+    const { service, key, store } = setup();
+    const { runner } = fakeRunner(LESSON);
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(runner));
+    const noHandout = {
+      allows: (_c: string, doc: { id: string }) =>
+        doc.id !== HANDOUT && doc.id !== SECRET,
+    } as unknown as LevelView;
+    // The handout went above the person's level: the subject has nothing they may read.
+    await expect(
+      service.plan(key, 'glicolise', noHandout),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(store.lesson(key, 'glicolise')).not.toBeNull();
+    const plainView = {
+      allows: (_c: string, doc: { id: string }) => doc.id === SECRET,
+    } as unknown as LevelView;
+    const again = await service.plan(key, 'glicolise', plainView);
+    expect(again.kind).toBe('generate');
+    expect(store.lesson(key, 'glicolise')).toBeNull();
+  });
+
+  it('a failed turn is an error: no card drafted, no progress kept', async () => {
+    const { service, key, store } = setup();
+    const failing: ResearchRunnerPort = {
+      model: 'stub/model',
+      billing: 'per-token',
+      configured: () => true,
+      async *run(): AsyncIterable<ResearchEvent> {
+        await Promise.resolve();
+        yield { type: 'error', code: 'DAILY_CAP_REACHED' };
+      },
+    };
+    await expect(
+      service.draft(
+        key,
+        { purpose: 'prova', deadline: '', start: '', materials: '' },
+        turnOf(failing),
+      ),
+    ).rejects.toMatchObject({ code: 'DAILY_CAP_REACHED' });
+    const lesson = fakeRunner(LESSON);
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(lesson.runner));
+    await expect(
+      service.close(
+        key,
+        { node: 'glicolise', summary: 'Resumo.' },
+        turnOf(failing),
+      ),
+    ).rejects.toMatchObject({ code: 'DAILY_CAP_REACHED' });
+    expect(store.progress(key)).toBeNull();
   });
 
   it('a lesson that ends with no text is not kept', async () => {
@@ -241,14 +314,14 @@ describe('StudyService (KBC-200)', () => {
       turnOf(tutor.runner),
     );
     expect(closed.comment).toBe('Certo. Reveja o saldo. Siga em frente.');
-    expect(closed.nextStep).toBe('Estudar Enzimas');
-    const state = await service.state(key);
+    expect(closed.nextStep).toBe('Estudar Lipídios');
+    const state = await service.state(key, studentView);
     expect(state.resume).toMatchObject({
       node: 'glicolise',
       name: 'Glicólise',
-      nextStep: 'Estudar Enzimas',
+      nextStep: 'Estudar Lipídios',
     });
-    expect(state.next).toMatchObject({ node: 'enzimas', reason: 'continue' });
+    expect(state.next).toMatchObject({ node: 'lipidios', reason: 'continue' });
   });
 
   it('BR-1: deleting the goal deletes its lessons and progress', async () => {
@@ -273,7 +346,7 @@ describe('StudyService (KBC-200)', () => {
       titleOf: () => 'X',
       now: () => 'now',
     });
-    const state = await service.state({ person: 'p', topic: 'x' });
+    const state = await service.state({ person: 'p', topic: 'x' }, studentView);
     expect(state).toMatchObject({ subjects: [], mapMissing: true, goal: null });
   });
 
@@ -296,7 +369,7 @@ describe('StudyService (KBC-200)', () => {
     const poor = fakeRunner('Não sei.');
     const card = await service.draft(key, answers, turnOf(poor.runner));
     expect(card[0]).toBe(
-      'Vou conseguir explicar Enzimas com as minhas palavras',
+      'Vou conseguir explicar Lipídios com as minhas palavras',
     );
     expect(card.length).toBeGreaterThanOrEqual(3);
   });

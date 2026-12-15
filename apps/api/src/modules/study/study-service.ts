@@ -1,4 +1,5 @@
 import {
+  apiErrorCodeSchema,
   STUDY_CARD_MIN,
   type AnswerSource,
   pageSpanOf,
@@ -37,6 +38,27 @@ import {
 
 /** The sections a lesson starts from (the dossier's central ones first). */
 const MAX_LESSON_SECTIONS = 12;
+/** A stored lesson keeps within what the lesson contract carries. */
+const MAX_LESSON_SOURCES = 50;
+const MAX_LESSON_CHARS = 40_000;
+
+/** A body over the contract's size, cut at the last paragraph that fits. */
+function clamped(body: string): string {
+  if (body.length <= MAX_LESSON_CHARS) return body;
+  const cut = body.slice(0, MAX_LESSON_CHARS);
+  const paragraph = cut.lastIndexOf('\n\n');
+  return paragraph > 0 ? cut.slice(0, paragraph) : cut;
+}
+
+/** A turn that failed becomes the error it ended with (nothing is kept from it). */
+function succeeded(done: SavedResearchTurn): SavedResearchTurn {
+  if (done.status !== 'failed') return done;
+  const code = apiErrorCodeSchema.safeParse(done.error);
+  throw new AppError(
+    code.success ? code.data : 'PROVIDER_UNAVAILABLE',
+    `The study turn failed: ${done.error ?? 'unknown'}`,
+  );
+}
 
 /** What a lesson or a draft runs as: the person's research turn (decision of KBC-200). */
 export interface StudyTurn {
@@ -45,6 +67,8 @@ export interface StudyTurn {
   readonly signal: AbortSignal;
   /** Each event as it comes (a lesson streams, NFR-1). */
   readonly onEvent?: (event: ResearchEvent) => void;
+  /** Where a failed turn is logged. */
+  readonly log?: { warn: (detail: object, message: string) => void };
 }
 
 export interface StudyServiceDeps {
@@ -71,8 +95,8 @@ export type LessonPlan =
 export class StudyService {
   constructor(private readonly deps: StudyServiceDeps) {}
 
-  async state(key: StudyKey): Promise<StudyState> {
-    const subjects = await this.deps.map.subjects(key.topic);
+  async state(key: StudyKey, view: LevelView): Promise<StudyState> {
+    const subjects = await this.visibleSubjects(key.topic, view);
     const goal = this.deps.store.goal(key);
     const studied = goal ? this.deps.store.lessonNodes(key) : new Set<string>();
     const progress = goal ? this.deps.store.progress(key) : null;
@@ -95,6 +119,7 @@ export class StudyService {
           }
         : null,
       mapMissing: subjects === null,
+      hidden: this.deps.store.hidden(key.topic),
     };
   }
 
@@ -104,22 +129,35 @@ export class StudyService {
     answers: StudyAnswers,
     turn: StudyTurn,
   ): Promise<string[]> {
-    const names = ((await this.deps.map.subjects(key.topic)) ?? []).map(
-      (subject) => subject.name,
-    );
+    const names = (
+      (await this.visibleSubjects(key.topic, turn.view)) ?? []
+    ).map((subject) => subject.name);
     const question = draftQuestion({
       topicTitle: this.deps.titleOf(key.topic),
       answers,
       subjects: names,
     });
-    const answer = (await runTurn(key.topic, question, turn)).answer;
+    const answer = succeeded(await runTurn(key.topic, question, turn)).answer;
     const lines = cardLines(answer);
     return lines.length >= STUDY_CARD_MIN ? lines : fallbackCard(names);
   }
 
-  saveGoal(key: StudyKey, goal: StudyGoalInput): Promise<StudyState> {
+  saveGoal(
+    key: StudyKey,
+    goal: StudyGoalInput,
+    view: LevelView,
+  ): Promise<StudyState> {
     this.deps.store.saveGoal(key, goal, this.deps.now());
-    return this.state(key);
+    return this.state(key, view);
+  }
+
+  /** A master hides study mode from a collection, or shows it again (D2). */
+  setHidden(topic: string, hidden: boolean): void {
+    this.deps.store.setHidden(topic, hidden, this.deps.now());
+  }
+
+  hidden(topic: string): boolean {
+    return this.deps.store.hidden(topic);
   }
 
   deleteGoal(key: StudyKey): boolean {
@@ -133,9 +171,12 @@ export class StudyService {
     view: LevelView,
   ): Promise<LessonPlan> {
     const goal = this.requireGoal(key);
-    const subject = await this.subject(key.topic, node);
+    const subject = await this.subject(key.topic, node, view);
     const stored = this.deps.store.lesson(key, node);
-    if (stored) return { kind: 'stored', lesson: lessonOf(stored, 'ready') };
+    if (stored && this.seesAll(key.topic, stored, view))
+      return { kind: 'stored', lesson: lessonOf(stored, 'ready') };
+    // A source was restricted since: the lesson is written again from what is visible.
+    if (stored) this.deps.store.deleteLesson(key, node);
     const sources = await this.visibleSources(key.topic, node, view);
     if (sources.length === 0)
       return { kind: 'insufficient', lesson: this.insufficient(subject) };
@@ -163,10 +204,10 @@ export class StudyService {
     const stored = this.deps.store.saveLesson(key, {
       node: plan.subject.node,
       name: plan.subject.name,
-      body: withUncitedTutor(done.answer.trim()),
-      sources: done.sources.filter(
-        (source): source is AnswerSource => !('restricted' in source),
-      ),
+      body: clamped(withUncitedTutor(done.answer.trim())),
+      sources: done.sources
+        .filter((source): source is AnswerSource => !('restricted' in source))
+        .slice(0, MAX_LESSON_SOURCES),
       engine: done.model,
       costUsd: done.billing === 'per-token' ? done.usd : 0,
       createdAt: this.deps.now(),
@@ -182,16 +223,20 @@ export class StudyService {
   ): Promise<{ comment: string; nextStep: string }> {
     const { node, summary } = closing;
     this.requireGoal(key);
-    const subject = await this.subject(key.topic, node);
+    const subject = await this.subject(key.topic, node, turn.view);
     if (!this.deps.store.lesson(key, node))
       throw new AppError('NOT_FOUND', 'No lesson to close');
-    const done = await runTurn(
-      key.topic,
-      commentQuestion({ name: subject.name, summary }),
-      turn,
+    const done = succeeded(
+      await runTurn(
+        key.topic,
+        commentQuestion({ name: subject.name, summary }),
+        turn,
+      ),
     );
     const comment = threeSentences(done.answer);
-    const nextStep = await this.nextStepAfter(key, subject);
+    if (!comment)
+      throw new AppError('PROVIDER_UNAVAILABLE', 'The tutor wrote no comment');
+    const nextStep = await this.nextStepAfter(key, subject, turn.view);
     this.deps.store.saveProgress(key, {
       node,
       summary,
@@ -206,8 +251,9 @@ export class StudyService {
   private async nextStepAfter(
     key: StudyKey,
     subject: MapSubject,
+    view: LevelView,
   ): Promise<string> {
-    const subjects = (await this.deps.map.subjects(key.topic)) ?? [];
+    const subjects = (await this.visibleSubjects(key.topic, view)) ?? [];
     const studied = this.deps.store.lessonNodes(key);
     const next = nextActivity(
       subjects.map((s) => ({ ...s, studied: studied.has(s.node) })),
@@ -224,12 +270,54 @@ export class StudyService {
     return goal;
   }
 
-  private async subject(topic: string, node: string): Promise<MapSubject> {
-    const subject = (await this.deps.map.subjects(topic))?.find(
+  private async subject(
+    topic: string,
+    node: string,
+    view: LevelView,
+  ): Promise<MapSubject> {
+    const subject = (await this.visibleSubjects(topic, view))?.find(
       (s) => s.node === node,
     );
     if (!subject) throw new AppError('NOT_FOUND', 'No such subject');
     return subject;
+  }
+
+  /**
+   * The map's subjects the person may know of (BR-5, as KBC-144 BR-1): a subject whose
+   * dossier points only at documents above their level is left out, name and all.
+   */
+  private async visibleSubjects(
+    topic: string,
+    view: LevelView,
+  ): Promise<readonly MapSubject[] | null> {
+    const subjects = await this.deps.map.subjects(topic);
+    if (!subjects) return null;
+    const kept: MapSubject[] = [];
+    for (const subject of subjects) {
+      const docs = await this.deps.map.dossierDocs(topic, subject.node);
+      if (
+        !docs?.size ||
+        [...docs].some((doc) => this.visible(topic, doc, view))
+      )
+        kept.push(subject);
+    }
+    return kept;
+  }
+
+  private visible(topic: string, doc: string, view: LevelView): boolean {
+    const entry = this.deps.entryOf(topic, doc);
+    return entry !== undefined && view.allows(topic, entry);
+  }
+
+  /** Whether every source of a stored lesson is still visible to the person (BR-5). */
+  private seesAll(
+    topic: string,
+    stored: StoredLesson,
+    view: LevelView,
+  ): boolean {
+    return stored.sources.every((source) =>
+      this.visible(topic, source.id, view),
+    );
   }
 
   /**
@@ -244,8 +332,7 @@ export class StudyService {
     const sections = (await this.deps.map.sections(topic, node)) ?? [];
     const byDoc = new Map<string, MapSection[]>();
     for (const section of sections.slice(0, MAX_LESSON_SECTIONS * 4)) {
-      const entry = this.deps.entryOf(topic, section.doc);
-      if (!entry || !view.allows(topic, entry)) continue;
+      if (!this.visible(topic, section.doc, view)) continue;
       byDoc.set(section.doc, [...(byDoc.get(section.doc) ?? []), section]);
     }
     const out: LessonSource[] = [];
@@ -390,6 +477,7 @@ async function streamTurn(
     }))
       emit(event);
   } catch (err) {
+    call.turn.log?.warn({ err }, 'study turn failed');
     emit({
       type: 'error',
       code: err instanceof AppError ? err.code : 'INTERNAL',

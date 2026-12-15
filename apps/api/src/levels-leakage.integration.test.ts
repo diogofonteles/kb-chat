@@ -80,8 +80,9 @@ const SCRIPT_WORDS = LOOKING.flatMap((reply) =>
     : [],
 );
 
+/** Research turns: the research routes and study mode's, which run the same turn (KBC-200). */
 const withScript = (request: ProbeRequest): ProbeRequest =>
-  request.route.includes('/research')
+  request.route.includes('/research') || request.route.includes('/study/')
     ? { ...request, inputs: [...request.inputs, ...SCRIPT_WORDS] }
     : request;
 
@@ -252,7 +253,8 @@ beforeAll(async () => {
   );
   const writes = routes
     .filter((one) => !isRead(one.route))
-    .flatMap((one) => requestsOf(one, candidates, WRITE_BODIES));
+    .flatMap((one) => requestsOf(one, candidates, WRITE_BODIES))
+    .map(withScript);
   anaWrites = await exchange(sender(app, sentinel.ana.headers), writes, llm);
   ana.push(...anaWrites);
 }, 120_000);

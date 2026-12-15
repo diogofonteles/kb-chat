@@ -9,6 +9,8 @@ import type { ResearchEvent, StudyLesson as Lesson } from '@kb-chat/contracts';
 import { fireEvent, render, screen } from '@testing-library/angular';
 import { Subject, of, throwError } from 'rxjs';
 import { StudyApi } from '@core/api/study-api.js';
+import { SpendStore } from '@core/spend/spend-store.js';
+import { SettingsStore } from '@features/settings/settings-store.js';
 import { StudyLesson } from './study-lesson.js';
 
 const URL = '/api/v1/topics/bioquimica/study/lessons/glicolise';
@@ -30,9 +32,23 @@ const ready = (over: Partial<Lesson> = {}): Lesson => ({
   ...over,
 });
 
+interface AiStatus {
+  source: string;
+  free?: boolean;
+  remainingToday?: number | null;
+}
+
+const settingsWith = (status: AiStatus | null) => ({
+  aiStatus: {
+    hasValue: () => status !== null,
+    value: () => status,
+  },
+});
+
 async function open(
   answer: Lesson | 404,
   api: Partial<Record<keyof StudyApi, unknown>> = {},
+  status: AiStatus | null = { source: 'own', free: false },
 ) {
   const rendered = await render(StudyLesson, {
     inputs: { topic: 'bioquimica', node: 'glicolise', name: 'Glicólise' },
@@ -41,6 +57,15 @@ async function open(
       provideHttpClient(),
       provideHttpClientTesting(),
       { provide: StudyApi, useValue: api },
+      { provide: SettingsStore, useValue: settingsWith(status) },
+      {
+        provide: SpendStore,
+        useValue: {
+          configured: () => true,
+          label: () => 'US$ 0,02 de 1,00',
+          refresh: vi.fn(),
+        },
+      },
     ],
   });
   const http = TestBed.inject(HttpTestingController);
@@ -161,5 +186,39 @@ describe('StudyLesson (KBC-200)', () => {
         ) as HTMLTextAreaElement
       ).value,
     ).toBe('Glicose.');
+  });
+
+  it('BR-4: before generating, says which AI pays and what is left today', async () => {
+    await open(404);
+    expect(
+      screen.getByText(
+        'Usa a sua IA, como uma pesquisa rápida. Gasto com IA hoje: US$ 0,02 de 1,00 (o teto do dia).',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('BR-4: the app’s AI says how many researches are left', async () => {
+    await open(404, {}, { source: 'app', remainingToday: 4 });
+    expect(
+      screen.getByText(
+        'Usa a IA da aplicação, gratuita: conta como 1 das 4 pesquisas que restam hoje.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('says the lesson is ready once, not token by token', async () => {
+    const events = new Subject<ResearchEvent>();
+    const { fixture, http } = await open(404, { generate: () => events });
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar aula' }));
+    events.next({ type: 'token', text: 'A glicose', segment: 0 });
+    await fixture.whenStable();
+    expect(
+      document.querySelector('.answer.body')?.getAttribute('aria-live'),
+    ).toBeNull();
+    events.complete();
+    TestBed.tick();
+    http.expectOne(URL).flush(ready());
+    await fixture.whenStable();
+    expect(screen.getByText('Aula pronta.')).toBeTruthy();
   });
 });

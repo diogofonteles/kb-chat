@@ -11,9 +11,11 @@ Study mode adds state that belongs to one person and one collection: a goal with
 ## Decision
 
 1. **One file, `study.db`, in the state directory**, opened by the API with the same migration helper as `media.db`. Tables: `goals` (person, topic, purpose answers, goal card, created and updated), `lessons` (goal, subject node id, the lesson text with its sources, the engine and cost, created), `progress` (goal, the last lesson closed, the person's summary, the tutor's comment, the next step, when).
-2. **Keyed by the person's id and the collection's slug.** Nobody else reads a person's study state, a master included; deleting a goal deletes its lessons and progress and nothing else.
+2. **Keyed by the person's id and the collection's slug.** Nobody else reads a person's study state, a master included. The one exception is "Ver como" ([0027](0027-masters-act-as-a-person.md)): a master acting as the person sees what the person sees, without running the person's own AI. Deleting a goal deletes its lessons and progress and nothing else.
 3. **A lesson is stored once it is complete** and served from the file afterwards, with no new AI call (BR-6). A lesson cut by an error is not stored.
 4. **The vault stays read-only.** The subjects come from `<topic>/map/tree.json` and a subject's sources from its dossier; when the map changes, stored lessons keep the sources they cited.
+5. **What is served is held to today's level.** A subject whose dossier points only at documents above the person's level is not listed. A stored lesson citing a document the person no longer sees is dropped and written again from what is visible.
+6. **A master can hide study mode from a collection** (KBC-200 D2). A table `study_hidden` holds the collection's slug; members are then refused, and masters are not.
 
 ## Consequences
 
