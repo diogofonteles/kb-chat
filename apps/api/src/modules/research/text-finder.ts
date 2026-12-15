@@ -5,7 +5,15 @@ import {
   type CatalogRegistry,
   type ScopeView,
 } from '../catalog/index.js';
-import { anchorBefore, placedAnchors } from '@kb-chat/contracts';
+import {
+  anchorBefore,
+  pageMarkers,
+  pageSpanIn,
+  PHOTO_PAGE,
+  isImageName,
+  placedAnchors,
+  type PageSpan,
+} from '@kb-chat/contracts';
 import { flatWithMap } from './flat-map.js';
 import { countOccurrences, flatText, foldText } from './folded-text.js';
 
@@ -55,6 +63,22 @@ export interface CountQuery {
   readonly accept: (entry: CatalogEntry) => boolean;
 }
 
+/** The page of an offset of a paged text's body (KBC-199); nothing in a text without pages. */
+function pagesIn(
+  body: string,
+  entry: CatalogEntry,
+): (offset: number | null) => { pages?: PageSpan } {
+  if (entry.media) return () => ({});
+  const markers = pageMarkers(body);
+  if (markers.length > 0)
+    return (offset) => {
+      const pages = offset === null ? null : pageSpanIn(markers, offset);
+      return pages ? { pages } : {};
+    };
+  const photo = entry.original && isImageName(entry.original.name);
+  return (offset) => (photo && offset !== null ? { pages: PHOTO_PAGE } : {});
+}
+
 /** One occurrence inside a document: where it is in the body and the text around it. */
 export interface Occurrence {
   readonly phrase: string;
@@ -63,6 +87,8 @@ export interface Occurrence {
   readonly context: string;
   /** In a track (KBC-099): the anchor of the paragraph it falls in, in seconds. */
   readonly anchor?: number | null;
+  /** In a paged text (KBC-199): the page or slide it is on. */
+  readonly pages?: PageSpan;
 }
 
 export interface DocOccurrences {
@@ -236,6 +262,7 @@ export class TextFinder {
     // Where the body starts in the flat text: a body occurrence never shows summary text.
     const bodyStart = map.findIndex((source) => source >= prefix.length);
     const anchors = entry.media ? placedAnchors(body) : [];
+    const pageOf = pagesIn(body, entry);
     const items = positionsOf(foldText(flat), toNeedles(scan.phrases)).map(
       ({ at, phrase }) => {
         const inBody = bodyStart >= 0 && at >= bodyStart;
@@ -248,6 +275,7 @@ export class TextFinder {
           ...(entry.media && offset !== null
             ? { anchor: anchorBefore(anchors, offset) }
             : {}),
+          ...pageOf(offset),
         };
       },
     );

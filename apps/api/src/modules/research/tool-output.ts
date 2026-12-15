@@ -1,6 +1,10 @@
 import {
+  formatPages,
   formatTrackClock,
+  pageCitationAt,
   type Authorship,
+  type PageKind,
+  type PageSpan,
   type SearchHit,
 } from '@kb-chat/contracts';
 import type { CatalogEntry, CatalogMedia } from '../catalog/index.js';
@@ -113,6 +117,34 @@ function trackLines(n: number, media: CatalogMedia | null): string[] {
   ];
 }
 
+/**
+ * The read header of a paged text (KBC-199): how to cite its pages or slides. A photo is one
+ * page; a PDF or a presentation marks each page or slide in its text.
+ */
+export function pagedLines(
+  n: number,
+  paging: PageKind | 'photo' | null,
+): string[] {
+  if (paging === null) return [];
+  if (paging === 'photo')
+    return [
+      `Como citar: é a foto de uma página; cite um trecho dela como [${n}@p.1].`,
+    ];
+  const [marker, cite, range, unit] =
+    paging === 'slide'
+      ? ['<!-- slide N -->', `[${n}@slide N]`, `[${n}@slide N-M]`, 'slide']
+      : ['<!-- página N -->', `[${n}@p.N]`, `[${n}@p.N-M]`, 'página'];
+  return [
+    `Como citar: o texto traz o marcador ${marker} no começo de cada ${unit}; cite um trecho como ${cite} (ou ${range} quando ele passa para o seguinte), com o número do marcador que vem antes do trecho. Nunca invente um número.`,
+  ];
+}
+
+/** " — Página: p. 12 (cite [3@p.12])" of a hit in a paged text; empty elsewhere. */
+function pagePart(n: number, pages: PageSpan | undefined): string {
+  if (!pages) return '';
+  return `Página: ${formatPages(pages)} (cite [${n}@${pageCitationAt(pages)}])`;
+}
+
 export function hitLine(
   n: number,
   hit: SearchHit,
@@ -132,6 +164,8 @@ export function hitLine(
   if (summary) parts.push(`Resumo: ${oneLine(summary, HIT_TEXT_CHARS)}`);
   if (hit.snippet && hit.snippet !== summary)
     parts.push(`Trecho: ${oneLine(hit.snippet, HIT_TEXT_CHARS)}`);
+  const page = media ? '' : pagePart(n, hit.pages);
+  if (page) parts.push(page);
   if (hit.concepts.length > 0)
     parts.push(`Assuntos: ${hit.concepts.slice(0, 6).join(', ')}`);
   return parts.join(' — ');
@@ -160,11 +194,13 @@ export function headerLines(
   n: number,
   entry: CatalogEntry,
   labels: AuthorshipLabels = AUTHORSHIP_LABELS,
+  paging: PageKind | 'photo' | null = null,
 ): string[] {
   return [
     `[${n}] ${entry.title}`,
     `Id: ${entry.id}`,
     ...trackLines(n, entry.media),
+    ...pagedLines(n, paging),
     authorshipLine(entry, labels),
     entry.summary ? `Resumo do kb: ${entry.summary}` : '',
     entry.criterion ? `Critério do kb: ${entry.criterion}` : '',

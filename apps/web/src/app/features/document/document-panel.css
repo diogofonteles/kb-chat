@@ -106,6 +106,14 @@ h2:focus-visible {
   outline: none;
 }
 
+/* KBC-199: "Citado em p. 12" under the title, in the accent, before the byline. */
+.cited-pages {
+  margin: 0;
+  color: var(--color-accent-text);
+  font-size: var(--text-meta);
+  font-weight: 700;
+}
+
 .byline {
   /* pageHeader: "Outros autores · Assuntos: …" in one line of words. */
   display: block;

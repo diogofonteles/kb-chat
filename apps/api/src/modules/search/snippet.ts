@@ -1,3 +1,5 @@
+import { pageSpanOf, type PageSpan } from '@kb-chat/contracts';
+
 const MAX_SNIPPET_CHARS = 320;
 const LINE_NUMBER_PREFIX = /^\d+:\s?/;
 const HUNK_HEADER = /^@@ .* @@/;
@@ -37,4 +39,25 @@ export function cleanSnippet(raw: string, source: SnippetSource): string {
   );
   if (bodyLines.length > 0) return truncate(bodyLines.join(' '));
   return truncate(source.summary ?? source.body);
+}
+
+/**
+ * The page (or slide) the snippet is on in a paged text (KBC-199 FR-2): from where its first
+ * body line starts to where its last one ends; undefined in a text without pages, or when
+ * no line of the snippet is in the body.
+ */
+export function snippetPages(
+  raw: string,
+  source: SnippetSource & { readonly original?: { readonly name: string } },
+): PageSpan | undefined {
+  const lines = snippetLines(raw)
+    .map((line) => line.trim().replace(TRAILING_ELLIPSIS, '').trim())
+    .filter((line) => line.length > 0 && source.body.includes(line));
+  const [first] = lines;
+  if (first === undefined) return undefined;
+  const start = source.body.indexOf(first);
+  const last = lines.at(-1) ?? first;
+  const lastAt = source.body.indexOf(last, start);
+  const end = (lastAt < 0 ? start : lastAt) + last.length;
+  return pageSpanOf(source.body, { start, end }, source.original) ?? undefined;
 }

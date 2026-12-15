@@ -179,7 +179,10 @@ function showSnippet(context: ToolContext, n: number, passage: string): void {
   context.book.showTrack(n, { anchors, focus: anchors[0] ?? null });
 }
 
-/** A track's occurrences: each shows the anchor of its paragraph, the last one is the focus. */
+/**
+ * A track's occurrences: each shows the anchor of its paragraph, the last one is the focus;
+ * a paged text's show their pages the same way (KBC-199).
+ */
 function showOccurrences(
   context: ToolContext,
   n: number,
@@ -191,6 +194,9 @@ function showOccurrences(
   ]);
   const focus = items.at(-1)?.anchor ?? null;
   context.book.showTrack(n, { anchors, focus });
+  const spans = items.flatMap((item) => (item.pages ? [item.pages] : []));
+  if (spans.length > 0)
+    context.book.showPages(n, { spans, focus: spans.at(-1) ?? null });
 }
 
 /**
