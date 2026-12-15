@@ -102,6 +102,14 @@ import type { ResearchRunnerPort } from './ports/research-runner.js';
 import type { SearchIndexPort } from './ports/search-index.js';
 import type { SpendLedgerPort } from './ports/spend-ledger.js';
 import type { UsageLogPort } from './ports/usage-log.js';
+import type { StudyStorePort } from './ports/study-store.js';
+import { openStudyStore } from './adapters/sqlite/sqlite-study-store.js';
+import {
+  STUDY_AI_ROUTES,
+  StudyMap,
+  StudyService,
+  studyRoutes,
+} from './modules/study/index.js';
 import type { VaultReaderPort } from './ports/vault-reader.js';
 import {
   registerDocumentUploads,
@@ -275,6 +283,8 @@ export interface AppDeps {
   readonly usage?: UsageLogPort;
   /** Saved conversations (the complete history); in memory when not given. */
   readonly conversations?: ConversationStorePort;
+  /** Study mode's state (KBC-200, ADR 0043): study.db; in memory when not given. */
+  readonly study?: StudyStorePort;
   readonly catalog?: CatalogRegistry;
   readonly logger?: FastifyBaseLogger;
   /** Settings and AI providers (KBC-007); in memory, from the environment, when not given. */
@@ -334,6 +344,7 @@ export interface LevelDeps {
 
 type FullDeps = AppDeps & {
   removals: RemovalRecords;
+  study: StudyStorePort;
   auth: AuthDeps & { actAs: ActAsService };
   house: HouseAi;
   webSearch: WebSearchService;
@@ -439,8 +450,38 @@ function shelfOf({ media, authors }: Pick<FullDeps, 'media' | 'authors'>) {
   };
 }
 
-/** The research routes that run the person's AI. */
-const RESEARCH_TURNS = new Set(['/api/v1/topics/:topic/research']);
+/** The research routes that run the person's AI, study mode's included (KBC-200). */
+const RESEARCH_TURNS = new Set<string>([
+  '/api/v1/topics/:topic/research',
+  ...STUDY_AI_ROUTES,
+]);
+
+/**
+ * Study mode (KBC-200): the map's subjects read from the vault, the state in study.db, the
+ * lessons written by the person's research runner (their AI, cap, quota and view).
+ */
+async function registerStudy(
+  app: FastifyInstance,
+  deps: FullDeps,
+): Promise<void> {
+  const { catalog, vault } = deps;
+  const runner = researchRunnerOf(deps);
+  const service = new StudyService({
+    store: deps.study,
+    map: new StudyMap(vault),
+    vault,
+    entryOf: (topic, id) => catalog.get(topic)?.entries.get(id),
+    titleOf: (topic) => catalog.get(topic)?.topic.title ?? topic,
+    now: () => new Date().toISOString(),
+  });
+  await app.register(
+    studyRoutes({
+      service,
+      runner: (principal) => runner(principal, 'fast'),
+      ratePerMinute: deps.config.RESEARCH_RATE_LIMIT,
+    }),
+  );
+}
 
 /**
  * A master acting as a person may research only with the app's AI, never with the person's
@@ -587,6 +628,7 @@ async function registerRoutes(
   app.addHook('onClose', () => turns.close(TURN_SAVE_GRACE_MS));
   await registerResearch(app, deps, { turns, journal: conversations });
   await registerReading(app, deps);
+  await registerStudy(app, deps);
   await app.register(conversationRoutes(conversations));
   await registerSettings(app, deps.ai, deps.config.KB_CHAT_MCP_PEERS);
   await registerAuth(app, deps);
@@ -2090,10 +2132,16 @@ async function completeDeps(given: AppDeps): Promise<FullDeps> {
     }),
     legacySeeded: seeded,
     ledger,
-    usage: deps.usage ?? new MemoryUsageLog(),
-    conversations: deps.conversations ?? new MemoryConversationStore(),
+    ...personalStores(deps),
   };
 }
+
+/** The per-person stores left out: usage, conversations and study mode, in memory. */
+const personalStores = (deps: AppDeps) => ({
+  usage: deps.usage ?? new MemoryUsageLog(),
+  conversations: deps.conversations ?? new MemoryConversationStore(),
+  study: deps.study ?? openStudyStore(':memory:'),
+});
 
 /** The scales and levels (KBC-103), loaded, with the gate every content route asks. */
 async function loadedLevels(

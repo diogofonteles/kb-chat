@@ -60,3 +60,4 @@ export {
   sweepTurnHost,
   type SweepTurnResult,
 } from './sweep/sweep-turn.js';
+export { pendingTurn, recordTurn } from './turn-record.js';

@@ -26,6 +26,12 @@ export interface VaultReaderPort {
    */
   readMapStatus?(topic: string): Promise<string | null>;
   /**
+   * A JSON file of the collection map, relative to `<topic>/map/` (`tree.json`,
+   * `dossiers/<node>.json`, `sections/<doc id>.json`), for study mode (KBC-200, ADR 0039,
+   * read only). Null when it is not there or would leave `map/`.
+   */
+  readMapFile?(topic: string, path: string): Promise<string | null>;
+  /**
    * A kept original (KBC-148): `<topic>/raw/_originals/<sha256>.<extension>`, or null when it
    * is not there. Optional: a reader without originals serves none.
    */

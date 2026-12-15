@@ -1,3 +1,4 @@
+import { registerStudyMap } from './study-map-routes.js';
 import { createMedia } from '../media-factory.js';
 import { registerTranscriberClock } from './transcriber-clock-routes.js';
 import { registerTranscriptSeed } from './transcript-seed-routes.js';
@@ -365,6 +366,7 @@ const app = await buildApp({
 identity.register(app);
 registerOutbox(app, outbox);
 registerLevelArrivals(app, { vault: config.KB_VAULT, catalog });
+registerStudyMap(app, { vault: config.KB_VAULT });
 if (media) {
   registerTranscriberClock(app, media.transcribers);
   registerTranscriptSeed(app, { media, mediaDir: config.KB_CHAT_MEDIA_DIR });

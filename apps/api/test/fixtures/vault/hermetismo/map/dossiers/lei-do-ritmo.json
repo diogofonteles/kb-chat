@@ -1,0 +1,8 @@
+{
+  "node": "lei-do-ritmo",
+  "name": "Lei do Ritmo",
+  "sections": ["raw/articles/a-lei-do-ritmo.md#s001"],
+  "aspects": [
+    { "name": "Definição", "central": ["raw/articles/a-lei-do-ritmo.md#s001"] }
+  ]
+}

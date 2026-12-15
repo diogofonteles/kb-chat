@@ -1,3 +1,4 @@
+import { openStudyStore } from './adapters/sqlite/sqlite-study-store.js';
 import { join } from 'node:path';
 import { FsVaultAdapter } from './adapters/fs-vault-adapter.js';
 import { OWNER, buildApp } from './app.js';
@@ -161,6 +162,8 @@ const conversations = new FsConversationStore({
   dir: join(config.KB_CHAT_STATE_DIR, 'conversations'),
   log: logger,
 });
+// Study mode's state (KBC-200, ADR 0043): a study.db that cannot open stops the start.
+const study = openStudyStore(join(config.KB_CHAT_STATE_DIR, 'study.db'));
 // Access requests and one-time codes by email or SMS (KBC-014, ADR 0011).
 const access = {
   codes: new JsonDocumentStore(join(config.KB_CHAT_STATE_DIR, 'codes.json')),
@@ -190,6 +193,7 @@ const app = await buildApp({
   ledger,
   usage,
   conversations,
+  study,
   house,
   webSearch,
   media,
