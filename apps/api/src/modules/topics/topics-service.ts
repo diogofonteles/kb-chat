@@ -106,13 +106,15 @@ function toTopic(
   access: Pick<Topic, 'canOpen' | 'canRename' | 'mainAuthor' | 'studyHidden'>,
 ): Topic {
   const { slug, title, parent, description } = catalog.topic;
+  const { studyHidden, ...rest } = access;
   return {
     slug,
     title,
     parent: parent ?? null,
     description: description ?? '',
-    studyHidden: false,
-    ...access,
+    ...rest,
+    // Said only when hidden (KBC-200 D2): the list stays as it was everywhere else.
+    ...(studyHidden === true && { studyHidden }),
     // A track is a document of its collection for who sees it (KBC-101, owner decision C17).
     ...(access.canOpen ? counts : NOTHING),
   };
