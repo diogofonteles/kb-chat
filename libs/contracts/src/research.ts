@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { authorshipSchema, genreSchema } from './facets.js';
 import { documentRefSchema } from './search.js';
 import { answerMediaSchema, trackPassageSchema } from './track-citations.js';
+import { pageCitationSchema } from './page-citations.js';
 import {
   sweepCoverageSchema,
   sweepCursorSchema,
@@ -22,6 +23,8 @@ export const answerSourceSchema = documentRefSchema.extend({
   genre: genreSchema.optional(),
   media: answerMediaSchema.optional(),
   passages: z.array(trackPassageSchema).max(50).optional(),
+  /** A paged text's cited pages or slides (KBC-199), in the order the answer cites them. */
+  pages: z.array(pageCitationSchema).max(50).optional(),
 });
 export type AnswerSource = z.infer<typeof answerSourceSchema>;
 

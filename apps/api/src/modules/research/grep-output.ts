@@ -1,4 +1,8 @@
-import { formatTrackClock } from '@kb-chat/contracts';
+import {
+  formatPages,
+  formatTrackClock,
+  pageCitationAt,
+} from '@kb-chat/contracts';
 import type { CatalogEntry } from '../catalog/index.js';
 import { originFolder } from './doc-filter.js';
 import type { DocMatch, Occurrence } from './text-finder.js';
@@ -143,6 +147,10 @@ export function occurrenceLine(
     occurrence.anchor === undefined || occurrence.anchor === null
       ? ''
       : ` [${formatTrackClock(occurrence.anchor * 1000)}]`;
+  // A paged text's occurrence names its page, to cite it (KBC-199 FR-2).
+  const page = occurrence.pages
+    ? ` (${formatPages(occurrence.pages)}, cite @${pageCitationAt(occurrence.pages)})`
+    : '';
   const which = severalPhrases ? ` ${quote(occurrence.phrase)}` : '';
-  return `- ${where}${anchor}${which}: ${occurrence.context}`;
+  return `- ${where}${anchor}${page}${which}: ${occurrence.context}`;
 }

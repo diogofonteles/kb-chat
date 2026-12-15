@@ -20,6 +20,12 @@ import {
 } from './body-window.js';
 import { anchorAt, anchorsIn } from '@kb-chat/contracts';
 import {
+  pagingLabel,
+  pagingOf,
+  showHitPages,
+  showPagedWindow,
+} from './paged-window.js';
+import {
   acceptsEntry,
   describeFilter,
   isFiltering,
@@ -43,6 +49,7 @@ import {
   authorshipLabels,
   foldName,
   headerLines,
+  pagedLines,
   hitLine,
   quote,
   refLine,
@@ -285,7 +292,7 @@ export class ResearchTools {
     if (entry?.media) {
       const anchors = anchorsIn(hit.snippet ?? '');
       book.showTrack(n, { anchors, focus: anchors[0] ?? null });
-    }
+    } else showHitPages(book, n, hit.pages);
     return hitLine(n, hit, {
       summary: entry?.summary ?? null,
       media: entry?.media ?? null,
@@ -456,9 +463,14 @@ export class ResearchTools {
     const body = splitFrontmatter(text).body.normalize('NFC');
     const window = windowOf(body, args);
     if (entry.media) showWindow(book, n, { body, window, around: args.around });
+    const paging = entry.media ? null : pagingOf(body, entry.original);
+    const shown = paging
+      ? showPagedWindow(book, n, { body, window, around: args.around, paging })
+      : window;
     return [
       ...headerLines(n, entry, labels),
-      ...windowLines(n, window, args.around),
+      ...pagedLines(n, pagingLabel(paging)),
+      ...windowLines(n, shown, args.around),
     ].join('\n');
   }
 

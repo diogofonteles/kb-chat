@@ -311,6 +311,7 @@
         [documentId]="doc.id"
         [fallbackTitle]="doc.title"
         [highlight]="doc.question"
+        [citedPages]="doc.pages ?? null"
         [canGoBack]="store.canGoBack()"
         [sources]="doc.sources ?? []"
         [copies]="doc.copies ?? []"

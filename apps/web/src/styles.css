@@ -228,6 +228,20 @@ app-research-message .answer a.cite.active {
   box-shadow: 0 0 0 2px var(--color-text);
 }
 
+/* A paged text's citation (KBC-199): the same green chip, its number then the page,
+   "3 p. 12", so the page is read without opening the source. */
+app-research-message .answer a.cite.cite-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0 0.5em;
+}
+
+app-research-message .answer a.cite-page .cite-where {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 /* A track's citation (KBC-150 item 7): a pill with the wave and its number, then "título ·
    tempo" in the accent, on the line rather than raised, apart from a text's [n]. */
 app-research-message .answer a.cite.cite-audio {

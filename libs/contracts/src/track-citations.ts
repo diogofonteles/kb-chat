@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { transcriptConfidenceSchema } from './media.js';
+import { PAGE_AT } from './page-citations.js';
 
 /*
  * A track as a document of the collection (KBC-099, ADR 0035): its paragraphs start with a
@@ -13,9 +14,12 @@ const CLOCK = String.raw`(?:\d{1,3}:)?\d{1,3}:\d{2}`;
 /** One anchor at the start of a document paragraph, e.g. "[0:41]". */
 export const TRACK_ANCHOR = new RegExp(String.raw`\[(${CLOCK})\]`, 'g');
 
-/** A citation of a source, plain "[3]" or with a passage "[3@8:15]". */
+/**
+ * A citation of a source: plain "[3]", a track's passage "[3@8:15]", or a page or slide of a
+ * paged text "[3@p.12]", "[3@p.12-13]", "[3@slide 7]" (KBC-199).
+ */
 export const SOURCE_CITATION = new RegExp(
-  String.raw`\[(\d{1,4})(?:@(${CLOCK}))?\]`,
+  String.raw`\[(\d{1,4})(?:@(${CLOCK}|${PAGE_AT}))?\]`,
   'g',
 );
 

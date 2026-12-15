@@ -19,8 +19,11 @@ import {
 } from '@angular/core';
 import {
   documentSchema,
+  formatPages,
+  opensAtPage,
   type DocumentRef,
   type KbDocument,
+  type PageSpan,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
 import { documentUrl } from '@core/api/kb-api.js';
@@ -163,6 +166,8 @@ export class DocumentPanel {
   readonly fallbackTitle = input('');
   /** The question that led here; its words are highlighted in the text (KBC-003 FR-1). */
   readonly highlight = input<string | null>(null);
+  /** The page or slide the answer's citation named in a paged text (KBC-199 FR-3, FR-4). */
+  readonly citedPages = input<PageSpan | null>(null);
   readonly canGoBack = input(false);
   /** The text sources of the AI answer that opened it, for "Fonte ‹ ›" (KBC-127 FR-1). */
   readonly sources = input<readonly CitedSource[]>([]);
@@ -210,6 +215,22 @@ export class DocumentPanel {
   protected readonly originalUrl = computed(
     () => `${documentUrl(this.topic(), this.documentId())}/original`,
   );
+  /** "p. 12" of the citation that opened it (KBC-199 FR-3); empty without one. */
+  protected readonly citedPagesLabel = computed(() => {
+    const pages = this.citedPages();
+    return pages ? formatPages(pages) : '';
+  });
+
+  /**
+   * "Ver original" opens a PDF at the cited page, "#page=N" for the browser's own viewer
+   * (KBC-199 FR-4, BR-4); a photo or a presentation opens as it is.
+   */
+  protected originalHref(name: string): string {
+    const pages = this.citedPages();
+    const at =
+      pages?.kind === 'page' && opensAtPage(name) ? `#page=${pages.from}` : '';
+    return `${this.originalUrl()}${at}`;
+  }
   // A resource in error throws on value(); every read goes through this guard.
   protected readonly loaded = computed(() =>
     this.document.hasValue() ? this.document.value() : null,

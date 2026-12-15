@@ -273,9 +273,33 @@ async function writeUpload(
     'converter_version: "e2e"',
     `source_path: "upload/${file.name}"`,
   ].join('\n');
-  const body = `# ${title}\n\n## Capítulo 1\n\nO todo é mente; o universo é mental.\n`;
+  const body = bodyOf(file.name, title);
   await put(folder, resolve(folder, id), `---\n${header}\n---\n\n${body}`);
   return { id, title };
+}
+
+/** A PDF whose name says "paginas" is 40 pages long (KBC-199): page 12 is on glycolysis. */
+const PAGED = /paginas/i;
+
+/**
+ * What the fake conversion leaves: kb-map's page markers for a paged PDF (ADR 0040), its
+ * OCR for a photo, one chapter for the rest.
+ */
+function bodyOf(name: string, title: string): string {
+  if (/\.pdf$/i.test(name) && PAGED.test(name)) {
+    const pages = Array.from({ length: 40 }, (_, i) => {
+      const n = i + 1;
+      const text =
+        n === 12
+          ? 'A glicólise quebra a glicose em duas moléculas de piruvato, com saldo de dois ATP.'
+          : `Conteúdo da página ${n} da apostila.`;
+      return `<!-- página ${n} -->\n\n${text}`;
+    });
+    return `# ${title}\n\n${pages.join('\n\n')}\n`;
+  }
+  if (/\.(jpe?g|png)$/i.test(name))
+    return `# ${title}\n\n## Texto da imagem (OCR)\n\nA cadeia respiratória fica na membrana interna da mitocôndria.\n`;
+  return `# ${title}\n\n## Capítulo 1\n\nO todo é mente; o universo é mental.\n`;
 }
 
 async function writePage(

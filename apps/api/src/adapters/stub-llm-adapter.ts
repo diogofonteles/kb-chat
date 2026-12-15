@@ -193,6 +193,28 @@ function trackAnchor(output: string, question: string): string | null {
   return null;
 }
 
+/**
+ * KBC-199: when the document read is paged, the page (or slide) of the marker before the
+ * first line that says a word of the question, for a citation "[n@p.12]"; a photo is
+ * "[n@p.1]"; else null.
+ */
+function pageAnchor(output: string, question: string): string | null {
+  if (output.includes('Como citar: é a foto')) return 'p.1';
+  if (!output.includes('Como citar: o texto traz o marcador')) return null;
+  const words = fold(question)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 3);
+  let page: string | null = null;
+  for (const line of output.split('\n')) {
+    const marker = /<!-- (página|slide) (\d+) -->/u.exec(line);
+    if (marker)
+      page = marker[1] === 'slide' ? `slide ${marker[2]}` : `p.${marker[2]}`;
+    else if (page && words.some((word) => fold(line).includes(word)))
+      return page;
+  }
+  return null;
+}
+
 function finalText(messages: AgentHistory): string {
   const question = messages[lastUserIndex(messages)]?.content ?? '';
   const found = FOUND.exec(question);
@@ -200,7 +222,9 @@ function finalText(messages: AgentHistory): string {
     return `Segundo o acervo, “${found[2]}” trata do assunto [${found[1]}].`;
   const read = firstReference(messages);
   if (!read) return 'Procurei no acervo e não encontrei documentos sobre isso.';
-  const anchor = trackAnchor(lastToolOutput(messages), question);
+  const anchor =
+    trackAnchor(lastToolOutput(messages), question) ??
+    pageAnchor(lastToolOutput(messages), question);
   const cite = anchor ? `${read.n}@${anchor}` : `${read.n}`;
   return `Segundo o acervo, “${read.title}” trata do assunto [${cite}].`;
 }

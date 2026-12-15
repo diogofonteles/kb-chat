@@ -454,6 +454,9 @@
                         </span>
                       } @else {
                         <span class="source-title">{{ source.title }}</span>
+                        @if (pagesLabel(source); as pages) {
+                          <span class="source-pages">{{ pages }}</span>
+                        }
                       }
                       <span class="source-meta">
                         <app-authorship-badge
