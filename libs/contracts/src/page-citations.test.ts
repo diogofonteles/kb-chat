@@ -28,7 +28,7 @@ describe('page citations (KBC-199)', () => {
     const start = body.indexOf(pageMarker('page', 12)) + 40;
     const span = pageSpanOf(body, { start, end: start + 60 });
     expect(span).toEqual({ kind: 'page', from: 12, to: 12 });
-    expect(formatPages(span!)).toBe('p. 12');
+    expect(span && formatPages(span)).toBe('p. 12');
   });
 
   it('AC-4: a passage from the end of page 12 into page 13 is "p. 12–13"', () => {
@@ -36,7 +36,7 @@ describe('page citations (KBC-199)', () => {
     const thirteen = body.indexOf(pageMarker('page', 13));
     const span = pageSpanOf(body, { start: thirteen - 50, end: thirteen + 80 });
     expect(span).toEqual({ kind: 'page', from: 12, to: 13 });
-    expect(formatPages(span!)).toBe('p. 12–13');
+    expect(span && formatPages(span)).toBe('p. 12–13');
   });
 
   it('a passage that ends right at the next marker stays on its page', () => {
@@ -57,7 +57,7 @@ describe('page citations (KBC-199)', () => {
     const seven = body.indexOf('# Slide 7\n');
     const span = pageSpanOf(body, { start: seven });
     expect(span).toEqual({ kind: 'slide', from: 7, to: 7 });
-    expect(formatPages(span!)).toBe('slide 7');
+    expect(span && formatPages(span)).toBe('slide 7');
     expect(formatPages({ kind: 'slide', from: 7, to: 8 })).toBe('slides 7–8');
   });
 

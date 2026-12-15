@@ -49,6 +49,7 @@ import {
   authorshipLabels,
   foldName,
   headerLines,
+  pagedLines,
   hitLine,
   quote,
   refLine,
@@ -467,7 +468,8 @@ export class ResearchTools {
       ? showPagedWindow(book, n, { body, window, around: args.around, paging })
       : window;
     return [
-      ...headerLines(n, entry, labels, pagingLabel(paging)),
+      ...headerLines(n, entry, labels),
+      ...pagedLines(n, pagingLabel(paging)),
       ...windowLines(n, shown, args.around),
     ].join('\n');
   }

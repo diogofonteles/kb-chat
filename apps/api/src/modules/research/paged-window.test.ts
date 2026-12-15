@@ -37,7 +37,7 @@ describe('paged texts in the research tools (KBC-199 FR-2)', () => {
       body: pdf,
       window,
       around: 'glicólise',
-      paging: paging!,
+      paging: paging ?? { kind: 'photo' },
     });
     expect(window.text).not.toMatch(/^<!-- página/);
     expect(shown.text).toMatch(/^<!-- página 1[12] -->\n/);

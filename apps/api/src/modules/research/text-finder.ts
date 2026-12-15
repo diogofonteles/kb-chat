@@ -63,12 +63,19 @@ export interface CountQuery {
   readonly accept: (entry: CatalogEntry) => boolean;
 }
 
-/** The page of an offset of a paged text's body (KBC-199); nothing in a text without pages. */
-function pagesIn(
+/**
+ * Where an offset of a body falls, to cite it: a track's paragraph anchor (KBC-099), a paged
+ * text's page (KBC-199); nothing in another text or inside the summary.
+ */
+function placeIn(
   body: string,
   entry: CatalogEntry,
-): (offset: number | null) => { pages?: PageSpan } {
-  if (entry.media) return () => ({});
+): (offset: number | null) => { anchor?: number | null; pages?: PageSpan } {
+  if (entry.media) {
+    const anchors = placedAnchors(body);
+    return (offset) =>
+      offset === null ? {} : { anchor: anchorBefore(anchors, offset) };
+  }
   const markers = pageMarkers(body);
   if (markers.length > 0)
     return (offset) => {
@@ -261,8 +268,7 @@ export class TextFinder {
     const { flat, map } = flatWithMap(prefix + body);
     // Where the body starts in the flat text: a body occurrence never shows summary text.
     const bodyStart = map.findIndex((source) => source >= prefix.length);
-    const anchors = entry.media ? placedAnchors(body) : [];
-    const pageOf = pagesIn(body, entry);
+    const placeOf = placeIn(body, entry);
     const items = positionsOf(foldText(flat), toNeedles(scan.phrases)).map(
       ({ at, phrase }) => {
         const inBody = bodyStart >= 0 && at >= bodyStart;
@@ -272,10 +278,7 @@ export class TextFinder {
           phrase,
           offset,
           context: contextAround(flat, { at, chars: scan.chars, floor }),
-          ...(entry.media && offset !== null
-            ? { anchor: anchorBefore(anchors, offset) }
-            : {}),
-          ...pageOf(offset),
+          ...placeOf(offset),
         };
       },
     );

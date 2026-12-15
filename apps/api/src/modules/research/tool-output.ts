@@ -194,13 +194,11 @@ export function headerLines(
   n: number,
   entry: CatalogEntry,
   labels: AuthorshipLabels = AUTHORSHIP_LABELS,
-  paging: PageKind | 'photo' | null = null,
 ): string[] {
   return [
     `[${n}] ${entry.title}`,
     `Id: ${entry.id}`,
     ...trackLines(n, entry.media),
-    ...pagedLines(n, paging),
     authorshipLine(entry, labels),
     entry.summary ? `Resumo do kb: ${entry.summary}` : '',
     entry.criterion ? `Critério do kb: ${entry.criterion}` : '',

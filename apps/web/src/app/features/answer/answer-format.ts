@@ -270,7 +270,13 @@ export function citedAt(target: EventTarget | null): string {
   const match = CITATION_HREF.exec(
     citationLink(target)?.getAttribute('href') ?? '',
   );
-  return match?.[2] ? decodeURIComponent(match[2]) : '';
+  if (!match?.[2]) return '';
+  try {
+    return decodeURIComponent(match[2]);
+  } catch {
+    // A malformed "%" (not one of ours): read as a plain [n].
+    return '';
+  }
 }
 
 const usd = new Intl.NumberFormat('pt-BR', {

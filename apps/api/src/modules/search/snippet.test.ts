@@ -94,4 +94,21 @@ describe('snippetPages (KBC-199 FR-2)', () => {
       snippetPages('title: x', { ...photo, original: { name: 'a.jpg' } }),
     ).toBeUndefined();
   });
+
+  it('a line repeated on every page is placed by the line that follows it', () => {
+    const handout = [
+      '<!-- página 11 -->',
+      'Exercícios',
+      'Calcule o saldo da fermentação.',
+      '<!-- página 12 -->',
+      'Exercícios',
+      'Calcule o saldo da glicólise.',
+    ].join('\n');
+    const raw = '5: Exercícios\n6: Calcule o saldo da glicólise.';
+    expect(snippetPages(raw, { body: handout, summary: null })).toEqual({
+      kind: 'page',
+      from: 12,
+      to: 12,
+    });
+  });
 });

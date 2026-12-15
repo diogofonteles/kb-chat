@@ -42,6 +42,23 @@ export function cleanSnippet(raw: string, source: SnippetSource): string {
 }
 
 /**
+ * Where the snippet starts in the body: a line repeated on many pages (a running header,
+ * "Exercícios") is taken where the snippet's next line comes right after it; else its first
+ * place.
+ */
+function snippetStart(body: string, lines: readonly string[]): number {
+  const [first = '', next] = lines;
+  const earliest = body.indexOf(first);
+  if (next === undefined) return earliest;
+  for (let at = earliest; at >= 0; at = body.indexOf(first, at + 1)) {
+    let after = at + first.length;
+    while (after < body.length && /\s/u.test(body.charAt(after))) after += 1;
+    if (body.startsWith(next, after)) return at;
+  }
+  return earliest;
+}
+
+/**
  * The page (or slide) the snippet is on in a paged text (KBC-199 FR-2): from where its first
  * body line starts to where its last one ends; undefined in a text without pages, or when
  * no line of the snippet is in the body.
@@ -55,7 +72,7 @@ export function snippetPages(
     .filter((line) => line.length > 0 && source.body.includes(line));
   const [first] = lines;
   if (first === undefined) return undefined;
-  const start = source.body.indexOf(first);
+  const start = snippetStart(source.body, lines);
   const last = lines.at(-1) ?? first;
   const lastAt = source.body.indexOf(last, start);
   const end = (lastAt < 0 ? start : lastAt) + last.length;
