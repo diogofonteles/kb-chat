@@ -156,6 +156,11 @@ export class StudyService {
     this.deps.store.setHidden(topic, hidden, this.deps.now());
   }
 
+  /** The collections whose study mode a master hid (D2), for the sidebar. */
+  hiddenTopics(): string[] {
+    return this.deps.store.hiddenTopics();
+  }
+
   hidden(topic: string): boolean {
     return this.deps.store.hidden(topic);
   }
@@ -233,7 +238,7 @@ export class StudyService {
         turn,
       ),
     );
-    const comment = threeSentences(done.answer);
+    const comment = done.interrupted ? '' : threeSentences(done.answer);
     if (!comment)
       throw new AppError('PROVIDER_UNAVAILABLE', 'The tutor wrote no comment');
     const nextStep = await this.nextStepAfter(key, subject, turn.view);
@@ -292,9 +297,13 @@ export class StudyService {
   ): Promise<readonly MapSubject[] | null> {
     const subjects = await this.deps.map.subjects(topic);
     if (!subjects) return null;
+    const placed = (await this.deps.map.placedDocs(topic)) ?? new Map();
     const kept: MapSubject[] = [];
     for (const subject of subjects) {
-      const docs = await this.deps.map.dossierDocs(topic, subject.node);
+      // The tree's placements decide; a dossier only for a subject the tree places nothing in.
+      const docs =
+        placed.get(subject.node) ??
+        (await this.deps.map.dossierDocs(topic, subject.node));
       if (
         !docs?.size ||
         [...docs].some((doc) => this.visible(topic, doc, view))
@@ -304,9 +313,18 @@ export class StudyService {
     return kept;
   }
 
+  /**
+   * Judged as a research source is (conversation-mask's `visibilityIn`): a sub-collection's
+   * document where it really is (ADR 0028); one gone from the catalog open without a scale
+   * and closed with one (fail-closed).
+   */
   private visible(topic: string, doc: string, view: LevelView): boolean {
     const entry = this.deps.entryOf(topic, doc);
-    return entry !== undefined && view.allows(topic, entry);
+    if (!entry) return view.allows(topic, { id: doc, media: null });
+    return view.allows(entry.home?.topic ?? topic, {
+      id: entry.home?.id ?? entry.id,
+      media: entry.media,
+    });
   }
 
   /** Whether every source of a stored lesson is still visible to the person (BR-5). */

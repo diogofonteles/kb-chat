@@ -470,7 +470,8 @@ async function registerStudy(
     store: deps.study,
     map: new StudyMap(vault),
     vault,
-    entryOf: (topic, id) => catalog.get(topic)?.entries.get(id),
+    // The collection with its sub-collections, by the ids a source carries (ADR 0028).
+    entryOf: (topic, id) => catalog.scopeView(topic)?.entries.get(id),
     titleOf: (topic) => catalog.get(topic)?.topic.title ?? topic,
     now: () => new Date().toISOString(),
   });

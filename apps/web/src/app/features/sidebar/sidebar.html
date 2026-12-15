@@ -405,7 +405,12 @@
             >
           </a>
         }
-        @if (canStudy() && chat.topicSlug() && !mobile() && !headless()) {
+        @if (
+          chat.topicSlug() &&
+          studyOffered(chat.topicSlug()) &&
+          !mobile() &&
+          !headless()
+        ) {
           <!-- KBC-200: study mode for the collection in use; folded, only its icon. -->
           <a
             class="add-content study"
@@ -903,7 +908,7 @@
             <span i18n="@@library.addContent">Adicionar conteúdo</span>
           </button>
         }
-        @if (canStudy() && entry.topic.canOpen) {
+        @if (entry.topic.canOpen && studyOffered(entry.topic.slug)) {
           <button
             uiMenuItem
             type="button"
@@ -959,7 +964,7 @@
           <span i18n="@@library.addContent">Adicionar conteúdo</span>
         </a>
       }
-      @if (canStudy() && chat.topicSlug()) {
+      @if (chat.topicSlug() && studyOffered(chat.topicSlug())) {
         <a
           class="action"
           [routerLink]="studyPath(chat.topicSlug())"

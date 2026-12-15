@@ -221,4 +221,11 @@ describe('StudyLesson (KBC-200)', () => {
     await fixture.whenStable();
     expect(screen.getByText('Aula pronta.')).toBeTruthy();
   });
+
+  it('BR-4: the app’s AI with no daily count says it costs the person nothing', async () => {
+    await open(404, {}, { source: 'app', remainingToday: null });
+    expect(
+      screen.getByText('Usa a IA da aplicação, sem custo para você.'),
+    ).toBeTruthy();
+  });
 });

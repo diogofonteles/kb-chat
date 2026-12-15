@@ -13,7 +13,16 @@ const nodeSchema = z.object({
   parent: z.string().nullable().default(null),
 });
 
-const treeSchema = z.object({ nodes: z.array(nodeSchema) });
+const treeSchema = z.object({
+  nodes: z.array(nodeSchema),
+  /** `<doc>#<section>` → the nodes it is placed in (kb-map's `Tree.assignments`). */
+  assignments: z
+    .record(
+      z.string(),
+      z.object({ nodes: z.array(z.string()).default([]) }).catch({ nodes: [] }),
+    )
+    .default({}),
+});
 
 const dossierSchema = z.object({
   node: z.string(),
@@ -63,6 +72,27 @@ export class StudyMap {
   async subjects(topic: string): Promise<readonly MapSubject[] | null> {
     const tree = await this.json(topic, 'tree.json', treeSchema);
     return tree ? orderedSubjects(tree.nodes) : null;
+  }
+
+  /**
+   * The documents placed in each subject or below it (the tree's assignments), read once:
+   * what decides whether a person may know of a subject (BR-5). Null without a map.
+   */
+  async placedDocs(
+    topic: string,
+  ): Promise<ReadonlyMap<string, ReadonlySet<string>> | null> {
+    const tree = await this.json(topic, 'tree.json', treeSchema);
+    if (!tree) return null;
+    const parentOf = new Map(tree.nodes.map((node) => [node.id, node.parent]));
+    const placed = new Map<string, Set<string>>();
+    for (const [key, assignment] of Object.entries(tree.assignments)) {
+      const doc = key.slice(0, Math.max(0, key.lastIndexOf('#')));
+      if (!doc) continue;
+      const nodes = assignment.nodes.flatMap((node) => lineage(node, parentOf));
+      for (const at of nodes)
+        placed.set(at, (placed.get(at) ?? new Set()).add(doc));
+    }
+    return placed;
   }
 
   /**
@@ -160,6 +190,20 @@ export class StudyMap {
 }
 
 type TreeNode = z.infer<typeof nodeSchema>;
+
+/** A node and its ancestors, stopping at a loop or an unknown parent. */
+function lineage(
+  node: string,
+  parentOf: ReadonlyMap<string, string | null>,
+): string[] {
+  const out: string[] = [];
+  let at: string | null | undefined = node;
+  while (at && parentOf.has(at) && !out.includes(at)) {
+    out.push(at);
+    at = parentOf.get(at);
+  }
+  return out;
+}
 
 /** Depth first from the roots, siblings by name (folded), as kb-map orders its review file. */
 export function orderedSubjects(nodes: readonly TreeNode[]): MapSubject[] {

@@ -30,8 +30,10 @@ const TREE = {
     { id: 'ciclo-de-krebs', name: 'Ciclo de Krebs', parent: 'metabolismo' },
     { id: 'enzimas', name: 'Enzimas', parent: null },
     { id: 'lipidios', name: 'Lipídios', parent: null },
+    { id: 'gabaritos', name: 'Gabaritos', parent: null },
   ],
-  assignments: {},
+  // A subject the tree places sections in, with no dossier (most of a real map).
+  assignments: { [`${SECRET}#s001`]: { nodes: ['gabaritos'] } },
 };
 
 const start = PAGED_BODY.indexOf('A glicólise');
@@ -122,13 +124,13 @@ function fakeRunner(answer: string) {
   return { runner, questions, views };
 }
 
-function setup() {
+function setup(entries: ReadonlyMap<string, CatalogEntry> = ENTRIES) {
   const store = memoryStudyStore();
   const service = new StudyService({
     store,
     map: new StudyMap(vault),
     vault,
-    entryOf: (_topic, id) => ENTRIES.get(id),
+    entryOf: (_topic, id) => entries.get(id),
     titleOf: () => 'Bioquímica',
     now: () => '2026-12-15T12:00:00.000Z',
   });
@@ -229,12 +231,56 @@ describe('StudyService (KBC-200)', () => {
     const { service, key } = setup();
     const state = await service.state(key, studentView);
     expect(state.subjects.map((s) => s.name)).not.toContain('Enzimas');
+    expect(state.subjects.map((s) => s.name)).not.toContain('Gabaritos');
     await expect(
       service.plan(key, 'enzimas', studentView),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
     const everything = { allows: () => true } as unknown as LevelView;
     const master = await service.state(key, everything);
     expect(master.subjects.map((s) => s.name)).toContain('Enzimas');
+    expect(master.subjects.map((s) => s.name)).toContain('Gabaritos');
+  });
+
+  it('BR-6: a stored lesson citing a sub-collection’s document is judged where it lives, and kept', async () => {
+    const inSub = new Map([
+      [
+        HANDOUT,
+        {
+          ...ENTRIES.get(HANDOUT),
+          home: { topic: 'bioquimica/apostilas', id: 'raw/articles/a.md' },
+        } as unknown as CatalogEntry,
+      ],
+    ]);
+    const { service, key } = setup(inSub);
+    const asked: string[] = [];
+    const subView = {
+      allows: (collection: string, doc: { id: string }) => {
+        asked.push(`${collection} ${doc.id}`);
+        return doc.id !== SECRET;
+      },
+    } as unknown as LevelView;
+    const plan = await service.plan(key, 'glicolise', subView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, {
+      ...turnOf(fakeRunner(LESSON).runner),
+      view: subView,
+    });
+    expect((await service.plan(key, 'glicolise', subView)).kind).toBe('stored');
+    expect(asked).toContain('bioquimica/apostilas raw/articles/a.md');
+  });
+
+  it('a source gone from the catalog keeps the lesson where no scale closes it', async () => {
+    const { service, key, store } = setup();
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(fakeRunner(LESSON).runner));
+    const kept = store.lesson(key, 'glicolise');
+    if (!kept) throw new Error('expected a lesson');
+    const gone = setup(new Map());
+    gone.store.saveLesson(key, kept);
+    expect((await gone.service.plan(key, 'glicolise', studentView)).kind).toBe(
+      'stored',
+    );
   });
 
   it('BR-5: a stored lesson whose source was restricted since is written again, not served', async () => {
@@ -289,6 +335,38 @@ describe('StudyService (KBC-200)', () => {
         turnOf(failing),
       ),
     ).rejects.toMatchObject({ code: 'DAILY_CAP_REACHED' });
+    expect(store.progress(key)).toBeNull();
+  });
+
+  it('a close cut short (the person left) keeps no comment nor progress', async () => {
+    const { service, key, store } = setup();
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(fakeRunner(LESSON).runner));
+    const cut: ResearchRunnerPort = {
+      model: 'stub/model',
+      billing: 'per-token',
+      configured: () => true,
+      async *run(): AsyncIterable<ResearchEvent> {
+        await Promise.resolve();
+        yield { type: 'token', text: 'Certo. Reve', segment: 0 };
+        yield {
+          type: 'done',
+          usd: 0,
+          billing: 'per-token',
+          model: 'stub/model',
+          interrupted: true,
+          steps: 1,
+        };
+      },
+    };
+    await expect(
+      service.close(
+        key,
+        { node: 'glicolise', summary: 'Resumo.' },
+        turnOf(cut),
+      ),
+    ).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
     expect(store.progress(key)).toBeNull();
   });
 

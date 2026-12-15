@@ -38,7 +38,7 @@ import { AccessRequestsStore } from '@core/auth/access-requests-store.js';
 import { SettingsButton } from '@features/settings/settings-button.js';
 import { SettingsStore } from '@features/settings/settings-store.js';
 import { SessionStore } from '@core/auth/session-store.js';
-import { studyPagePath } from '@core/api/study-api.js';
+import { StudyHidden, studyPagePath } from '@core/api/study-api.js';
 import {
   ALL_COLLECTIONS_PARAM,
   ALL_COLLECTIONS_VALUE,
@@ -569,7 +569,12 @@ export class Sidebar {
   }
 
   /** Study mode (KBC-200 FR-1): for whoever has "Pesquisa com IA" (D2). */
+  private readonly studyHidden = inject(StudyHidden);
   protected readonly canStudy = computed(() => this.session.can('research'));
+  /** Study mode is offered in `topic` (D2: not where a master hid it, to members). */
+  protected studyOffered(topic: string): boolean {
+    return this.canStudy() && this.studyHidden.offered(topic);
+  }
   protected readonly studyLabel = $localize`:@@library.study:Estudar este acervo`;
   protected readonly studyPath = studyPagePath;
 

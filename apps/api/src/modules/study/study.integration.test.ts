@@ -227,13 +227,30 @@ describe('study routes (KBC-200)', () => {
   it('D2: a master hides study mode from a collection; members are refused, masters are not', async () => {
     const { app, member } = await start();
     const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
     const hide = ['/hidden', { hidden: true }] as [string, object];
     expect((await as([app, bia], 'PUT', hide)).statusCode).toBe(403);
     expect((await call(app, 'PUT', hide)).statusCode).toBe(204);
+    // A member learns only that it is off: no goal, no subjects, no lesson, no delete.
     const seen = studyStateSchema.parse(
       (await as([app, bia], 'GET', [''])).json(),
     );
-    expect(seen.hidden).toBe(true);
+    expect(seen).toMatchObject({ hidden: true, goal: null, subjects: [] });
+    expect((await as([app, bia], 'GET', ['/lessons/cabala'])).statusCode).toBe(
+      403,
+    );
+    const removed = await app.inject({
+      method: 'DELETE',
+      url: `${STUDY}/goal`,
+      headers: bia,
+    });
+    expect(removed.statusCode).toBe(403);
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/v1/study/hidden',
+      headers: bia,
+    });
+    expect(list.json()).toEqual({ topics: ['hermetismo'] });
     expect((await as([app, bia], 'PUT', ['/goal', GOAL])).statusCode).toBe(403);
     const draft = ['/goal/draft', { answers: GOAL.answers }] as [
       string,

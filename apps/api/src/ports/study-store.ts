@@ -39,6 +39,7 @@ export interface StudyStorePort {
   deleteLesson(key: StudyKey, node: string): void;
   /** Whether a master hid study mode from the collection (KBC-200 D2). */
   hidden(topic: string): boolean;
+  hiddenTopics(): string[];
   setHidden(topic: string, hidden: boolean, now: string): void;
   /** The nodes with a stored lesson. */
   lessonNodes(key: StudyKey): ReadonlySet<string>;

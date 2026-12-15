@@ -13,7 +13,7 @@ import {
 import type { StudyState } from '@kb-chat/contracts';
 import { fireEvent, render, screen } from '@testing-library/angular';
 import { BehaviorSubject, map, of, throwError } from 'rxjs';
-import { StudyApi } from '@core/api/study-api.js';
+import { StudyApi, StudyHidden } from '@core/api/study-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
 import { SpendStore } from '@core/spend/spend-store.js';
 import { SettingsStore } from '@features/settings/settings-store.js';
@@ -85,6 +85,10 @@ async function open(
   const rendered = await render(StudyPage, {
     providers: [
       { provide: SessionStore, useValue: { me: signal({ role }) } },
+      {
+        provide: StudyHidden,
+        useValue: { reload: vi.fn(), offered: () => true },
+      },
       {
         provide: SettingsStore,
         useValue: { aiStatus: { hasValue: () => false, value: () => null } },

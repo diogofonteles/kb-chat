@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { answerSourceSchema } from './research.js';
+import { topicSlugSchema } from './topics.js';
 
 /**
  * Study mode (KBC-200, ADR 0043): one person's goal for one collection, the subjects of the
@@ -86,6 +87,12 @@ export const studyStateSchema = z.object({
   hidden: z.boolean().default(false),
 });
 export type StudyState = z.infer<typeof studyStateSchema>;
+
+/** GET /api/v1/study/hidden: the collections whose study mode a master hid (D2). */
+export const studyHiddenListSchema = z.object({
+  topics: z.array(topicSlugSchema),
+});
+export type StudyHiddenList = z.infer<typeof studyHiddenListSchema>;
 
 export const studyHiddenRequestSchema = z.object({ hidden: z.boolean() });
 

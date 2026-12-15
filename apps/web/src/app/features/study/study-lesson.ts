@@ -112,6 +112,8 @@ export class StudyLesson {
       : null;
     if (status?.source === 'app' && status.remainingToday !== null)
       return $localize`:@@study.payApp:Usa a IA da aplicação, gratuita: conta como 1 das ${status.remainingToday}:left: pesquisas que restam hoje.`;
+    if (status?.source === 'app')
+      return $localize`:@@study.payAppFree:Usa a IA da aplicação, sem custo para você.`;
     if (status?.source === 'own' && status.free)
       return $localize`:@@study.payOwnFree:Usa a sua IA, num modelo gratuito.`;
     if (!this.spend.configured())

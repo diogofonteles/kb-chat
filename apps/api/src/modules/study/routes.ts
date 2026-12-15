@@ -5,6 +5,7 @@ import {
   studyDraftSchema,
   studyGoalInputSchema,
   studyLessonSchema,
+  studyHiddenListSchema,
   studyHiddenRequestSchema,
   studyStateSchema,
   topicSlugSchema,
@@ -130,7 +131,8 @@ function turnFor(options: StudyRouteOptions): Wiring['turnOf'] {
   };
 }
 
-function registerState(typed: Typed, { service }: Wiring): void {
+function registerState(typed: Typed, wiring: Wiring): void {
+  const { service } = wiring;
   typed.get(
     '/api/v1/topics/:topic/study',
     {
@@ -139,9 +141,12 @@ function registerState(typed: Typed, { service }: Wiring): void {
     },
     (request) => {
       const { topic } = request.params;
+      // Hidden from members (D2): they learn only that it is off.
+      if (hiddenFor(service, request, topic)) return HIDDEN_STATE;
       return service.state(keyOf(request, topic), levelViewOf(request, topic));
     },
   );
+
   typed.delete(
     '/api/v1/topics/:topic/study/goal',
     {
@@ -149,6 +154,7 @@ function registerState(typed: Typed, { service }: Wiring): void {
       schema: { params: topicParams, response: { 204: z.undefined() } },
     },
     async (request, reply) => {
+      refuseWhenHidden(service, request, request.params.topic);
       service.deleteGoal(keyOf(request, request.params.topic));
       return reply.status(204).send();
     },
@@ -196,7 +202,8 @@ function registerGoalSave(typed: Typed, { service }: Wiring): void {
   );
 }
 
-function registerLessons(typed: Typed, { service }: Wiring): void {
+function registerLessons(typed: Typed, wiring: Wiring): void {
+  const { service } = wiring;
   typed.get(
     '/api/v1/topics/:topic/study/lessons/:node',
     {
@@ -205,6 +212,7 @@ function registerLessons(typed: Typed, { service }: Wiring): void {
     },
     async (request) => {
       const { topic, node } = request.params;
+      refuseWhenHidden(service, request, topic);
       const view = levelViewOf(request, topic);
       const plan = await service.plan(keyOf(request, topic), node, view);
       if (plan.kind === 'generate')
@@ -261,6 +269,14 @@ function registerClose(typed: Typed, wiring: Wiring): void {
 }
 
 function registerHidden(typed: Typed, { service }: Wiring): void {
+  typed.get(
+    '/api/v1/study/hidden',
+    {
+      config: { access: {} },
+      schema: { response: { 200: studyHiddenListSchema } },
+    },
+    () => ({ topics: service.hiddenTopics() }),
+  );
   typed.put(
     '/api/v1/topics/:topic/study/hidden',
     {
@@ -279,12 +295,30 @@ function registerHidden(typed: Typed, { service }: Wiring): void {
 }
 
 /** Study mode a master hid from the collection: only masters may use it (D2). */
+function hiddenFor(
+  service: StudyService,
+  request: FastifyRequest,
+  topic: string,
+): boolean {
+  return service.hidden(topic) && viewerOf(request).person.role !== 'master';
+}
+
+/** What a member reads of a collection whose study mode is hidden. */
+const HIDDEN_STATE = studyStateSchema.parse({
+  goal: null,
+  subjects: [],
+  next: null,
+  resume: null,
+  mapMissing: false,
+  hidden: true,
+});
+
 function refuseWhenHidden(
   service: StudyService,
   request: FastifyRequest,
   topic: string,
 ): void {
-  if (service.hidden(topic) && viewerOf(request).person.role !== 'master')
+  if (hiddenFor(service, request, topic))
     throw new AppError('FORBIDDEN', 'Study mode is hidden in this collection');
 }
 

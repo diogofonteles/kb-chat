@@ -15,7 +15,8 @@ Study mode adds state that belongs to one person and one collection: a goal with
 3. **A lesson is stored once it is complete** and served from the file afterwards, with no new AI call (BR-6). A lesson cut by an error is not stored.
 4. **The vault stays read-only.** The subjects come from `<topic>/map/tree.json` and a subject's sources from its dossier; when the map changes, stored lessons keep the sources they cited.
 5. **What is served is held to today's level.** A subject whose dossier points only at documents above the person's level is not listed. A stored lesson citing a document the person no longer sees is dropped and written again from what is visible.
-6. **A master can hide study mode from a collection** (KBC-200 D2). A table `study_hidden` holds the collection's slug; members are then refused, and masters are not.
+6. **A master can hide study mode from a collection** (KBC-200 D2). A table `study_hidden` holds the collection's slug. Members then read only that it is off: no goal, subjects or lessons, no writes; the sidebar no longer offers it. Masters are not refused. The flag is per collection: hiding a collection does not hide its sub-collections, which a master hides one by one.
+7. **A source is judged where it lives**, as research judges it: a sub-collection's document by its own collection and id (ADR 0028), one gone from the catalog open without a scale and closed with one. Whether a subject is named comes from the tree's placements (`tree.json` assignments, a node and the nodes under it), read once per request; a dossier only for a subject the tree places nothing in.
 
 ## Consequences
 
