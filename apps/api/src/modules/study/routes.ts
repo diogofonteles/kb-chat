@@ -26,7 +26,12 @@ import { z } from 'zod';
 import { AppError } from '../../app-error.js';
 import type { ResearchRunnerPort } from '../../ports/research-runner.js';
 import { levelViewOf } from '../access-levels/index.js';
-import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
+import {
+  canSee,
+  principalOf,
+  viewerOf,
+  type RouteAccess,
+} from '../auth/index.js';
 import { isNodeId } from './study-map.js';
 import type { StudyService, StudyTurn } from './study-service.js';
 
@@ -272,10 +277,13 @@ function registerHidden(typed: Typed, { service }: Wiring): void {
   typed.get(
     '/api/v1/study/hidden',
     {
-      config: { access: {} },
+      config: { access: { feature: 'research' } },
       schema: { response: { 200: studyHiddenListSchema } },
     },
-    () => ({ topics: service.hiddenTopics() }),
+    // Only collections the person may see: no slug of another one leaks (PD-07).
+    (request) => ({
+      topics: service.hiddenTopics().filter((slug) => canSee(request, slug)),
+    }),
   );
   typed.put(
     '/api/v1/topics/:topic/study/hidden',

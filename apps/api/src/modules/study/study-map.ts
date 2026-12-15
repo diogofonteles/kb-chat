@@ -66,11 +66,19 @@ export function isNodeId(value: string): boolean {
 }
 
 export class StudyMap {
+  private parsedTree:
+    | {
+        readonly topic: string;
+        readonly text: string;
+        readonly tree: z.infer<typeof treeSchema> | null;
+      }
+    | undefined;
+
   constructor(private readonly vault: VaultReaderPort) {}
 
   /** The tree's subjects depth first, siblings by name (kb-map's `Tree.ordered()`); null without a map. */
   async subjects(topic: string): Promise<readonly MapSubject[] | null> {
-    const tree = await this.json(topic, 'tree.json', treeSchema);
+    const tree = await this.tree(topic);
     return tree ? orderedSubjects(tree.nodes) : null;
   }
 
@@ -81,7 +89,7 @@ export class StudyMap {
   async placedDocs(
     topic: string,
   ): Promise<ReadonlyMap<string, ReadonlySet<string>> | null> {
-    const tree = await this.json(topic, 'tree.json', treeSchema);
+    const tree = await this.tree(topic);
     if (!tree) return null;
     const parentOf = new Map(tree.nodes.map((node) => [node.id, node.parent]));
     const placed = new Map<string, Set<string>>();
@@ -173,23 +181,39 @@ export class StudyMap {
     );
   }
 
+  /** tree.json, parsed once per text: a real map's is megabytes, read twice per request. */
+  private async tree(
+    topic: string,
+  ): Promise<z.infer<typeof treeSchema> | null> {
+    const text = await this.vault.readMapFile?.(topic, 'tree.json');
+    if (!text) return null;
+    const known = this.parsedTree;
+    if (known?.topic === topic && known.text === text) return known.tree;
+    const tree = parseJson(text, treeSchema);
+    this.parsedTree = { topic, text, tree };
+    return tree;
+  }
+
   private async json<T>(
     topic: string,
     path: string,
     schema: z.ZodType<T>,
   ): Promise<T | null> {
     const text = await this.vault.readMapFile?.(topic, path);
-    if (!text) return null;
-    try {
-      const parsed = schema.safeParse(JSON.parse(text));
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
-    }
+    return text ? parseJson(text, schema) : null;
   }
 }
 
 type TreeNode = z.infer<typeof nodeSchema>;
+
+function parseJson<T>(text: string, schema: z.ZodType<T>): T | null {
+  try {
+    const parsed = schema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A node and its ancestors, stopping at a loop or an unknown parent. */
 function lineage(

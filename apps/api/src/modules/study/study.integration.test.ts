@@ -262,5 +262,13 @@ describe('study routes (KBC-200)', () => {
       (await call(app, 'PUT', ['/hidden', { hidden: false }])).statusCode,
     ).toBe(204);
     expect((await as([app, bia], 'PUT', ['/goal', GOAL])).statusCode).toBe(200);
+    // Someone without the collection learns nothing of it.
+    const other = await member(['outro'], ['research']);
+    const theirs = await app.inject({
+      method: 'GET',
+      url: '/api/v1/study/hidden',
+      headers: other,
+    });
+    expect(theirs.json()).toEqual({ topics: [] });
   });
 });
