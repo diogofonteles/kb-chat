@@ -1,0 +1,129 @@
+<article class="lesson" aria-labelledby="lesson-title">
+  <button
+    uiButton="ghost"
+    size="sm"
+    type="button"
+    class="back"
+    (click)="back.emit()"
+  >
+    <span i18n="@@study.backToSubjects">← Assuntos</span>
+  </button>
+  <h2 id="lesson-title" class="title" tabindex="-1">{{ name() }}</h2>
+
+  @if (failure()) {
+    <ui-banner tone="err" role="alert" [title]="failure()" />
+  }
+
+  @if (writing()) {
+    <p class="status" role="status" i18n="@@study.writing">
+      Preparando a aula com a sua IA…
+    </p>
+    <div class="answer body" aria-live="polite" [innerHTML]="liveHtml()"></div>
+  } @else if (lesson.isLoading() && !lesson.hasValue()) {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+    </div>
+  } @else if (missing()) {
+    <div class="generate">
+      <p i18n="@@study.generateHelp">
+        A aula é escrita a partir dos trechos do mapa deste assunto, com a
+        citação de cada página. Ela usa a sua IA, com o mesmo teto e a mesma
+        cota da Pesquisa com IA, e fica guardada: abrir de novo não gasta nada.
+      </p>
+      <button uiButton="primary" type="button" (click)="generate()">
+        <ui-icon name="sparkle" [size]="18" />
+        <span i18n="@@study.generate">Gerar aula</span>
+      </button>
+    </div>
+  } @else if (lesson.hasValue()) {
+    @let current = lesson.value();
+    @if (current.status === 'insufficient') {
+      <ui-banner
+        tone="warn"
+        i18n-title="@@study.insufficientTitle"
+        title="Ainda não há material para esta aula"
+      />
+    }
+    <!-- Its citations are links: the host's click opens their source (as research does). -->
+    <div class="answer body" [innerHTML]="html()"></div>
+
+    @if (sources().length) {
+      <section class="sources" aria-labelledby="lesson-sources">
+        <h3 id="lesson-sources" i18n="@@study.sources">Fontes da aula</h3>
+        <ol>
+          @for (source of sources(); track source.n) {
+            <li>
+              <button type="button" class="source" (click)="open(source)">
+                <span class="n">{{ source.n }}</span>
+                <span class="source-title">{{ source.title }}</span>
+                @if (pagesLabel(source); as pages) {
+                  <span class="source-pages">{{ pages }}</span>
+                }
+              </button>
+            </li>
+          }
+        </ol>
+      </section>
+    }
+
+    @if (current.status === 'ready') {
+      @if (closed(); as result) {
+        <section class="closed" aria-labelledby="closed-title" role="status">
+          <h3 id="closed-title" i18n="@@study.tutorComment">
+            Comentário do tutor
+          </h3>
+          <p>{{ result.comment }}</p>
+          <p class="next">
+            <span i18n="@@study.nextStep">Próximo passo:</span>
+            {{ result.nextStep }}
+          </p>
+        </section>
+      } @else {
+        <section class="close" aria-labelledby="close-title">
+          <h3 id="close-title" i18n="@@study.closeLesson">Fechar aula</h3>
+          <label for="lesson-summary" i18n="@@study.summaryLabel"
+            >Em poucas linhas, o que você aprendeu?</label
+          >
+          <textarea
+            id="lesson-summary"
+            class="ui-input"
+            rows="4"
+            maxlength="2000"
+            [value]="summary()"
+            (input)="typed($event)"
+          ></textarea>
+          <button
+            uiButton="primary"
+            type="button"
+            [disabled]="closing() || !summary().trim()"
+            (click)="close()"
+          >
+            @if (closing()) {
+              <span i18n="@@study.closing">Concluindo…</span>
+            } @else {
+              <span i18n="@@study.finish">Concluir aula</span>
+            }
+          </button>
+        </section>
+      }
+    }
+  } @else if (lesson.error()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@study.lessonFailed"
+      title="Não consegui abrir esta aula."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        size="sm"
+        type="button"
+        (click)="lesson.reload()"
+        i18n="@@study.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  }
+</article>
