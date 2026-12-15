@@ -104,9 +104,10 @@ h2 {
   align-items: center;
 }
 
-.card-line input {
+.card-line textarea {
   flex: 1;
   min-width: 0;
+  resize: vertical;
 }
 
 .next,

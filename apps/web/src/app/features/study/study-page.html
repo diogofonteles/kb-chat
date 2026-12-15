@@ -129,13 +129,14 @@
               </p>
               @for (line of lines; track $index) {
                 <div class="card-line">
-                  <input
+                  <textarea
                     class="ui-input"
                     maxlength="300"
+                    rows="2"
                     [attr.aria-label]="goalLabel($index)"
                     [value]="line"
                     (input)="editLine($index, $event)"
-                  />
+                  ></textarea>
                   <button
                     uiButton="ghost"
                     size="sm"

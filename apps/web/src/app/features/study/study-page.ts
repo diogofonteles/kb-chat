@@ -137,7 +137,7 @@ export class StudyPage {
 
   protected editLine(index: number, event: Event): void {
     const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
+    if (!(target instanceof HTMLTextAreaElement)) return;
     this.card.update((lines) =>
       (lines ?? []).map((line, at) => (at === index ? target.value : line)),
     );
