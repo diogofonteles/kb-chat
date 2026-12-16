@@ -110,10 +110,10 @@ export class StudyMasteryBook {
     turn: StudyTurn,
   ): Promise<StudyDiagnostic> {
     const before = this.host.store.evidence.diagnostic(key);
-    const question = before?.questions[before.index];
-    if (!before || !question)
-      throw new AppError('NOT_FOUND', 'No diagnostic open');
-    if (sent.question !== before.index + 1) throw moved();
+    if (!before) throw new AppError('NOT_FOUND', 'No diagnostic open');
+    // A page left behind, the diagnostic finished in another tab included.
+    const question = before.questions[before.index];
+    if (sent.question !== before.index + 1 || !question) throw moved();
     const right = await this.grade(
       key,
       { question, answer: sent.answer },

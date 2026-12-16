@@ -90,7 +90,7 @@ test('AC-4, AC-5: a state set by hand says so; a lab practice takes a record by 
     .getByLabel('Ajustar o estado de Glicólise')
     .selectOption('autonomous');
   await glicolise
-    .getByRole('button', { name: 'Salvar o estado de Glicólise' })
+    .getByRole('button', { name: 'Salvar estado de Glicólise' })
     .click();
   await expect(glicolise).toContainText('ajustado por você');
   await expect(glicolise).toContainText('Autônomo');

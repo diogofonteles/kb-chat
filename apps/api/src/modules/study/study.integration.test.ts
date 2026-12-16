@@ -596,7 +596,7 @@ describe('progress routes (KBC-205)', () => {
       '/diagnostic/answers',
       { question: 10, answer: '2 ATP' },
     ]);
-    expect(late.statusCode).toBe(404);
+    expect(late.json().error.code).toBe('STUDY_DIAGNOSTIC_MOVED');
     expect(last.known.length).toBeGreaterThan(0);
     const panel = (await inject(app, HOST, ['GET', '/progress'])).json();
     expect(panel.goals.length).toBe(GOAL.card.length);

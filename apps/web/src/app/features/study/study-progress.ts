@@ -69,9 +69,19 @@ export class StudyProgressPanel {
     },
     { parse: (body) => studyProgressSchema.parse(body) },
   );
-  protected readonly progress = linkedSignal<StudyProgress | null>(() =>
-    this.loaded.hasValue() ? this.loaded.value() : null,
-  );
+  /** The last panel read for this collection stays on screen while it is read again. */
+  protected readonly progress = linkedSignal<
+    { readonly topic: string; readonly read: StudyProgress | null },
+    StudyProgress | null
+  >({
+    source: () => ({
+      topic: this.topic(),
+      read: this.loaded.hasValue() ? this.loaded.value() : null,
+    }),
+    computation: (now, before) =>
+      now.read ??
+      (before && before.source.topic === now.topic ? before.value : null),
+  });
   protected readonly diagnostic = linkedSignal<StudyDiagnostic | null>(
     () => this.progress()?.diagnostic ?? null,
   );
@@ -108,7 +118,7 @@ export class StudyProgressPanel {
   }
 
   protected saveLabel(name: string): string {
-    return $localize`:@@study.progress.saveStateOf:Salvar o estado de ${name}:name:`;
+    return $localize`:@@study.progress.saveStateOf:Salvar estado de ${name}:name:`;
   }
 
   /** The state picked for a subject, not saved yet. */

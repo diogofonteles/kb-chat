@@ -176,7 +176,7 @@ describe('StudyProgressPanel (KBC-205)', () => {
     expect(adjust).not.toHaveBeenCalled();
     fireEvent.click(
       within(lipidios).getByRole('button', {
-        name: 'Salvar o estado de Lipídios',
+        name: 'Salvar estado de Lipídios',
       }),
     );
     await fixture.whenStable();
@@ -264,6 +264,17 @@ describe('StudyProgressPanel (KBC-205)', () => {
     expect(screen.getByText('Diagnóstico concluído.')).toBeTruthy();
     expect(paragraph(/Já sei:\s+Bioenergética\./)).toBeTruthy();
     expect(paragraph(/Frágil:\s+Ciclo de Krebs\./)).toBeTruthy();
+  });
+
+  it("the panel stays on screen while the page's change reads it again", async () => {
+    const { fixture } = await open();
+    fixture.componentRef.setInput('revision', { changed: 1 });
+    TestBed.tick();
+    expect(screen.getByText(/3 de 5 assuntos você já faz/)).toBeTruthy();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(URL).flush({ ...PROGRESS, goals: [] });
+    await fixture.whenStable();
+    expect(screen.queryByText(/3 de 5 assuntos você já faz/)).toBeNull();
   });
 
   it('FR-2: without a path the diagnostic says why it cannot start', async () => {
