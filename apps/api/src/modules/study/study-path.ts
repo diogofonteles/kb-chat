@@ -370,10 +370,8 @@ export function parsePath(
   cardSize: number,
 ): StudyPathItem[] {
   const ids = new Map(known.map((one) => [fold(one.name), one.node]));
-  const rows = answer
-    .split('\n')
-    .map(rowText)
-    .filter((line): line is string => line !== null && line.includes('|'))
+  const rows = labelled(answer.split('\n').map(rowText))
+    .filter((line) => line.includes('|'))
     .map((line) => rowOf(line, cardSize))
     .filter((row) => row.name && !NOT_A_SUBJECT.test(fold(row.name)));
   const nodes = new Map<string, string>();
@@ -383,6 +381,59 @@ export function parsePath(
   }
   return itemsOf(rows, nodes);
 }
+
+/** The labels a table header gives its columns (R2-1); the first column is the subject. */
+const COLUMN_LABELS: readonly [RegExp, string][] = [
+  [NEEDS_LABEL, 'precisa'],
+  [GOALS_LABEL, 'metas'],
+];
+
+/**
+ * A Markdown table's cells carry no labels: the header row names the columns, and each row's
+ * cells get their column's label ("precisa: …", "metas: …"). Lines that are not table rows
+ * pass through.
+ */
+function labelled(lines: readonly (string | null)[]): string[] {
+  let columns: (string | null)[] | null = null;
+  const out: string[] = [];
+  for (const line of lines) {
+    if (line === null) continue;
+    const cells = line.split('|').map((cell) => cell.trim());
+    const header = headerOf(cells);
+    if (header) {
+      columns = header;
+      continue;
+    }
+    out.push(columns ? withLabels(cells, columns) : line);
+  }
+  return out;
+}
+
+/** The labels of a header row, or null when the row is not one. */
+function headerOf(cells: readonly string[]): (string | null)[] | null {
+  const [first = ''] = cells;
+  if (!/^(assunto|topico|tema)s?$/u.test(fold(first))) return null;
+  return cells.map(
+    (cell) =>
+      COLUMN_LABELS.find(([label]) => label.test(fold(cell)))?.[1] ?? null,
+  );
+}
+
+function withLabels(
+  cells: readonly string[],
+  columns: readonly (string | null)[],
+): string {
+  return cells
+    .map((cell, at) => {
+      const label = columns[at];
+      return label && !cell.includes(':') ? `${label}: ${cell}` : cell;
+    })
+    .join(' | ');
+}
+
+/** A citation marker ("[1]", "[2, 3]") is not part of a subject's name. */
+const withoutCitations = (text: string): string =>
+  text.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/gu, '').trim();
 
 function rowText(line: string): string | null {
   const plain = line.replaceAll('**', '');
@@ -429,22 +480,22 @@ function itemsOf(
 
 function rowOf(line: string, cardSize: number): PathRow {
   const [name = '', ...fields] = line.split('|').map((part) => part.trim());
-  const labelled = (label: RegExp) => {
+  const field = (label: RegExp) => {
     const found = fields.find((one) => label.test(fold(one)));
     if (found === undefined) return '';
     return found.includes(':')
       ? found.replace(/^[^:]*:/u, '')
       : fold(found).replace(label, '');
   };
-  const goals = (labelled(GOALS_LABEL).match(/\d+/gu) ?? [])
+  const goals = (field(GOALS_LABEL).match(/\d+/gu) ?? [])
     .map(Number)
     .filter((n) => n >= 1 && n <= cardSize);
   return {
-    name: name.slice(0, 300),
+    name: withoutCitations(name).slice(0, 300),
     depth: depthOf(fields),
-    needs: labelled(NEEDS_LABEL)
+    needs: field(NEEDS_LABEL)
       .split(/[;,]/u)
-      .map((need) => need.trim().replace(/[.]+$/u, ''))
+      .map((need) => withoutCitations(need).replace(/[.]+$/u, ''))
       .filter(Boolean),
     goals: unique(goals)
       .sort((a, b) => a - b)

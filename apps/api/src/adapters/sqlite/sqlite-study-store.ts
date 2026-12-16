@@ -319,12 +319,14 @@ export class SqliteStudyStore implements StudyStorePort {
   addPathEdit(key: StudyKey, edit: StudyPathStoredEdit): void {
     const goal = this.goalId(key);
     if (goal === null) throw new Error('study path edit without a goal');
+    // What cannot be read back is never written (R2-2).
+    const valid = studyPathStoredEditSchema.parse(edit);
     this.db
       .prepare(
         `INSERT INTO study_path_edits (goal_id, seq, edit)
          VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM study_path_edits WHERE goal_id = ?), ?)`,
       )
-      .run(goal, goal, JSON.stringify(edit));
+      .run(goal, goal, JSON.stringify(valid));
   }
 
   private goalId(key: StudyKey): number | null {

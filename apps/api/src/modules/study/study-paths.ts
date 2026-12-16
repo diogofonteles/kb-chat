@@ -55,6 +55,13 @@ export interface PathPlan {
   readonly cardSize: number;
 }
 
+/** A suggestion the person accepted, as the edit that keeps it (a name the store can read). */
+const asAdded = (one: { node: string; name: string }) => ({
+  kind: 'add' as const,
+  node: one.node,
+  name: one.name.trim().slice(0, 300),
+});
+
 /** The study path (KBC-201): made by the person's AI, edited by the person, never alone. */
 export class StudyPaths {
   constructor(private readonly host: PathHost) {}
@@ -154,9 +161,9 @@ export class StudyPaths {
     const edited = this.edited(key, stored);
     const changes = await this.changes(key.topic, { stored, edited }, view);
     // Accepted subjects are kept as the person's own choice, so a new generation keeps them.
-    if (action === 'accept')
-      for (const one of changes?.suggestions ?? [])
-        this.host.store.addPathEdit(key, { kind: 'add', ...one });
+    const accepted = action === 'accept' ? (changes?.suggestions ?? []) : [];
+    for (const one of accepted.map(asAdded).filter((add) => add.name))
+      this.host.store.addPathEdit(key, one);
     this.host.store.savePath(key, {
       ...stored,
       docs: this.visibleEntries(key.topic, view).map((entry) => entry.id),

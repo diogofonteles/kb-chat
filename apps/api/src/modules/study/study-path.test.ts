@@ -303,4 +303,29 @@ describe('study path rules (KBC-201)', () => {
     expect(last?.requires).toHaveLength(50);
     expect(last?.depth).toBe('intermediate');
   });
+
+  it('R2-1: a table names its columns in the header; citation markers are not names', () => {
+    const answer = [
+      '| Assunto | Profundidade | Pré-requisitos | Metas |',
+      '| --- | --- | --- | --- |',
+      '| Enzimas [1] | essencial | — | 1 |',
+      '| Ciclo de Krebs [2] | aprofundamento | Enzimas [1] | 2, 3 |',
+    ].join('\n');
+    expect(parsePath(answer, [], 3)).toEqual([
+      {
+        node: 'enzimas',
+        name: 'Enzimas',
+        depth: 'essential',
+        requires: [],
+        goals: [1],
+      },
+      {
+        node: 'ciclo-de-krebs',
+        name: 'Ciclo de Krebs',
+        depth: 'deep',
+        requires: ['enzimas'],
+        goals: [2, 3],
+      },
+    ]);
+  });
 });

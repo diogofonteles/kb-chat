@@ -63,6 +63,15 @@ describe('study.db store (ADR 0043)', () => {
     expect(store.saveLesson(KEY, lesson(0.004)).costUsd).toBe(0.004);
   });
 
+  it('R2-2: an edit that could not be read back is refused, not written', () => {
+    const store = openStudyStore(':memory:');
+    store.saveGoal(KEY, { answers: ANSWERS, card: ['a', 'b', 'c'] }, AT);
+    expect(() =>
+      store.addPathEdit(KEY, { kind: 'add', node: 'x', name: '' }),
+    ).toThrow();
+    expect(store.pathEdits(KEY)).toEqual([]);
+  });
+
   it('opens a file in a folder it creates, and closes it when a migration fails', () => {
     dir = mkdtempSync(join(tmpdir(), 'kbchat-study-db-'));
     const store = openStudyStore(join(dir, 'state', 'study.db'));

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cardLines,
   fallbackCard,
+  pathQuestion,
   threeSentences,
   withUncitedTutor,
 } from './study-prompts.js';
@@ -40,6 +41,20 @@ describe('study prompts (KBC-200)', () => {
       'Fato [1@p.2].\n\n> **Explicação do tutor:** analogia [1@p.2].';
     expect(withUncitedTutor(body)).toBe(
       'Fato [1@p.2].\n\n> **Explicação do tutor:** analogia.',
+    );
+  });
+
+  it('I3: with a syllabus, the path question also names the map subjects to reuse', () => {
+    const question = pathQuestion({
+      topicTitle: 'Bioquímica',
+      purpose: 'prova',
+      card: ['Vou conseguir a'],
+      syllabus: { title: 'Ementa', text: 'Unidade 1: Metabolismo energético.' },
+      subjects: ['Glicólise', 'Ciclo de Krebs'],
+    });
+    expect(question).toContain('Unidade 1: Metabolismo energético.');
+    expect(question).toContain(
+      'escreva-o com o nome do mapa: Glicólise; Ciclo de Krebs',
     );
   });
 });
