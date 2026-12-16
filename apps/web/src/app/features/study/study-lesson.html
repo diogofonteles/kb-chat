@@ -10,6 +10,17 @@
     <span i18n="@@study.backToSubjects">← Assuntos</span>
   </button>
   <h2 id="lesson-title" class="title" tabindex="-1">{{ name() }}</h2>
+  @if (lesson.hasValue() && lesson.value().status === 'ready') {
+    <button
+      uiButton="outline"
+      type="button"
+      class="ask-tutor"
+      (click)="tutor.emit()"
+    >
+      <ui-icon name="chat" [size]="18" />
+      <span i18n="@@study.tutor.open">Conversar com o tutor</span>
+    </button>
+  }
 
   @if (failure()) {
     <ui-banner tone="err" role="alert" [title]="failure()" />

@@ -1,4 +1,4 @@
-<div class="layout" [class.with-panel]="opened()">
+<div class="layout" [class.with-panel]="opened() || (tutor() && !phone())">
   <section class="study" aria-labelledby="study-title">
     <a class="back" routerLink="/" i18n="@@study.backHome">← Voltar</a>
     <h1 id="study-title" class="heading" tabindex="-1">
@@ -40,6 +40,7 @@
         (opened)="opened.set($event)"
         (closedLesson)="lessonClosed()"
         (back)="backToSubjects()"
+        (tutor)="tutor.set(true)"
       />
     } @else if (view() === 'review') {
       <app-study-review
@@ -387,5 +388,17 @@
       [phone]="phone()"
       (closed)="opened.set(null)"
     />
+  } @else if (tutor()) {
+    @if (lesson(); as current) {
+      <app-study-tutor
+        class="panel"
+        [topic]="slug()"
+        [node]="current.node"
+        [name]="current.name"
+        [sheet]="phone()"
+        (opened)="opened.set($event)"
+        (closed)="tutor.set(false)"
+      />
+    }
   }
 </div>

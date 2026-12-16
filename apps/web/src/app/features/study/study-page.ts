@@ -35,6 +35,7 @@ import { StudyInterleavedList } from './study-interleaved.js';
 import { StudyCards } from './study-cards.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
 import { StudyReview } from './study-review.js';
+import { StudyTutor } from './study-tutor.js';
 
 /** Why this is the next activity (KBC-200 FR-3). */
 const REASONS: Record<StudyNext['reason'], () => string> = {
@@ -75,6 +76,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
     StudyInterleavedList,
     StudyReview,
     StudyCards,
+    StudyTutor,
   ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',
@@ -151,6 +153,11 @@ export class StudyPage {
     source: this.slug,
     computation: () => null,
   });
+  /** The tutor beside the open lesson (KBC-204); another lesson closes it. */
+  protected readonly tutor = linkedSignal<
+    { node: string; name: string } | null,
+    boolean
+  >({ source: () => this.lesson(), computation: () => false });
   protected readonly opened = linkedSignal<string, LessonOpening | null>({
     source: this.slug,
     computation: () => null,

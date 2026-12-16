@@ -1,0 +1,192 @@
+@if (sheet()) {
+  <ui-sheet
+    [full]="true"
+    i18n-label="@@study.tutor.sheet"
+    label="Tutor"
+    (closed)="closed.emit()"
+  >
+    <ng-container *ngTemplateOutlet="panel" />
+  </ui-sheet>
+} @else {
+  <ng-container *ngTemplateOutlet="panel" />
+}
+
+<ng-template #panel>
+  <section class="tutor" aria-labelledby="tutor-title">
+    <header class="head">
+      <h2 id="tutor-title" class="title" tabindex="-1">
+        <span i18n="@@study.tutor.title">Tutor</span>&ngsp;<span
+          class="subject"
+          >{{ name() }}</span
+        >
+      </h2>
+      @if (!sheet()) {
+        <button
+          type="button"
+          class="close"
+          i18n-aria-label="@@study.tutor.close"
+          aria-label="Fechar o tutor"
+          (click)="close()"
+        >
+          <ui-icon name="close" [size]="20" />
+        </button>
+      }
+    </header>
+
+    @if (thread(); as current) {
+      @if (current.mastered) {
+        <ui-pill tone="ok" i18n="@@study.tutor.mastered">Dominado</ui-pill>
+      }
+      @if (current.detour; as detour) {
+        <p class="state" i18n="@@study.tutor.inDetour">
+          Desvio: {{ detour.name }}. Depois voltamos a {{ name() }}.
+        </p>
+      }
+      @if (current.check; as check) {
+        <p class="state" i18n="@@study.tutor.checking">
+          Verificação: pergunta {{ check.current }} de {{ check.total }}.
+          Responda abaixo.
+        </p>
+      }
+    }
+
+    @if (failure()) {
+      <ui-banner tone="err" role="alert" [title]="failure()" />
+    }
+
+    @if (loaded.isLoading() && !thread()) {
+      <div class="skeleton" aria-busy="true">
+        <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+      </div>
+    } @else if (loaded.error() && !thread()) {
+      <ui-banner
+        tone="err"
+        role="alert"
+        i18n-title="@@study.tutor.loadFailed"
+        title="Não consegui abrir a conversa com o tutor."
+      >
+        <button
+          uiBannerAction
+          uiButton="white"
+          size="sm"
+          type="button"
+          (click)="loaded.reload()"
+          i18n="@@study.retry"
+        >
+          Tentar de novo
+        </button>
+      </ui-banner>
+    } @else if (!messages().length) {
+      <p class="empty" i18n="@@study.tutor.empty">
+        Escreva a sua tentativa ou a sua dúvida. O tutor responde com uma pista,
+        não com a resposta pronta; a solução vem quando você pedir ou depois de
+        duas pistas.
+      </p>
+    }
+
+    <ol
+      class="messages"
+      i18n-aria-label="@@study.tutor.messages"
+      aria-label="Conversa"
+    >
+      @for (message of messages(); track message.id) {
+        <li
+          class="message"
+          [class.mine]="message.role === 'person'"
+          [attr.data-message]="message.id"
+        >
+          <p class="meta">
+            @if (message.role === 'person') {
+              <span class="who" i18n="@@study.tutor.you">Você</span>
+            } @else {
+              <span class="who" i18n="@@study.tutor.tutor">Tutor</span>
+            }
+            <span class="mode">{{ modeLabels[message.mode] }}</span>
+            @if (message.strategy; as strategy) {
+              <span class="strategy">{{ strategyLabels[strategy] }}</span>
+            }
+            @if (message.detour; as detour) {
+              <span class="strategy">{{ detour.name }}</span>
+            }
+          </p>
+          @if (message.reason) {
+            <p class="reason">{{ message.reason }}</p>
+          }
+          <div class="body" [innerHTML]="html(message)"></div>
+        </li>
+      }
+    </ol>
+
+    <p class="visually-hidden" role="status">{{ announcement() }}</p>
+    @if (busy()) {
+      <p class="status" aria-hidden="true" i18n="@@study.tutor.thinkingShown">
+        O tutor está pensando…
+      </p>
+    }
+
+    <form class="composer" (submit)="$event.preventDefault(); send()">
+      <fieldset class="choices">
+        <legend class="visually-hidden" i18n="@@study.tutor.modeLegend">
+          Modo da conversa
+        </legend>
+        @for (option of modes; track option) {
+          <label class="choice" [class.selected]="option === mode()">
+            <input
+              type="radio"
+              name="tutor-mode"
+              class="choice-radio"
+              [value]="option"
+              [checked]="option === mode()"
+              (change)="chooseMode(option)"
+            />
+            <span>{{ modeLabels[option] }}</span>
+          </label>
+        }
+      </fieldset>
+      <label for="tutor-input" class="label" i18n="@@study.tutor.inputLabel"
+        >Sua tentativa ou pergunta</label
+      >
+      <textarea
+        id="tutor-input"
+        class="ui-input"
+        rows="3"
+        maxlength="4000"
+        aria-describedby="tutor-payer"
+        [value]="draft()"
+        [disabled]="busy()"
+        (input)="typed($event)"
+        (keydown)="keydown($event)"
+      ></textarea>
+      <p id="tutor-payer" class="payer">{{ payer() }}</p>
+      <div class="actions">
+        <button
+          uiButton="primary"
+          type="submit"
+          [disabled]="busy() || !draft().trim()"
+        >
+          <span i18n="@@study.tutor.send">Enviar</span>
+        </button>
+        @if (!thread()?.check) {
+          <button
+            uiButton="outline"
+            type="button"
+            [disabled]="busy()"
+            (click)="send(true)"
+          >
+            <span i18n="@@study.tutor.showSolution">Mostrar a solução</span>
+          </button>
+          @if (!thread()?.mastered) {
+            <button
+              uiButton="outline"
+              type="button"
+              [disabled]="busy()"
+              (click)="know()"
+            >
+              <span i18n="@@study.tutor.know">Já sei isso</span>
+            </button>
+          }
+        }
+      </div>
+    </form>
+  </section>
+</ng-template>
