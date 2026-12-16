@@ -59,6 +59,15 @@ function inDays(days: number): string {
   return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
 
+/**
+ * Days from today to a weekday (1 Monday … 7 Sunday) of the week after next: far enough that
+ * the deadlines have time to spare this week, so the week is split by weight alone (AC-3).
+ */
+function weekAfterNext(weekday: number): number {
+  const today = new Date().getDay() || 7;
+  return 7 - today + 7 + weekday;
+}
+
 const summaryOf = (editor: Locator, name: string) =>
   editor.locator('summary').filter({ hasText: name });
 
@@ -134,8 +143,8 @@ test('AC-3: two exams in the same week and weights 2:1 split the time, and both 
   await course.getByRole('button', { name: 'Digitar a grade' }).click();
   const editor = course.locator('app-course-editor');
   const disciplines = [
-    { name: 'Bioquímica', topic: first, weight: '2', days: 3 },
-    { name: 'Fisiologia', topic: second, weight: '1', days: 4 },
+    { name: 'Bioquímica', topic: first, weight: '2', days: weekAfterNext(2) },
+    { name: 'Fisiologia', topic: second, weight: '1', days: weekAfterNext(3) },
   ];
   for (const one of disciplines) {
     await editor.getByRole('button', { name: 'Adicionar disciplina' }).click();
