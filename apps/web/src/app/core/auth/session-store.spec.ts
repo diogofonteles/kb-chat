@@ -12,7 +12,7 @@ import { TestBed } from '@angular/core/testing';
 import { aMe, anOwner } from '../../testing/session-fixtures.js';
 import { CSRF, authInterceptor } from './auth-interceptor.js';
 import { RELOAD_VIEW, VIEW } from './current-view.js';
-import { RELOAD_PAGE, SessionStore } from './session-store.js';
+import { LAST_ME_KEY, RELOAD_PAGE, SessionStore } from './session-store.js';
 
 const reload = vi.fn();
 const UNAUTHORIZED = { status: 401, statusText: 'Unauthorized' };
@@ -36,6 +36,37 @@ function setup() {
 }
 
 describe('SessionStore (KBC-010 FR-2)', () => {
+  afterEach(() => localStorage.removeItem(LAST_ME_KEY));
+
+  it('KBC-208 AC-1: with no network the installed app opens as the person last signed in here', () => {
+    const first = setup();
+    first.session.start();
+    first.http.expectOne('/api/v1/me').flush(aMe());
+    TestBed.resetTestingModule();
+    const { session, http } = setup();
+    session.start();
+    http
+      .expectOne('/api/v1/me')
+      .error(new ProgressEvent('error'), { status: 0 });
+    expect(session.state().kind).toBe('signed-in');
+    expect(session.me()?.email).toBe(aMe().email);
+  });
+
+  it('KBC-208 BR-5: once the session ends, no network means no session', () => {
+    const first = setup();
+    first.session.start();
+    first.http.expectOne('/api/v1/me').flush(aMe());
+    first.session.expired();
+    expect(localStorage.getItem(LAST_ME_KEY)).toBeNull();
+    TestBed.resetTestingModule();
+    const { session, http } = setup();
+    session.start();
+    http
+      .expectOne('/api/v1/me')
+      .error(new ProgressEvent('error'), { status: 0 });
+    expect(session.state()).toMatchObject({ kind: 'failed', code: 'OFFLINE' });
+  });
+
   it('is signed in after /me and answers permission checks from it', () => {
     const { session, http } = setup();
     expect(session.can('research')).toBe(true);

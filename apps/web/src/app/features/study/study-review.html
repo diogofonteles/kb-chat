@@ -13,8 +13,25 @@
   @if (failure()) {
     <ui-banner tone="err" role="alert" [title]="failure()" />
   }
+  @if (offline.notice(); as notice) {
+    <ui-banner tone="warn" role="status" [title]="notice" />
+  }
+  @if (fromDevice()) {
+    <p class="offline" role="status" i18n="@@review.offline.device">
+      Sem rede: revisando a fila guardada neste aparelho. As respostas são
+      enviadas quando a rede voltar.
+    </p>
+  }
+  @if (offline.waiting() > 0) {
+    <p class="offline" role="status" i18n="@@review.offline.waiting">
+      {offline.waiting(), plural,
+        =1 {1 resposta esperando a rede}
+        other {{{ offline.waiting() }} respostas esperando a rede}
+      }
+    </p>
+  }
 
-  @if (loaded.error()) {
+  @if (loaded.error() && !kept()) {
     <ui-banner
       tone="err"
       role="alert"
@@ -31,7 +48,7 @@
         Tentar de novo
       </button>
     </ui-banner>
-  } @else if (loaded.isLoading() && !loaded.hasValue()) {
+  } @else if (loaded.isLoading() && !loaded.hasValue() && !kept()) {
     <div class="skeleton" aria-busy="true">
       <span class="visually-hidden" i18n="@@review.loading">Carregando…</span>
     </div>

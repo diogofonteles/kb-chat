@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import {
   apiErrorSchema,
+  meSchema,
   notInvitedDetailsSchema,
   type Feature,
   type Me,
@@ -45,6 +46,12 @@ export const RELOAD_PAGE = new InjectionToken<() => void>('RELOAD_PAGE', {
   },
 });
 
+/**
+ * KBC-208 AC-1: who was signed in on this device, so the installed app opens with no network
+ * (the review kept for that person). Removed when the session ends (BR-5).
+ */
+export const LAST_ME_KEY = 'kb-chat.last-me';
+
 const isUnauthenticated = (err: unknown): boolean =>
   err instanceof HttpErrorResponse && err.status === 401;
 
@@ -69,6 +76,7 @@ export class SessionStore {
   private readonly reloadPage = inject(RELOAD_PAGE);
   private readonly view = inject(CurrentView);
   private readonly current = signal<SessionState>({ kind: 'loading' });
+  private readonly storage = inject(DOCUMENT).defaultView?.localStorage;
 
   readonly state = this.current.asReadonly();
   readonly me = computed(() => {
@@ -87,7 +95,7 @@ export class SessionStore {
   start(): void {
     this.api
       .me()
-      .pipe(catchError((err: unknown) => of(this.failure(err))))
+      .pipe(catchError((err: unknown) => of(this.startFailure(err))))
       .subscribe((result) => this.settle(result));
   }
 
@@ -130,6 +138,7 @@ export class SessionStore {
   }
 
   private end(): void {
+    this.remember(null);
     this.current.set({ kind: 'signed-out' });
     this.reloadPage();
   }
@@ -142,6 +151,9 @@ export class SessionStore {
   private settle(result: Me | SessionState): void {
     const state: SessionState =
       'kind' in result ? result : { kind: 'signed-in', me: result };
+    if (state.kind === 'signed-in' && !state.me.actingAs)
+      this.remember(state.me);
+    if (state.kind === 'signed-out') this.remember(null);
     this.current.set(state);
     // Whose view this tab writes as (KBC-060 BR-3).
     this.view.set(
@@ -151,11 +163,38 @@ export class SessionStore {
     );
   }
 
+  /** Opening the app with no network: the person last signed in here (AC-1). */
+  private startFailure(err: unknown): Me | SessionState {
+    const last = toUiErrorCode(err) === 'OFFLINE' ? this.lastMe() : null;
+    return last ?? this.failure(err);
+  }
+
   private failure(err: unknown): SessionState {
     if (isUnauthenticated(err)) return { kind: 'signed-out' };
     const code = toUiErrorCode(err);
     return code === 'NOT_INVITED'
       ? { kind: 'not-invited', details: notInvitedDetailsOf(err) }
       : { kind: 'failed', code };
+  }
+
+  /** The person last signed in here, only while there is no network to ask (AC-1). */
+  private lastMe(): Me | null {
+    try {
+      const parsed = meSchema.safeParse(
+        JSON.parse(this.storage?.getItem(LAST_ME_KEY) ?? 'null'),
+      );
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private remember(me: Me | null): void {
+    try {
+      if (me) this.storage?.setItem(LAST_ME_KEY, JSON.stringify(me));
+      else this.storage?.removeItem(LAST_ME_KEY);
+    } catch {
+      // Storage refused (private mode): the app simply needs the network to open.
+    }
   }
 }

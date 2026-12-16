@@ -175,6 +175,6 @@ export class TopBar {
   }
 
   protected signOut(): void {
-    this.signOutAction.run();
+    void this.signOutAction.run();
   }
 }
