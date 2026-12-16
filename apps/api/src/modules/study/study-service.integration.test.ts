@@ -1282,6 +1282,9 @@ describe('tutor (KBC-204)', () => {
     });
     expect(done.messages.at(-1)?.sources[0]?.id).toBe(HANDOUT);
     expect(done.hints).toBe(0);
+    expect(done.messages.at(-1)?.reason).toBe(
+      'Mudei de pista para solução comentada porque você pediu a solução.',
+    );
   });
 
   it('AC-3: a gap in a prerequisite opens a short detour to it and comes back', async () => {

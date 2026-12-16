@@ -114,14 +114,6 @@
   overflow-wrap: anywhere;
 }
 
-.body :first-child {
-  margin-top: 0;
-}
-
-.body :last-child {
-  margin-bottom: 0;
-}
-
 .composer {
   display: grid;
   gap: var(--space-2);

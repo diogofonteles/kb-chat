@@ -201,7 +201,10 @@ export class StudyTutor {
     const sources = citable(done);
     if (!sources.length) return this.notCovered(state);
     const reply = held(parseTutorReply(done.answer), turn.solution);
-    const move = moveOf(state, reply, turn.prerequisites);
+    const move = moveOf(state, reply, {
+      prerequisites: turn.prerequisites,
+      asked: turn.at.ask.solution,
+    });
     const { errorKind } = reply;
     const text = reply.message || HELD_SOLUTION;
     return {
@@ -454,16 +457,23 @@ function detourAfter(
 function moveOf(
   state: TutorState,
   reply: TutorReply,
-  prerequisites: readonly StudyTutorDetour[],
+  turn: {
+    readonly prerequisites: readonly StudyTutorDetour[];
+    /** The person asked for the solution (else two hints went by). */
+    readonly asked: boolean;
+  },
 ): {
   detour: StudyTutorDetour | null;
   strategy: StudyTutorStrategy | null;
   reason: string | null;
 } {
-  const detour = detourAfter(state.detour, reply, prerequisites);
+  const detour = detourAfter(state.detour, reply, turn.prerequisites);
   const strategy =
     detour && detour !== state.detour ? 'detour' : reply.strategy;
-  const reason = reasonFor({ before: state.strategy, after: strategy }, reply);
+  const reason = reasonFor(
+    { before: state.strategy, after: strategy, asked: turn.asked },
+    reply,
+  );
   return { detour, strategy, reason };
 }
 
@@ -500,16 +510,20 @@ function reasonFor(
   change: {
     readonly before: StudyTutorStrategy | null;
     readonly after: StudyTutorStrategy | null;
+    readonly asked: boolean;
   },
   reply: TutorReply,
 ): string | null {
   const { before, after } = change;
   if (!before || !after || before === after) return null;
   if (reply.reason) return reply.reason;
-  const why = reply.errorKind
-    ? BECAUSE[reply.errorKind]
-    : after === 'solution'
-      ? 'a solução já cabe agora'
-      : 'assim deve ficar mais claro';
+  const why =
+    after === 'solution'
+      ? change.asked
+        ? 'você pediu a solução'
+        : 'já foram duas pistas'
+      : reply.errorKind
+        ? BECAUSE[reply.errorKind]
+        : 'assim deve ficar mais claro';
   return `Mudei de ${STRATEGY_LABELS[before]} para ${STRATEGY_LABELS[after]} porque ${why}.`;
 }

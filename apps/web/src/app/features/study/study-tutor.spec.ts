@@ -156,8 +156,9 @@ describe('StudyTutor (KBC-204)', () => {
       mode: 'research',
       solution: false,
     });
-    const meta = document.querySelector('.message .mode');
-    expect(meta?.textContent).toBe('Pesquisa');
+    expect(document.querySelector('.message .mode-name')?.textContent).toBe(
+      'Pesquisa',
+    );
   });
 
   it('AC-2: "Mostrar a solução" asks the tutor for it, even with nothing written', async () => {

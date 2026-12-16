@@ -96,12 +96,13 @@
           [attr.data-message]="message.id"
         >
           <p class="meta">
+            <!-- BR-6: the person's messages carry their mode; the reply is named by it. -->
             @if (message.role === 'person') {
               <span class="who" i18n="@@study.tutor.you">Você</span>
+              <span class="mode">{{ modeLabels[message.mode] }}</span>
             } @else {
-              <span class="who" i18n="@@study.tutor.tutor">Tutor</span>
+              <span class="who mode-name">{{ modeLabels[message.mode] }}</span>
             }
-            <span class="mode">{{ modeLabels[message.mode] }}</span>
             @if (message.strategy; as strategy) {
               <span class="strategy">{{ strategyLabels[strategy] }}</span>
             }
@@ -112,7 +113,7 @@
           @if (message.reason) {
             <p class="reason">{{ message.reason }}</p>
           }
-          <div class="body" [innerHTML]="html(message)"></div>
+          <div class="answer body" [innerHTML]="html(message)"></div>
         </li>
       }
     </ol>
