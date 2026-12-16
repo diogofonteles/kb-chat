@@ -110,23 +110,108 @@ describe('lesson activities (KBC-202)', () => {
     expect(parseCorrection('Sem formato nenhum.')).toBeNull();
   });
 
-  it('BR-3: the stream stops before the answer key, even when it starts mid-token', () => {
+  const streamed = (chunks: readonly ResearchEvent[]) => {
     const sent: ResearchEvent[] = [];
     const send = withoutKeyStream<ResearchEvent>((event) => sent.push(event));
-    const token = (text: string): ResearchEvent => ({
-      type: 'token',
-      text,
-      segment: 0,
-    });
-    send(token('## Exercício aberto\nQual o saldo?\n'));
-    send(token('\n## Gaba'));
-    send(token('rito\n1: 2 ATP'));
-    send({ type: 'retract', segment: 0 });
+    for (const chunk of chunks) send(chunk);
     const text = sent
       .map((event) => (event.type === 'token' ? event.text : ''))
       .join('');
-    expect(text).not.toContain('2 ATP');
+    return { sent, text };
+  };
+  const token = (text: string, segment = 0): ResearchEvent => ({
+    type: 'token',
+    text,
+    segment,
+  });
+  const done: ResearchEvent = {
+    type: 'done',
+    usd: 0,
+    billing: 'per-token',
+    model: 'stub/model',
+    interrupted: false,
+    steps: 1,
+  };
+
+  it.each([
+    '### Gabarito',
+    '**Gabarito:**',
+    '# Gabaritos',
+    'Gabarito',
+    '  ## gabarito das questões',
+  ])('BR-3: a key headed "%s" is neither streamed nor kept', (heading) => {
+    const answer = `## Exercício aberto\nQual o saldo?\n${heading}\n1: saldo de 2 ATP`;
+    const { text } = streamed([
+      token(answer.slice(0, 20)),
+      token(answer.slice(20)),
+      done,
+    ]);
     expect(text).toContain('Qual o saldo?');
-    expect(sent.at(-1)?.type).toBe('retract');
+    expect(text).not.toContain('saldo de 2 ATP');
+    expect(text.toLowerCase()).not.toContain('gaba');
+    const [activity] = parseActivities(answer);
+    expect(activity?.body).toBe('Qual o saldo?');
+    expect(activity?.key).toBe('saldo de 2 ATP');
+  });
+
+  it('BR-3: a heading cut between tokens sends no part of it', () => {
+    const { text } = streamed([
+      token('## Exercício aberto\nQual o saldo?\n## Gaba'),
+      token('rito\n1: 2 ATP'),
+      done,
+    ]);
+    expect(text).toBe('## Exercício aberto\nQual o saldo?\n');
+  });
+
+  it('BR-3: a line still being written goes out at the end of the turn', () => {
+    const { text, sent } = streamed([token('Qual o saldo de ATP?'), done]);
+    expect(text).toBe('Qual o saldo de ATP?');
+    expect(sent.at(-1)?.type).toBe('done');
+  });
+
+  it('BR-3: a retracted draft that named the key does not silence the answer', () => {
+    const { text } = streamed([
+      token('rascunho\n## Gabarito\n1: x\n', 0),
+      { type: 'retract', segment: 0 },
+      token('## Explicação\nA glicose vira piruvato.\n', 1),
+      done,
+    ]);
+    expect(text).toContain('A glicose vira piruvato.');
+    expect(text).not.toContain('1: x');
+  });
+
+  it('BR-5: an activity asked for later comes after the lesson’s own, whatever its kind', () => {
+    const order = inLessonOrder(
+      [
+        ...parseActivities(LESSON),
+        {
+          id: 6,
+          kind: 'worked_example' as const,
+          body: 'Outro.',
+          key: '',
+          added: true,
+        },
+      ],
+      false,
+    );
+    expect(order.at(-1)?.id).toBe(6);
+    expect(order[0]?.kind).toBe('worked_example');
+  });
+
+  it('BR-4: reads a correction written as a list', () => {
+    expect(
+      parseCorrection(
+        '- **Nota**: 0,5\n- **Tipo de erro**: distração\n- **Comentário**: faltou o sinal.',
+      ),
+    ).toEqual({
+      score: 0.5,
+      errorKind: 'distraction',
+      comment: 'faltou o sinal.',
+    });
+    expect(
+      parseCorrection(
+        '1. Nota: 1\n2. Tipo de erro: nenhum\n3. Comentário: certo.',
+      ),
+    ).toMatchObject({ score: 1, errorKind: null, comment: 'certo.' });
   });
 });

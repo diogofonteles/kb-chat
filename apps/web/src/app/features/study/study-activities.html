@@ -1,3 +1,4 @@
+<p class="visually-hidden" role="status">{{ announcement() }}</p>
 <ol class="activities">
   @for (item of shown(); track item.activity.id) {
     @let id = item.activity.id;
@@ -9,7 +10,6 @@
         @if (item.correction; as correction) {
           <section
             class="correction"
-            role="status"
             [attr.data-correction]="id"
             [attr.aria-labelledby]="'correction-' + id"
           >

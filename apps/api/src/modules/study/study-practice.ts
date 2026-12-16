@@ -1,10 +1,11 @@
-import type {
-  AnswerSource,
-  SavedResearchTurn,
-  StudyActivity,
-  StudyCorrection,
-  StudyInterleaved,
-  StudyMoreKind,
+import {
+  STUDY_EXERCISE_KINDS,
+  type AnswerSource,
+  type SavedResearchTurn,
+  type StudyActivity,
+  type StudyCorrection,
+  type StudyInterleaved,
+  type StudyMoreKind,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type { LevelView } from '../../ports/level-view.js';
@@ -12,10 +13,13 @@ import {
   INTERLEAVED_NODE,
   type StoredActivity,
   type StoredLesson,
+  type StoredList,
   type StudyKey,
   type StudyStorePort,
 } from '../../ports/study-store.js';
 import {
+  MAX_ACTIVITIES,
+  MAX_LIST,
   MORE_KINDS,
   inLessonOrder,
   interleavingOffered,
@@ -24,7 +28,6 @@ import {
   shown,
   withoutKeyStream,
 } from './study-activities.js';
-import type { MapSubject } from './study-map.js';
 import {
   correctionQuestion,
   interleavedQuestion,
@@ -37,16 +40,25 @@ export interface PracticeHost {
   readonly store: StudyStorePort;
   readonly now: () => string;
   readonly titleOf: (topic: string) => string;
-  readonly subject: (
+  /** The kept lesson of a subject the person sees, citing only what they see; else NOT_FOUND. */
+  readonly lesson: (
     key: StudyKey,
     node: string,
     view: LevelView,
-  ) => Promise<MapSubject>;
+  ) => Promise<StoredLesson>;
+  /** The subjects studied that the person still sees. */
+  readonly studied: (key: StudyKey, view: LevelView) => Promise<Set<string>>;
   /** Two subjects are related: one needs the other on the path, or they share a parent. */
   readonly related: (
     key: StudyKey,
     view: LevelView,
   ) => Promise<(a: string, b: string) => boolean>;
+  /** Every source is one the person may see today. */
+  readonly seesAll: (
+    topic: string,
+    sources: readonly AnswerSource[],
+    view: LevelView,
+  ) => boolean;
 }
 
 const MAX_LIST_SOURCES = 50;
@@ -121,8 +133,7 @@ export class StudyPractice {
     target: { readonly node: string; readonly kind: StudyMoreKind },
     turn: StudyTurn,
   ): Promise<boolean> {
-    const lesson = this.host.store.lesson(key, target.node);
-    if (!lesson) throw new AppError('NOT_FOUND', 'No lesson to add to');
+    const lesson = await this.roomIn(key, target.node, turn.view);
     const question = moreQuestion({
       name: lesson.name,
       kind: target.kind,
@@ -135,34 +146,52 @@ export class StudyPractice {
     const added = parseActivities(done.answer)
       .filter((one) => one.kind === wanted)
       .slice(0, 1)
-      .map((one) => ({ ...one, id: first }));
+      .map((one) => ({ ...one, id: first, added: true }));
     if (!added.length) return false;
     this.host.store.addActivities(key, target.node, added);
     return true;
   }
 
+  /** The lesson "more" adds to: one the person may open, with room left (the contract's cap). */
+  async roomIn(
+    key: StudyKey,
+    node: string,
+    view: LevelView,
+  ): Promise<StoredLesson> {
+    const lesson = await this.host.lesson(key, node, view);
+    if (lesson.activities.length >= MAX_ACTIVITIES)
+      throw new AppError('STUDY_LESSON_FULL', 'The lesson has all it can hold');
+    return lesson;
+  }
+
   /** FR-4: the list as the page sees it, and whether it is offered (BR-6). */
   async interleaved(key: StudyKey, view: LevelView): Promise<StudyInterleaved> {
     const offered = await this.offered(key, view);
-    const list = this.host.store.interleaved(key);
+    const list = this.visibleList(key, view);
     return {
       offered,
       activities: offered ? (list?.activities ?? []).map(shown) : [],
       sources: offered ? [...(list?.sources ?? [])] : [],
-      corrections: offered
-        ? this.host.store.corrections(key, INTERLEAVED_NODE)
-        : [],
+      corrections:
+        offered && list
+          ? this.host.store.corrections(key, INTERLEAVED_NODE)
+          : [],
     };
   }
 
-  /** FR-4: a new list from the subjects studied; refused before two related ones (BR-6). */
-  async interleave(key: StudyKey, turn: StudyTurn): Promise<boolean> {
-    if (!(await this.offered(key, turn.view)))
+  /** BR-6: refused before two related subjects were studied (AC-5), before any AI is asked. */
+  async requireOffered(key: StudyKey, view: LevelView): Promise<void> {
+    if (!(await this.offered(key, view)))
       throw new AppError(
         'STUDY_INTERLEAVING_UNAVAILABLE',
         'Two related subjects must be studied first',
       );
-    const closed = [...this.host.store.closedNodes(key)];
+  }
+
+  /** FR-4: a new list from the subjects studied that the person still sees. */
+  async interleave(key: StudyKey, turn: StudyTurn): Promise<boolean> {
+    await this.requireOffered(key, turn.view);
+    const closed = [...(await this.host.studied(key, turn.view))];
     const names = closed.map(
       (node) => this.host.store.lesson(key, node)?.name ?? node,
     );
@@ -172,9 +201,10 @@ export class StudyPractice {
     });
     const done = succeeded(await runTurn(key.topic, question, hideKey(turn)));
     if (done.interrupted) return false;
-    const activities = parseActivities(done.answer).filter(
-      (one) => one.kind !== 'explanation',
-    );
+    const activities = parseActivities(done.answer)
+      .filter((one) => one.kind !== 'explanation')
+      .slice(0, MAX_LIST)
+      .map((one, id) => ({ ...one, id }));
     if (!activities.length) return false;
     this.host.store.saveInterleaved(key, {
       activities,
@@ -184,9 +214,17 @@ export class StudyPractice {
     return true;
   }
 
+  /** The kept list, unless it cites what the person no longer sees. */
+  private visibleList(key: StudyKey, view: LevelView): StoredList | null {
+    const list = this.host.store.interleaved(key);
+    return list && this.host.seesAll(key.topic, list.sources, view)
+      ? list
+      : null;
+  }
+
   private async offered(key: StudyKey, view: LevelView): Promise<boolean> {
     if (!this.host.store.goal(key)) return false;
-    const closed = this.host.store.closedNodes(key);
+    const closed = await this.host.studied(key, view);
     if (closed.size < 2) return false;
     return interleavingOffered(closed, await this.host.related(key, view));
   }
@@ -198,20 +236,16 @@ export class StudyPractice {
     view: LevelView,
   ): Promise<{ activity: StoredActivity; name: string }> {
     const fromList = target.node === INTERLEAVED_NODE;
-    if (!fromList) await this.host.subject(key, target.node, view);
+    const lesson = fromList
+      ? null
+      : await this.host.lesson(key, target.node, view);
     const activities = fromList
-      ? this.host.store.interleaved(key)?.activities
-      : this.host.store.lesson(key, target.node)?.activities;
+      ? this.visibleList(key, view)?.activities
+      : lesson?.activities;
     const activity = activities?.find((one) => one.id === target.activity);
-    if (
-      !activity ||
-      activity.kind === 'explanation' ||
-      activity.kind === 'worked_example'
-    )
+    if (!activity || !STUDY_EXERCISE_KINDS.includes(activity.kind))
       throw new AppError('NOT_FOUND', 'No such exercise');
-    const name = fromList
-      ? this.host.titleOf(key.topic)
-      : (this.host.store.lesson(key, target.node)?.name ?? target.node);
+    const name = lesson?.name ?? this.host.titleOf(key.topic);
     return { activity, name };
   }
 }

@@ -102,7 +102,12 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
     name: 'lesson activities, corrections and the interleaved list',
     sql: `
       ALTER TABLE study_lessons ADD COLUMN activities TEXT NOT NULL DEFAULT '[]';
-      ALTER TABLE study_lessons ADD COLUMN closed_at TEXT;
+      CREATE TABLE study_closed (
+        goal_id INTEGER NOT NULL REFERENCES study_goals (id) ON DELETE CASCADE,
+        node TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (goal_id, node)
+      ) STRICT;
       CREATE TABLE study_corrections (
         goal_id INTEGER NOT NULL REFERENCES study_goals (id) ON DELETE CASCADE,
         node TEXT NOT NULL,
@@ -130,6 +135,7 @@ const activitiesSchema = z.array(
     kind: studyActivityKindSchema,
     body: z.string(),
     key: z.string(),
+    added: z.boolean().optional(),
   }),
 );
 
@@ -185,18 +191,20 @@ export class SqliteStudyStore implements StudyStorePort {
 
   deleteLesson(key: StudyKey, node: string): void {
     // A lesson written again has other activities: their answers go with the old one.
-    this.db
-      .prepare(
-        `DELETE FROM study_corrections WHERE node = ? AND goal_id =
-           (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
-      )
-      .run(node, key.person, key.topic);
-    this.db
-      .prepare(
-        `DELETE FROM study_lessons WHERE node = ? AND goal_id =
-           (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
-      )
-      .run(node, key.person, key.topic);
+    this.db.exec('BEGIN');
+    try {
+      for (const table of ['study_corrections', 'study_lessons'])
+        this.db
+          .prepare(
+            `DELETE FROM ${table} WHERE node = ? AND goal_id =
+               (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
+          )
+          .run(node, key.person, key.topic);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   hidden(topic: string): boolean {
@@ -394,21 +402,23 @@ export class SqliteStudyStore implements StudyStorePort {
       .run(JSON.stringify(all), goal, node);
   }
 
+  /** A subject studied stays studied when its lesson is written again (KBC-202 BR-1). */
   closeLesson(key: StudyKey, node: string, at: string): void {
+    const goal = this.goalId(key);
+    if (goal === null) throw new Error('study close without a goal');
     this.db
       .prepare(
-        `UPDATE study_lessons SET closed_at = ? WHERE node = ? AND goal_id =
-           (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
+        `INSERT INTO study_closed (goal_id, node, at) VALUES (?, ?, ?)
+         ON CONFLICT (goal_id, node) DO NOTHING`,
       )
-      .run(at, node, key.person, key.topic);
+      .run(goal, node, at);
   }
 
   closedNodes(key: StudyKey): ReadonlySet<string> {
     const rows = this.db
       .prepare(
-        `SELECT l.node FROM study_lessons l JOIN study_goals g ON g.id = l.goal_id
-         WHERE g.person = ? AND g.topic = ? AND l.closed_at IS NOT NULL
-         ORDER BY l.closed_at, l.node`,
+        `SELECT c.node FROM study_closed c JOIN study_goals g ON g.id = c.goal_id
+         WHERE g.person = ? AND g.topic = ? ORDER BY c.at, c.node`,
       )
       .all(key.person, key.topic);
     return new Set(rows.map((row) => String(row['node'])));

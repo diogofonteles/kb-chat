@@ -104,6 +104,8 @@ export class StudyLesson {
   /** Who pays for the lesson and how much is left today (BR-4), before "Gerar aula". */
   protected readonly payer = studyPayer();
 
+  /** A lesson holds at most this many activities (the contract's cap). */
+  protected readonly maxActivities = 40;
   /** "Explique de outro jeito", "Mais um exemplo", "Mais difícil" (BR-5), streamed below. */
   protected readonly adding = signal<StudyMoreKind | null>(null);
 
@@ -156,7 +158,7 @@ export class StudyLesson {
           this.spend.refresh(1000);
           if (!this.failure())
             this.announcement.set(
-              $localize`:@@study.moreReady:Nova atividade no fim da aula.`,
+              $localize`:@@study.moreReady:Nova atividade no fim da aula, depois das que já estavam.`,
             );
           this.lesson.reload();
         },

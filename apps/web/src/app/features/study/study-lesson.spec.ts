@@ -286,7 +286,8 @@ describe('StudyLesson (KBC-200)', () => {
     });
     expect(screen.getByText('Nota 0 de 10')).toBeTruthy();
     expect(screen.getByText('Lacuna de conceito')).toBeTruthy();
-    const correction = screen.getByRole('status', {
+    expect(screen.getByText('Correção pronta: Nota 0 de 10.')).toBeTruthy();
+    const correction = screen.getByRole('region', {
       name: 'Correção do tutor',
     });
     expect(
@@ -298,6 +299,21 @@ describe('StudyLesson (KBC-200)', () => {
       within(correction).getByRole('link', { name: /Fonte 1: Apostila/ }),
     );
     expect(opened).toHaveLength(1);
+  });
+
+  it('BR-5: a lesson with all the activities it can hold offers no more', async () => {
+    await open(
+      ready({
+        activities: Array.from({ length: 40 }, (_, id) => ({
+          id,
+          kind: 'explanation' as const,
+          body: `Parte ${id}`,
+        })),
+      }),
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Mais um exemplo' }),
+    ).toBeNull();
   });
 
   it('KBC-202 AC-4: "Explique de outro jeito" says who pays, streams and reads the lesson back', async () => {
@@ -318,6 +334,10 @@ describe('StudyLesson (KBC-200)', () => {
     TestBed.tick();
     http.expectOne(URL).flush(ready());
     await fixture.whenStable();
-    expect(screen.getByText('Nova atividade no fim da aula.')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Nova atividade no fim da aula, depois das que já estavam.',
+      ),
+    ).toBeTruthy();
   });
 });

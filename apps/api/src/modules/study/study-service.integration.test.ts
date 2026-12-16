@@ -640,4 +640,80 @@ describe('practice (KBC-202)', () => {
     ]);
     expect(JSON.stringify(state.interleaved)).not.toContain('mitocôndria');
   });
+
+  it('a lesson citing what the person no longer sees takes no "more" and no correction', async () => {
+    const { service, key, store, kept } = await lesson();
+    store.deleteLesson(key, 'glicolise');
+    store.saveLesson(key, {
+      node: 'glicolise',
+      name: 'Glicólise',
+      body: 'x',
+      sources: [{ n: 1, id: SECRET, title: 'Gabarito da prova' }],
+      engine: 'stub',
+      costUsd: 0,
+      createdAt: '2026-12-15T12:00:00.000Z',
+      activities: [{ id: 0, kind: 'open_exercise', body: 'Q?', key: 'R' }],
+    });
+    const runner = fakeRunner('## Explicação\nOutra [1@p.12].');
+    await expect(
+      service.practice.more(
+        key,
+        { node: 'glicolise', kind: 'another_way' },
+        turnOf(runner.runner),
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      service.practice.correct(
+        key,
+        { node: 'glicolise', activity: 0, answer: 'x' },
+        turnOf(runner.runner),
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(runner.questions).toHaveLength(0);
+    expect(kept.activities.length).toBeGreaterThan(0);
+  });
+
+  it('BR-5: a lesson holds at most 40 activities; one asked for past that is refused', async () => {
+    const { service, key, store, kept } = await lesson();
+    store.addActivities(
+      key,
+      'glicolise',
+      Array.from({ length: 40 - kept.activities.length }, (_, at) => ({
+        id: kept.activities.length + at,
+        kind: 'explanation' as const,
+        body: `Mais ${at}`,
+        key: '',
+        added: true,
+      })),
+    );
+    const runner = fakeRunner('## Explicação\nOutra.');
+    await expect(
+      service.practice.more(
+        key,
+        { node: 'glicolise', kind: 'another_way' },
+        turnOf(runner.runner),
+      ),
+    ).rejects.toMatchObject({ code: 'STUDY_LESSON_FULL' });
+    expect(runner.questions).toHaveLength(0);
+  });
+
+  it('BR-1: a subject studied stays studied when its lesson is written again', async () => {
+    const { key, store } = await lesson();
+    store.closeLesson(key, 'glicolise', '2026-12-15T13:00:00.000Z');
+    store.deleteLesson(key, 'glicolise');
+    expect(store.closedNodes(key).has('glicolise')).toBe(true);
+  });
+
+  it('FR-4: a list keeps at most 20 exercises', async () => {
+    const { service, key, store } = await lesson();
+    for (const node of ['glicolise', 'ciclo-de-krebs'])
+      store.closeLesson(key, node, '2026-12-15T13:00:00.000Z');
+    const many = Array.from(
+      { length: 25 },
+      (_, at) => `## Exercício aberto\nPergunta ${at}?`,
+    ).join('\n');
+    await service.practice.interleave(key, turnOf(fakeRunner(many).runner));
+    const state = await service.state(key, studentView);
+    expect(state.interleaved.activities).toHaveLength(20);
+  });
 });

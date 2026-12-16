@@ -85,6 +85,8 @@ export class StudyActivities {
   );
   protected readonly drafts = signal<ReadonlyMap<number, string>>(new Map());
   protected readonly correcting = signal<number | null>(null);
+  /** Said once when a correction arrives (one live region, not one per correction). */
+  protected readonly announcement = signal('');
   protected readonly failure = signal<{ id: number; text: string } | null>(
     null,
   );
@@ -143,6 +145,9 @@ export class StudyActivities {
         next: (correction) => {
           this.correcting.set(null);
           this.made.update((all) => new Map(all).set(id, correction));
+          this.announcement.set(
+            $localize`:@@study.correctionReady:Correção pronta: ${this.grade(correction.score)}:grade:.`,
+          );
           // The answer now shows in the correction; the box is ready for another.
           this.drafts.update((all) => new Map(all).set(id, ''));
         },

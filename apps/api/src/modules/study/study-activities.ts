@@ -15,6 +15,8 @@ import { fold } from './study-map.js';
 /** An activity as kept: with its answer key, which only the correction sees. */
 export interface KeptActivity extends StudyActivity {
   readonly key: string;
+  /** Asked for after the lesson ("mais um exemplo", BR-5): shown after the lesson's own. */
+  readonly added?: boolean;
 }
 
 /** The heading the AI gives each kind, as the lesson's question asks for it. */
@@ -28,8 +30,13 @@ export const ACTIVITY_HEADINGS: Readonly<Record<StudyActivityKind, string>> = {
   retrieval: 'Pergunta sem consulta',
 };
 
-/** Where the answer key starts: nothing after it is shown or streamed. */
-export const KEY_HEADING = '## Gabarito';
+/**
+ * Where the answer key starts: nothing after it is shown or streamed. Tolerant on purpose (a
+ * key that slips through is worse than a section held back): any heading level, bold, the
+ * plural, a colon.
+ */
+const KEY_LINE_START =
+  /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?[ \t]*gabaritos?(?![\p{L}\p{N}])/imu;
 
 const KINDS = new Map(
   Object.entries(ACTIVITY_HEADINGS).map(([kind, heading]) => [
@@ -41,7 +48,10 @@ const HEADING = /^#{2,3}\s+(.+?)\s*$/u;
 const KEY_LINE =
   /^\s*(?:[-*]\s*)?(?:atividade\s*)?(\d{1,2})\s*[:.)-]\s*(.+)$/iu;
 const MAX_BODY = 8000;
-const MAX_ACTIVITIES = 40;
+/** The most a lesson keeps (the contract's cap), its own and the ones asked for after. */
+export const MAX_ACTIVITIES = 40;
+/** The most exercises an interleaved list keeps (the contract's cap). */
+export const MAX_LIST = 20;
 
 /**
  * The AI's lesson: `## <heading>` sections, then `## Gabarito` with one line per activity
@@ -70,7 +80,7 @@ export function parseActivities(answer: string): KeptActivity[] {
 
 /** The lesson's text and its answer key. */
 export function splitKey(answer: string): [string, string] {
-  const at = answer.search(/^##\s+gabarito\b/imu);
+  const at = answer.search(KEY_LINE_START);
   return at < 0 ? [answer, ''] : [answer.slice(0, at), answer.slice(at)];
 }
 
@@ -121,9 +131,13 @@ export function inLessonOrder<T extends StudyActivity>(
   studied: boolean,
 ): T[] {
   const ranks = studied ? STUDIED_SUBJECT : NEW_SUBJECT;
-  const rank = (one: T) => ranks.indexOf(one.kind);
+  const rank = (one: T) =>
+    isAdded(one) ? ranks.length : ranks.indexOf(one.kind);
   return [...activities].sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 }
+
+const isAdded = (activity: StudyActivity): boolean =>
+  'added' in activity && activity.added === true;
 
 /** What the page gets: no key. */
 export const shown = (activity: KeptActivity): StudyActivity => ({
@@ -162,7 +176,7 @@ export function parseCorrection(answer: string): ReadCorrection | null {
   const field = (label: RegExp) =>
     answer
       .split('\n')
-      .map((line) => line.replaceAll('**', '').trim())
+      .map(bare)
       .find((line) => label.test(fold(line)))
       ?.replace(/^[^:]*:\s*/u, '') ?? '';
   const score = scoreOf(field(/^nota\b/u));
@@ -175,6 +189,14 @@ export function parseCorrection(answer: string): ReadCorrection | null {
       : (ERROR_KINDS.find(([re]) => re.test(kindText))?.[1] ?? null);
   return { score, errorKind, comment };
 }
+
+/** A line without bold, a list marker or a heading mark: "- **Nota**: 1" is "Nota: 1". */
+const bare = (line: string): string =>
+  line
+    .replace(/[*_]{2}/gu, '')
+    .trim()
+    .replace(/^(?:[-*+•]|\d{1,2}[.)]|#{1,6})\s*/u, '')
+    .trim();
 
 function scoreOf(text: string): number | null {
   const found = /(\d+(?:[.,]\d+)?)\s*(%|\/\s*10)?/u.exec(text);
@@ -193,9 +215,7 @@ function scoreOf(text: string): number | null {
 /** The comment and every line after it (it may run on). */
 function commentOf(answer: string, first: string): string {
   const lines = answer.split('\n');
-  const at = lines.findIndex((line) =>
-    /^comentario\b/u.test(fold(line.replaceAll('**', '').trim())),
-  );
+  const at = lines.findIndex((line) => /^comentario\b/u.test(fold(bare(line))));
   if (at < 0) return first.trim();
   return [first, ...lines.slice(at + 1)].join('\n').trim().slice(0, 4000);
 }
@@ -207,26 +227,56 @@ export const MORE_KINDS: Readonly<Record<StudyMoreKind, StudyActivityKind>> = {
   harder: 'open_exercise',
 };
 
+interface Line {
+  /** The segment's text not sent yet: its last line, still being written. */
+  held: string;
+  hidden: boolean;
+}
+
 /**
- * A stream that never sends the answer key: tokens stop at `## Gabarito` (the page shows the
- * lesson as it is written, and the key is only for the correction).
+ * A stream that never sends the answer key (BR-3). Each segment's text goes out line by line;
+ * a line still being written is held while it could start the key's heading, and from the
+ * key on nothing of that segment is sent. A retracted segment starts over.
  */
-export function withoutKeyStream<E extends { type: string; text?: string }>(
-  send: (event: E) => void,
-): (event: E) => void {
-  let text = '';
-  let hidden = false;
-  return (event) => {
-    if (event.type !== 'token' || event.text === undefined) return send(event);
-    if (hidden) return;
-    text += event.text;
-    const at = text.search(/^##\s+gabarito/imu);
-    if (at < 0) return send(event);
-    hidden = true;
-    const kept = event.text.slice(
-      0,
-      Math.max(0, event.text.length - (text.length - at)),
-    );
-    if (kept) send({ ...event, text: kept });
+export function withoutKeyStream<
+  E extends { type: string; text?: string; segment?: number },
+>(send: (event: E) => void): (event: E) => void {
+  const lines = new Map<number, Line>();
+  const flush = () => {
+    for (const [segment, line] of lines) {
+      if (line.hidden || !line.held) continue;
+      if (!KEY_LINE_START.test(line.held))
+        send({ type: 'token', text: line.held, segment } as unknown as E);
+      line.held = '';
+    }
   };
+  return (event) => {
+    if (event.type === 'retract') lines.delete(event.segment ?? 0);
+    if (event.type !== 'token' || event.text === undefined) {
+      if (event.type === 'done') flush();
+      return send(event);
+    }
+    const segment = event.segment ?? 0;
+    const line = lines.get(segment) ?? { held: '', hidden: false };
+    lines.set(segment, line);
+    if (line.hidden) return;
+    const text = kept(line, line.held + event.text);
+    if (text) send({ ...event, text });
+  };
+}
+
+/** What of a segment's text may go out now; the rest stays held, or hidden from the key on. */
+function kept(line: Line, text: string): string {
+  const at = text.search(KEY_LINE_START);
+  if (at >= 0) {
+    line.hidden = true;
+    line.held = '';
+    return text.slice(0, at);
+  }
+  const end = text.lastIndexOf('\n') + 1;
+  const last = text.slice(end);
+  // A last line that could still become the key's heading waits for its end.
+  const open = /^[ \t]*[#*_gG]/u.test(last) || !last.trim();
+  line.held = open ? last : '';
+  return open ? text.slice(0, end) : text;
 }

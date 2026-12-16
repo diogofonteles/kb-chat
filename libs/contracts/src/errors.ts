@@ -60,6 +60,7 @@ export const API_ERROR_CODES = [
   /** A study path edit that would close a cycle of needs; `details.explanation` (KBC-201 BR-4). */
   'STUDY_PATH_CYCLE',
   'STUDY_INTERLEAVING_UNAVAILABLE',
+  'STUDY_LESSON_FULL',
   /** The tab wrote as one view (the person's or the master's) the session no longer has. */
   'VIEW_CHANGED',
   /** A collection with that slug (the name without accents) already exists (KBC-048). */

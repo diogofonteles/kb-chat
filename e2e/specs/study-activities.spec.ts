@@ -179,7 +179,7 @@ test('AC-1, AC-3, AC-4, AC-5, AC-2: worked example first, a corrected answer, mo
     .filter({ hasText: 'Explique a conta' });
   await open.getByLabel('Sua resposta').fill('O saldo é de 4 ATP.');
   await open.getByRole('button', { name: 'Corrigir' }).click();
-  const correction = open.getByRole('status', { name: 'Correção do tutor' });
+  const correction = open.getByRole('region', { name: 'Correção do tutor' });
   await expect(correction.getByText('Nota 0 de 10')).toBeVisible({
     timeout: 30_000,
   });

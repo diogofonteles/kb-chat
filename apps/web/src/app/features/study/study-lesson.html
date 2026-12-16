@@ -60,7 +60,9 @@
       <div class="answer body" [innerHTML]="html()"></div>
     }
 
-    @if (current.status === 'ready') {
+    @if (
+      current.status === 'ready' && current.activities.length < maxActivities
+    ) {
       <section class="more" aria-labelledby="more-title">
         <h3 id="more-title" i18n="@@study.moreTitle">Quer mais?</h3>
         @if (adding()) {

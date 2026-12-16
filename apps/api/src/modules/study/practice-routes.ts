@@ -8,6 +8,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../../app-error.js';
 import { INTERLEAVED_NODE } from '../../ports/study-store.js';
+import { levelViewOf } from '../access-levels/index.js';
 import { isNodeId } from './study-map.js';
 import {
   keyOf,
@@ -91,6 +92,8 @@ function registerMore(typed: Typed, wiring: Wiring): void {
       const { topic, node } = request.params;
       const key = keyOf(request, topic);
       if (!service.goal(key)) throw new AppError('NOT_FOUND', 'No study goal');
+      // Refused before the stream opens, so the page gets the reason (a full lesson, BR-5).
+      await service.practice.roomIn(key, node, levelViewOf(request, topic));
       const turn = turnOf(request, reply, topic);
       await streamed(request, reply, (send) =>
         service.practice.more(
@@ -111,13 +114,9 @@ function registerInterleave(typed: Typed, wiring: Wiring): void {
     async (request, reply) => {
       const { topic } = request.params;
       const key = keyOf(request, topic);
+      // AC-5: refused before the AI is looked for, so the reason is the right one.
+      await service.practice.requireOffered(key, levelViewOf(request, topic));
       const turn = turnOf(request, reply, topic);
-      const state = await service.practice.interleaved(key, turn.view);
-      if (!state.offered)
-        throw new AppError(
-          'STUDY_INTERLEAVING_UNAVAILABLE',
-          'Two related subjects must be studied first',
-        );
       await streamed(request, reply, (send) =>
         service.practice.interleave(key, { ...turn, onEvent: send }),
       );

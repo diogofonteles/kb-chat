@@ -174,6 +174,8 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.studyPathCycle:Essa dependência fecharia um ciclo no percurso.`,
   STUDY_INTERLEAVING_UNAVAILABLE: () =>
     $localize`:@@error.studyInterleaving:A lista intercalada aparece depois que você estudar dois assuntos relacionados.`,
+  STUDY_LESSON_FULL: () =>
+    $localize`:@@error.studyLessonFull:Esta aula já tem todas as atividades que cabem nela.`,
   NOT_WHILE_ACTING: () =>
     $localize`:@@error.notWhileActing:Isto só a própria pessoa pode fazer.`,
   TOPIC_EXISTS: () =>

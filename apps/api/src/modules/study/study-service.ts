@@ -94,8 +94,11 @@ export class StudyService {
       store: deps.store,
       now: deps.now,
       titleOf: deps.titleOf,
-      subject: (key, node, view) => this.subject(key, node, view),
+      lesson: (key, node, view) => this.visibleLesson(key, node, view),
+      studied: (key, view) => this.studiedVisible(key, view),
       related: (key, view) => this.related(key, view),
+      seesAll: (topic, sources, view) =>
+        sources.every((source) => this.visible(topic, source.id, view)),
     });
   }
 
@@ -249,6 +252,34 @@ export class StudyService {
       ...lessonOf(stored, 'ready'),
       ...this.practice.lessonParts(key, stored),
     };
+  }
+
+  /** A kept lesson the person may open today (KBC-202: more and corrections go through it). */
+  private async visibleLesson(
+    key: StudyKey,
+    node: string,
+    view: LevelView,
+  ): Promise<StoredLesson> {
+    await this.subject(key, node, view);
+    const stored = this.deps.store.lesson(key, node);
+    if (!stored || !this.seesAll(key.topic, stored, view))
+      throw new AppError('NOT_FOUND', 'No lesson');
+    return stored;
+  }
+
+  /** The subjects studied that the person still sees (KBC-202 BR-6). */
+  private async studiedVisible(
+    key: StudyKey,
+    view: LevelView,
+  ): Promise<Set<string>> {
+    const visible = new Set(
+      ((await this.visibleSubjects(key.topic, view)) ?? []).map(
+        (one) => one.node,
+      ),
+    );
+    return new Set(
+      [...this.deps.store.closedNodes(key)].filter((node) => visible.has(node)),
+    );
   }
 
   /** KBC-202 BR-6: one subject needs the other on the path, or the map gives them one parent. */
