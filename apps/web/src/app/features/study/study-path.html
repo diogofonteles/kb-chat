@@ -180,7 +180,11 @@
               </div>
               <label class="field">
                 <span i18n="@@study.pathDepth">Profundidade</span>
-                <select [disabled]="busy()" (change)="depth(entry, $event)">
+                <select
+                  class="ui-input"
+                  [disabled]="busy()"
+                  (change)="depth(entry, $event)"
+                >
                   @for (one of depths; track one) {
                     <option [value]="one" [selected]="one === entry.depth">
                       {{ depthLabel(one) }}
@@ -205,7 +209,11 @@
                 </fieldset>
                 <label class="field">
                   <span i18n="@@study.pathMerge">Juntar com</span>
-                  <select [disabled]="busy()" (change)="merge(entry, $event)">
+                  <select
+                    class="ui-input"
+                    [disabled]="busy()"
+                    (change)="merge(entry, $event)"
+                  >
                     <option value="" selected i18n="@@study.pathMergeNone">
                       Escolha um assunto
                     </option>

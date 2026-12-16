@@ -155,3 +155,7 @@
   align-items: center;
   flex-wrap: wrap;
 }
+
+.check input[type='checkbox'] {
+  accent-color: var(--color-accent);
+}

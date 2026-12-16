@@ -108,6 +108,12 @@ test('AC-1: a curriculum PDF and the 4th semester give the disciplines with thei
   // The person can change a status before saving.
   await summaryOf(editor, 'Saúde Coletiva').click();
   await shot(page, editor, 'course-confirm');
+  // What the person sees on screen with one discipline open: a tall editor's element capture
+  // stitches the fixed header and tab bar into the middle of the picture.
+  await summaryOf(editor, 'Saúde Coletiva').scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: `../work/KBC-207/evidence/course-discipline-${page.viewportSize()?.width ?? 0}.png`,
+  });
   await editor.getByRole('button', { name: 'Salvar grade' }).click();
   const grid = course.getByRole('region', { name: 'A grade' });
   await expect(grid).toBeVisible();

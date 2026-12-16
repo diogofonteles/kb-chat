@@ -10,6 +10,7 @@
   <label class="field">
     <span i18n="@@course.edit.current">Semestre em que você está</span>
     <input
+      class="ui-input"
       type="number"
       min="1"
       max="20"
@@ -36,6 +37,7 @@
         <label class="field">
           <span i18n="@@course.edit.name">Nome</span>
           <input
+            class="ui-input"
             [id]="'discipline-' + one.key + '-name'"
             type="text"
             maxlength="120"
@@ -48,6 +50,7 @@
           <label class="field">
             <span i18n="@@course.edit.semester">Semestre</span>
             <input
+              class="ui-input"
               type="number"
               min="1"
               max="20"
@@ -57,7 +60,7 @@
           </label>
           <label class="field">
             <span i18n="@@course.edit.status">Situação</span>
-            <select (change)="setStatus(index, $event)">
+            <select class="ui-input" (change)="setStatus(index, $event)">
               @for (status of statuses; track status) {
                 <option [value]="status" [selected]="one.status === status">
                   {{ statusLabels[status] }}
@@ -67,7 +70,7 @@
           </label>
           <label class="field">
             <span i18n="@@course.edit.weight">Peso no plano</span>
-            <select (change)="setWeight(index, $event)">
+            <select class="ui-input" (change)="setWeight(index, $event)">
               @for (label of weights; track $index; let n = $index) {
                 <option [value]="n + 1" [selected]="one.weight === n + 1">
                   {{ label }}
@@ -78,7 +81,7 @@
         </div>
         <label class="field">
           <span i18n="@@course.edit.topic">Acervo onde você estuda</span>
-          <select (change)="setTopic(index, $event)">
+          <select class="ui-input" (change)="setTopic(index, $event)">
             <option
               value=""
               [selected]="!one.topic"
@@ -129,6 +132,7 @@
           @for (deadline of one.deadlines; track $index; let at = $index) {
             <div class="row">
               <select
+                class="ui-input"
                 [attr.aria-label]="labels.kind(one.name)"
                 (change)="
                   setDeadline(index, { deadline: at, field: 'kind' }, $event)
@@ -145,6 +149,7 @@
                 </option>
               </select>
               <input
+                class="ui-input"
                 type="date"
                 [attr.aria-label]="labels.date(one.name)"
                 required
@@ -157,6 +162,7 @@
                 "
               />
               <input
+                class="ui-input"
                 type="text"
                 maxlength="120"
                 [attr.aria-label]="labels.title(one.name)"
@@ -231,6 +237,7 @@
           <label class="field">
             <span i18n="@@course.edit.blockMinutes">Minutos por dia</span>
             <input
+              class="ui-input"
               type="number"
               min="5"
               max="600"
@@ -241,7 +248,7 @@
           </label>
           <label class="field">
             <span i18n="@@course.edit.blockDevice">Onde</span>
-            <select (change)="setBlockDevice(index, $event)">
+            <select class="ui-input" (change)="setBlockDevice(index, $event)">
               <option value="phone" [selected]="block.device === 'phone'">
                 {{ deviceLabels.phone }}
               </option>
