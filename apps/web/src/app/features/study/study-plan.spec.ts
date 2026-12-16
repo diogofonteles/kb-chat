@@ -173,4 +173,36 @@ describe('StudyPlanPanel (KBC-206)', () => {
     expect(screen.getByText(/Nada pendente agora/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Começar' })).toBeNull();
   });
+
+  it('R1-07, WCAG 2.4.3: a plan read again keeps the week being edited; focus goes to the editor and back', async () => {
+    const { http, fixture } = await open();
+    await flushPlan(http, fixture, PLAN);
+    fireEvent.click(screen.getByRole('button', { name: 'Editar semana' }));
+    await fixture.whenStable();
+    expect(document.activeElement?.id).toBe('plan-editor-title');
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar bloco' }));
+    fireEvent.click(screen.getByRole('radio', { name: '30 min' }));
+    TestBed.tick();
+    http
+      .match((request) => request.url.startsWith(BASE))
+      .forEach((one) => one.flush(PLAN));
+    await fixture.whenStable();
+    expect(screen.getAllByRole('group', { name: /Bloco \d/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await fixture.whenStable();
+    expect(document.activeElement?.id).toBe('plan-edit-week');
+  });
+
+  it('a plan that fails to be read again keeps the last one and says so', async () => {
+    const { http, fixture } = await open();
+    await flushPlan(http, fixture, PLAN);
+    fireEvent.click(screen.getByRole('radio', { name: '60 min' }));
+    TestBed.tick();
+    http
+      .expectOne((request) => request.url.startsWith(BASE))
+      .flush('', { status: 500, statusText: 'x' });
+    await fixture.whenStable();
+    expect(screen.getByText(/Não consegui atualizar o plano/)).toBeTruthy();
+    expect(screen.getByText('Cerca de 6 min')).toBeTruthy();
+  });
 });

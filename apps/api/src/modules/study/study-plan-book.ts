@@ -43,15 +43,11 @@ export class StudyPlanBook {
     query: StudyPlanQuery,
     view: LevelView,
   ): Promise<StudyPlan> {
-    const goal = this.host.store.goal(key);
-    if (!goal) throw new AppError('NOT_FOUND', 'No study goal');
-    const { availability, since, estimates, closedAt } = this.stored(key);
-    const common = {
-      now: this.host.now(),
-      subjects: await this.subjectsOf(key, view, closedAt),
-      examDate: goal.answers.examDate || null,
-      estimates,
-    };
+    const { common, availability, since, closedAt } = await this.facts(
+      key,
+      view,
+    );
+    const { estimates } = common;
     const activity = nextPlanned({
       ...common,
       minutes: query.minutes ?? null,
@@ -68,11 +64,37 @@ export class StudyPlanBook {
     return { activity, week, availability, estimates };
   }
 
-  private stored(key: StudyKey) {
+  /** What the plan and the week are computed from, read once. */
+  private async facts(key: StudyKey, view: LevelView) {
+    const goal = this.host.store.goal(key);
+    if (!goal) throw new AppError('NOT_FOUND', 'No study goal');
+    const { availability, since, estimates, closedAt } = this.stored(
+      key,
+      goal.card.length,
+    );
+    const common = {
+      now: this.host.now(),
+      subjects: await this.subjectsOf(key, view, closedAt),
+      examDate: goal.answers.examDate || null,
+      estimates,
+    };
+    return { common, availability, since, closedAt };
+  }
+
+  /** What is kept; a weight of a goal line that no longer exists is dropped (the card shrank). */
+  private stored(key: StudyKey, lines: number) {
     const { plan } = this.host.store;
     const saved = plan.availability(key);
+    const kept = saved?.availability ?? NO_AVAILABILITY;
     return {
-      availability: saved?.availability ?? NO_AVAILABILITY,
+      availability: {
+        ...kept,
+        weights: Object.fromEntries(
+          Object.entries(kept.weights).filter(
+            ([line]) => Number(line) <= lines,
+          ),
+        ),
+      },
       since: saved?.since ?? null,
       estimates: estimatesOf(plan.timings(key)),
       closedAt: plan.closedAt(key),

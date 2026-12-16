@@ -54,7 +54,8 @@ export class StudyReview {
 
   readonly topic = input.required<string>();
   readonly opened = output<LessonOpening>();
-  readonly back = output();
+  /** Back to the study page, with how many cards were graded (KBC-206 BR-6). */
+  readonly back = output<number>();
 
   protected readonly loaded = httpResource(() => reviewUrl(this.topic()), {
     parse: (body) => studyReviewSchema.parse(body),

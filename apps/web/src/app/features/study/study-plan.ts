@@ -1,8 +1,12 @@
+import { DatePipe } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -43,7 +47,7 @@ export interface PlanStart {
  */
 @Component({
   selector: 'app-study-plan',
-  imports: [UiBanner, UiButton],
+  imports: [DatePipe, UiBanner, UiButton],
   templateUrl: './study-plan.html',
   styleUrl: './study-plan.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -51,6 +55,8 @@ export interface PlanStart {
 export class StudyPlanPanel {
   private readonly api = inject(StudyPlanApi);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   readonly topic = input.required<string>();
   /** The study state the page last read: a change reads the plan again. */
@@ -90,10 +96,11 @@ export class StudyPlanPanel {
   });
 
   protected readonly editing = signal(false);
-  /** The week being edited (FR-1). */
-  protected readonly draft = linkedSignal<StudyAvailability>(
-    () => this.plan()?.availability ?? { blocks: [], weights: {} },
-  );
+  /** The week being edited (FR-1): copied when editing starts, so a plan read again keeps it. */
+  protected readonly draft = signal<StudyAvailability>({
+    blocks: [],
+    weights: {},
+  });
   protected readonly busy = signal(false);
   protected readonly failure = signal('');
   protected readonly saved = signal(false);
@@ -110,11 +117,6 @@ export class StudyPlanPanel {
   protected blockText(block: StudyBlock): string {
     const days = block.days.map((day) => this.days[day]).join(', ');
     return $localize`:@@study.plan.block:${days}:days:, ${block.minutes}:minutes: min no ${this.deviceLabels[block.device].toLowerCase()}:device:`;
-  }
-
-  protected examDay(date: string): string {
-    const [year, month, day] = date.split('-');
-    return `${day}/${month}/${year}`;
   }
 
   protected toggleDay(index: number, day: number): void {
@@ -192,6 +194,7 @@ export class StudyPlanPanel {
           this.editing.set(false);
           this.saved.set(true);
           this.loaded.reload();
+          this.focusAfterRender('#plan-edit-week');
         },
         error: (err: unknown) => {
           this.busy.set(false);
@@ -200,9 +203,25 @@ export class StudyPlanPanel {
       });
   }
 
-  protected cancel(): void {
+  protected edit(): void {
     this.draft.set(this.plan()?.availability ?? { blocks: [], weights: {} });
+    this.failure.set('');
+    this.editing.set(true);
+    this.focusAfterRender('#plan-editor-title');
+  }
+
+  protected cancel(): void {
     this.editing.set(false);
+    this.focusAfterRender('#plan-edit-week');
+  }
+
+  /** Focus on `selector` once it renders (WCAG 2.4.3). */
+  private focusAfterRender(selector: string): void {
+    afterNextRender(
+      () =>
+        this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(),
+      { injector: this.injector },
+    );
   }
 
   private updateBlock(

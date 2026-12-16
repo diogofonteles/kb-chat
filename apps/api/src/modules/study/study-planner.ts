@@ -136,6 +136,7 @@ export function daysToExam(
   return Math.round((exam.getTime() - today.getTime()) / DAY);
 }
 
+/** America/Recife has no daylight saving time: the app's days are always 24 h long. */
 const DAY = 24 * 60 * 60 * 1000;
 
 function examClose(examDate: string | null, now: string): boolean {
@@ -188,7 +189,8 @@ export interface WeekInput {
  * behind asked for and was not done is postponed while it still fits before the exam, cut once
  * it does not; nothing piles up as a debt. Covered: what is left fits the blocks until the exam.
  */
-export function weekOf(input: WeekInput): StudyWeek {
+export function weekOf(whole: WeekInput): StudyWeek {
+  const input = withoutKnown(whole);
   const monday = mondayOf(input.now);
   const nextMonday = monday + 7 * DAY;
   const lesson = input.estimates.lesson ?? DEFAULT_ESTIMATES.lesson;
@@ -241,6 +243,19 @@ function owedBy(
       return closed === undefined || Date.parse(closed) >= from;
     })
     .slice(0, owed);
+}
+
+/**
+ * A subject known without a lesson (the path's "já sei", a diagnostic or the tutor, KBC-205)
+ * is not studied this week, owed or left for the exam.
+ */
+function withoutKnown(input: WeekInput): WeekInput {
+  return {
+    ...input,
+    subjects: input.subjects.filter(
+      (one) => !one.done || input.closedAt.has(one.node),
+    ),
+  };
 }
 
 /** The subjects whose lesson was closed since Monday. */

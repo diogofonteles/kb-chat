@@ -63,6 +63,22 @@
       <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
     </div>
   } @else if (plan(); as current) {
+    @if (loaded.error()) {
+      <p class="uncovered" role="status">
+        <span i18n="@@study.plan.stale"
+          >Não consegui atualizar o plano: este é o último que montei.</span
+        >
+        <button
+          uiButton="ghost"
+          size="sm"
+          type="button"
+          (click)="loaded.reload()"
+          i18n="@@study.retry"
+        >
+          Tentar de novo
+        </button>
+      </p>
+    }
     <div class="activity" aria-live="polite">
       @if (current.activity; as activity) {
         <p class="kind">
@@ -134,12 +150,13 @@
         @if (current.week.examDate; as exam) {
           @if (current.week.examCovered) {
             <p class="covered" i18n="@@study.plan.covered">
-              A prova de {{ examDay(exam) }} continua coberta.
+              A prova de {{ exam | date: 'dd/MM/yyyy' : 'UTC' }} continua
+              coberta.
             </p>
           } @else {
             <p class="uncovered" i18n="@@study.plan.uncovered">
-              A prova de {{ examDay(exam) }} não está coberta: o que falta passa
-              do tempo que você tem até lá.
+              A prova de {{ exam | date: 'dd/MM/yyyy' : 'UTC' }} não está
+              coberta: o que falta passa do tempo que você tem até lá.
             </p>
           }
         }
@@ -155,7 +172,18 @@
       }
 
       @if (editing()) {
-        <form class="editor" (submit)="$event.preventDefault(); save()">
+        <form
+          class="editor"
+          aria-labelledby="plan-editor-title"
+          (submit)="$event.preventDefault(); save()"
+        >
+          <h4
+            id="plan-editor-title"
+            tabindex="-1"
+            i18n="@@study.plan.editorTitle"
+          >
+            Editar a semana
+          </h4>
           @for (block of draft().blocks; track $index; let index = $index) {
             <fieldset class="block">
               <legend i18n="@@study.plan.blockLegend">
@@ -249,7 +277,7 @@
             <ui-banner tone="err" role="alert" [title]="failure()" />
           }
           @if (!valid()) {
-            <p class="uncovered" i18n="@@study.plan.invalid">
+            <p class="uncovered" role="status" i18n="@@study.plan.invalid">
               Cada bloco precisa de pelo menos um dia e de 5 a 600 minutos.
             </p>
           }
@@ -279,7 +307,8 @@
           uiButton="outline"
           size="sm"
           type="button"
-          (click)="editing.set(true)"
+          id="plan-edit-week"
+          (click)="edit()"
           i18n="@@study.plan.editWeek"
         >
           Editar semana

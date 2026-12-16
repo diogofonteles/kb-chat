@@ -38,6 +38,7 @@
         [node]="current.node"
         [name]="current.name"
         (opened)="opened.set($event)"
+        [only]="planKind()"
         (closedLesson)="lessonClosed()"
         (back)="backToSubjects()"
         (tutor)="tutor.set(true)"
@@ -46,7 +47,7 @@
       <app-study-review
         [topic]="slug()"
         (opened)="opened.set($event)"
-        (back)="closeView()"
+        (back)="closeView($event)"
       />
     } @else if (view() === 'cards') {
       <app-study-cards

@@ -105,9 +105,13 @@ export const studyPlanQuerySchema = z.object({
 });
 export type StudyPlanQuery = z.infer<typeof studyPlanQuerySchema>;
 
-/** BR-6: how long one activity took, measured on the page. */
+/** BR-6: the bounds of a measured activity: 3 s (one card) to 4 h. */
+export const STUDY_TIMING_MIN = 0.05;
+export const STUDY_TIMING_MAX = 240;
+
+/** BR-6: how long one activity took, measured on the page (cards: per card). */
 export const studyTimingSchema = z.object({
   kind: z.enum(STUDY_PLAN_KINDS),
-  minutes: z.number().min(0.25).max(240),
+  minutes: z.number().min(STUDY_TIMING_MIN).max(STUDY_TIMING_MAX),
 });
 export type StudyTiming = z.infer<typeof studyTimingSchema>;

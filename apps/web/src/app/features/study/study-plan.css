@@ -149,3 +149,13 @@
   border-radius: var(--radius-md);
   background: var(--overlay-hover);
 }
+
+.editor h4 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.editor h4:focus {
+  outline: none;
+}

@@ -1,4 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
+import type { StudyPlanKind } from '@kb-chat/contracts';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -51,9 +52,10 @@ async function open(
   answer: Lesson | 404,
   api: Partial<Record<keyof StudyApi, unknown>> = {},
   status: AiStatus | null = { source: 'own', free: false },
+  only: StudyPlanKind | null = null,
 ) {
   const rendered = await render(StudyLesson, {
-    inputs: { topic: 'bioquimica', node: 'glicolise', name: 'Glicólise' },
+    inputs: { topic: 'bioquimica', node: 'glicolise', name: 'Glicólise', only },
     providers: [
       provideZonelessChangeDetection(),
       provideHttpClient(),
@@ -352,5 +354,63 @@ describe('StudyLesson (KBC-200)', () => {
         'Nova atividade no fim da aula, depois das que já estavam.',
       ),
     ).toBeTruthy();
+  });
+
+  describe('KBC-206 BR-4: a lesson started from the plan shows only what its kind promised', () => {
+    const MIXED = ready({
+      activities: [
+        { id: 1, kind: 'explanation', body: 'A glicólise quebra a glicose.' },
+        { id: 2, kind: 'open_exercise', body: 'Explique o saldo de ATP.' },
+        { id: 3, kind: 'multiple_choice', body: 'Quantos ATP? (a) 2 (b) 4' },
+        { id: 4, kind: 'case', body: 'Um atleta em jejum…' },
+      ],
+    });
+    const kinds = () =>
+      screen
+        .getAllByRole('heading', { level: 3 })
+        .map((h) => h.textContent?.trim())
+        .filter((text) =>
+          ['Explicação', 'Exercício', 'Múltipla escolha', 'Caso'].includes(
+            text ?? '',
+          ),
+        );
+
+    it('a quick question never shows an open exercise or a case; "Ver a aula inteira" shows them', async () => {
+      const { fixture } = await open(MIXED, {}, undefined, 'quick');
+      expect(
+        screen.getByText(/Só o que cabe em: Pergunta rápida/),
+      ).toBeTruthy();
+      expect(kinds()).toEqual(['Múltipla escolha']);
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Ver a aula inteira' }),
+      );
+      await fixture.whenStable();
+      expect(kinds()).toEqual([
+        'Explicação',
+        'Exercício',
+        'Múltipla escolha',
+        'Caso',
+      ]);
+    });
+
+    it('a full lesson, or one not started from the plan, shows everything', async () => {
+      await open(MIXED, {}, undefined, 'lesson');
+      expect(screen.queryByText(/Só o que cabe em/)).toBeNull();
+      expect(kinds()).toHaveLength(4);
+    });
+
+    it('a kind the lesson does not have yet says so', async () => {
+      await open(
+        ready({
+          activities: [{ id: 1, kind: 'case', body: 'Um atleta em jejum…' }],
+        }),
+        {},
+        undefined,
+        'quick',
+      );
+      expect(
+        screen.getByText(/ainda não tem atividades de Pergunta rápida/),
+      ).toBeTruthy();
+    });
   });
 });

@@ -2188,4 +2188,35 @@ describe('the plan by time and device (KBC-206)', () => {
       mine.plans.saveAvailability(key, { blocks: [], weights: { '9': 2 } }),
     ).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
   });
+
+  it('a weight of a goal line removed later is dropped, and the week can be saved again', async () => {
+    const { service, key, store } = planned();
+    const goal = store.goal(key);
+    if (!goal) throw new Error('no goal');
+    const longer = [...goal.card, 'Vou conseguir revisar sozinho'];
+    store.saveGoal(
+      key,
+      { answers: goal.answers, card: longer },
+      '2026-12-15T10:30:00.000Z',
+    );
+    service.plans.saveAvailability(key, {
+      blocks: [],
+      weights: { [String(longer.length)]: 3 },
+    });
+    // The card shrinks back: the last line's weight has nowhere to go.
+    store.saveGoal(
+      key,
+      { answers: goal.answers, card: goal.card },
+      '2026-12-15T11:00:00.000Z',
+    );
+    const plan = await service.plans.plan(
+      key,
+      { device: 'desktop' },
+      studentView,
+    );
+    expect(plan.availability.weights).toEqual({});
+    expect(() =>
+      service.plans.saveAvailability(key, plan.availability),
+    ).not.toThrow();
+  });
 });

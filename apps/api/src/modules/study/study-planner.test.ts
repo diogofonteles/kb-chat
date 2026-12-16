@@ -266,6 +266,23 @@ describe('the week replanned (KBC-206 FR-3)', () => {
     expect(week.postponed).toEqual(['A', 'B']);
   });
 
+  it('BR-5: a subject known without a lesson is not planned, owed or left for the exam', () => {
+    const known = path.map((one, n) => (n < 2 ? { ...one, done: true } : one));
+    const week = weekOf({
+      now: '2026-12-21T13:00:00.000Z',
+      blocks,
+      subjects: known,
+      closedAt: new Map(),
+      examDate: '2026-12-25',
+      estimates: { ...DEFAULT_ESTIMATES, lesson: 30 },
+      since: SINCE,
+    });
+    expect(week.planned).not.toContain('A');
+    expect(week.planned).not.toContain('B');
+    expect(week.postponed).toEqual(['C', 'D', 'E', 'F']);
+    expect(week.cut).toEqual(['G', 'H', 'I', 'J']);
+  });
+
   it('NFR: plans 300 subjects and 2,000 timings in under 100 ms', () => {
     const many = Array.from({ length: 300 }, (_, n) =>
       subject(`s${n}`, { goals: [(n % 5) + 1] }),

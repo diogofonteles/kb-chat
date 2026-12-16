@@ -59,11 +59,33 @@
       />
     }
     <!-- Its citations are links: the host's click opens their source (as research does). -->
+    @if (cut() && current.activities.length) {
+      <p class="plan-cut">
+        @if (shown(current.activities).length) {
+          <span i18n="@@study.lesson.planCut"
+            >Só o que cabe em: {{ cutLabel() }}.</span
+          >
+        } @else {
+          <span i18n="@@study.lesson.planCutNone"
+            >Esta aula ainda não tem atividades de {{ cutLabel() }}.</span
+          >
+        }
+        <button
+          uiButton="ghost"
+          size="sm"
+          type="button"
+          (click)="whole.set(true)"
+          i18n="@@study.lesson.whole"
+        >
+          Ver a aula inteira
+        </button>
+      </p>
+    }
     @if (current.activities.length) {
       <app-study-activities
         [topic]="topic()"
         [node]="node()"
-        [activities]="current.activities"
+        [activities]="shown(current.activities)"
         [corrections]="current.corrections"
         [sources]="current.sources"
         (opened)="opened.emit($event)"

@@ -17,6 +17,8 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   STUDY_CARD_MAX,
   STUDY_CARD_MIN,
+  STUDY_TIMING_MAX,
+  STUDY_TIMING_MIN,
   studyStateSchema,
   type StudyAnswers,
   type StudyNext,
@@ -68,6 +70,15 @@ const EMPTY_ANSWERS: StudyAnswers = {
  * questions and an editable goal card (FR-2); with one, where the person stopped (FR-6), the
  * one next activity and the map's subjects (FR-3), and a lesson with its sources (FR-4).
  */
+/** A planned activity under way (KBC-206 BR-6). */
+interface PlanStarted {
+  readonly kind: StudyPlanKind;
+  readonly node: string | null;
+  readonly at: number;
+}
+
+const minutesSince = (at: number): number => (Date.now() - at) / 60_000;
+
 @Component({
   selector: 'app-study-page',
   imports: [
@@ -260,14 +271,15 @@ export class StudyPage {
 
   /** "Revisar agora" or "Cartões" (KBC-203). */
   protected openView(view: 'review' | 'cards'): void {
+    this.started.set(null);
     this.opened.set(null);
     this.view.set(view);
     this.focusAfterRender(view === 'review' ? '#review-title' : '#cards-title');
   }
 
-  /** Back from the review: the count is read again (BR-5). */
-  protected closeView(): void {
-    this.measured();
+  /** Back from the review: the count is read again (BR-5); `answered` cards were graded. */
+  protected closeView(answered = 0): void {
+    this.measuredCards(answered);
     this.view.set(null);
     this.opened.set(null);
     this.refresh();
@@ -282,6 +294,8 @@ export class StudyPage {
 
   /** Back from a lesson: to the subject list, focus on its heading (WCAG 2.4.3). */
   protected backToSubjects(): void {
+    // A planned lesson left without closing it measures nothing (BR-6).
+    this.started.set(null);
     this.lesson.set(null);
     this.opened.set(null);
     this.focusAfterRender(
@@ -329,33 +343,55 @@ export class StudyPage {
 
   /** A lesson was closed: the state is read again, with where the person stopped (FR-6). */
   protected lessonClosed(): void {
-    this.measured();
+    const started = this.started();
+    this.started.set(null);
+    if (
+      started &&
+      started.kind !== 'cards' &&
+      started.node === this.lesson()?.node
+    )
+      this.sendTiming(started.kind, minutesSince(started.at));
     this.written.set(null);
     this.loaded.reload();
   }
 
-  /** KBC-206: the planned activity, started; its time is measured until it ends (BR-6). */
-  private started: { kind: StudyPlanKind; at: number } | null = null;
+  /**
+   * KBC-206: the planned activity, started from the plan; its time is measured until that
+   * very activity ends (BR-6), and the lesson shows only what its kind promised (BR-4).
+   */
+  private readonly started = signal<PlanStarted | null>(null);
+  protected readonly planKind = computed(() => {
+    const started = this.started();
+    return started && started.node === this.lesson()?.node
+      ? started.kind
+      : null;
+  });
 
   protected startPlanned(activity: StudyPlanned): void {
-    this.started = { kind: activity.kind, at: Date.now() };
     if (activity.kind === 'cards') this.openView('review');
     else if (activity.node && activity.name)
       this.study(activity.node, activity.name);
+    else return;
+    this.started.set({
+      kind: activity.kind,
+      node: activity.node,
+      at: Date.now(),
+    });
   }
 
-  /** BR-6: how long the started activity took, sent once it ends (between 15 s and 4 h). */
-  private measured(): void {
-    const started = this.started;
-    this.started = null;
-    if (!started) return;
-    const minutes = (Date.now() - started.at) / 60_000;
-    if (minutes < 0.25 || minutes > 240) return;
+  /** Cards are measured per card: the planner multiplies by how many are due. */
+  private measuredCards(answered: number): void {
+    const started = this.started();
+    this.started.set(null);
+    if (started?.kind !== 'cards' || answered < 1) return;
+    this.sendTiming('cards', minutesSince(started.at) / answered);
+  }
+
+  /** BR-6: one measured activity; outside the contract's bounds it is not sent. */
+  private sendTiming(kind: StudyPlanKind, minutes: number): void {
+    if (minutes < STUDY_TIMING_MIN || minutes > STUDY_TIMING_MAX) return;
     this.planApi
-      .timing(this.slug(), {
-        kind: started.kind,
-        minutes: Math.round(minutes * 100) / 100,
-      })
+      .timing(this.slug(), { kind, minutes: Math.round(minutes * 100) / 100 })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({ error: () => undefined });
   }

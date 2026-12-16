@@ -14,6 +14,9 @@ import {
   formatPages,
   studyLessonSchema,
   type AnswerSource,
+  type StudyActivity,
+  type StudyActivityKind,
+  type StudyPlanKind,
   type StudyMoreKind,
   type ResearchEvent,
   type StudyClose,
@@ -35,6 +38,28 @@ import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import { studyPayer } from './study-payer.js';
 import { StudyActivities } from './study-activities.js';
 import type { LessonOpening } from './study-lesson-opening.js';
+import { PLAN_KIND_LABELS } from './study-plan-text.js';
+
+/**
+ * KBC-206 BR-4: what each planned kind opens of a lesson. A quick question never asks for a
+ * long answer; the full lesson, an interleaved list or a case show everything.
+ */
+const PLAN_SHOWS: Partial<Record<StudyPlanKind, readonly StudyActivityKind[]>> =
+  {
+    quick: ['multiple_choice', 'retrieval'],
+    short_lesson: [
+      'explanation',
+      'worked_example',
+      'multiple_choice',
+      'retrieval',
+    ],
+    exercise: [
+      'worked_example',
+      'faded_exercise',
+      'open_exercise',
+      'multiple_choice',
+    ],
+  };
 
 export type { LessonOpening } from './study-lesson-opening.js';
 
@@ -64,6 +89,27 @@ export class StudyLesson {
   readonly topic = input.required<string>();
   readonly node = input.required<string>();
   readonly name = input.required<string>();
+  /** The plan's kind when the lesson was started from the plan (KBC-206). */
+  readonly only = input<StudyPlanKind | null>(null);
+  /** "Ver a aula inteira": the person dropped the plan's cut. */
+  protected readonly whole = signal(false);
+  protected readonly cut = computed(() => {
+    const kind = this.only();
+    return !this.whole() && kind ? (PLAN_SHOWS[kind] ?? null) : null;
+  });
+  protected readonly cutLabel = computed(() => {
+    const kind = this.only();
+    return kind ? PLAN_KIND_LABELS[kind] : '';
+  });
+
+  protected shown(
+    activities: readonly StudyActivity[],
+  ): readonly StudyActivity[] {
+    const cut = this.cut();
+    return cut
+      ? activities.filter((one) => cut.includes(one.kind))
+      : activities;
+  }
   readonly opened = output<LessonOpening>();
   /** The lesson was closed: the page reads the state again (FR-6). */
   readonly closedLesson = output<StudyClose>();
