@@ -302,6 +302,13 @@
           </ul>
         </section>
 
+        <app-study-progress
+          [topic]="slug()"
+          [revision]="current"
+          [hasPath]="!!current.path?.items?.length"
+          (changed)="refresh()"
+        />
+
         <app-study-path
           [topic]="slug()"
           [path]="current.path"

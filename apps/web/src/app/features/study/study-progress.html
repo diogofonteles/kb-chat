@@ -1,0 +1,293 @@
+<section class="progress" aria-labelledby="progress-title">
+  <h2 id="progress-title" i18n="@@study.progress.title">Progresso</h2>
+
+  @if (failure()) {
+    <ui-banner tone="err" role="alert" [title]="failure()" />
+  }
+
+  @if (loaded.isLoading() && !progress()) {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+    </div>
+  } @else if (loaded.error() && !progress()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@study.progress.loadFailed"
+      title="Não consegui abrir o progresso."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        size="sm"
+        type="button"
+        (click)="loaded.reload()"
+        i18n="@@study.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  } @else if (progress(); as current) {
+    <ol
+      class="goals"
+      i18n-aria-label="@@study.progress.goals"
+      aria-label="Metas"
+    >
+      @for (goal of current.goals; track goal.line) {
+        <li class="goal">
+          <h3 class="goal-text">{{ goal.text }}</h3>
+          @if (goal.total) {
+            <p class="count" i18n="@@study.progress.count">
+              {{ goal.reached }} de {{ goal.total }} assuntos você já faz
+              sozinho
+            </p>
+            <ui-progress [value]="goal.reached / goal.total" />
+            @if (missing(goal); as left) {
+              @if (left.length) {
+                <p class="missing">
+                  <span i18n="@@study.progress.missing">Falta:</span>&ngsp;{{
+                    left.join(', ')
+                  }}.
+                </p>
+              }
+            }
+          } @else if (!goal.external) {
+            <p class="count muted" i18n="@@study.progress.noSubjects">
+              Nenhum assunto do percurso serve esta meta ainda.
+            </p>
+          }
+          @if (goal.external) {
+            <p class="external" i18n="@@study.progress.external">
+              A IA não observa essa prática: a evidência precisa vir de fora.
+              Registre aqui o que você fez.
+            </p>
+            @if (goal.records.length) {
+              <ul class="records">
+                @for (one of goal.records; track $index) {
+                  <li>
+                    <span class="when">{{ dayOf(one.at) }}</span
+                    >&ngsp;{{ one.note }}
+                  </li>
+                }
+              </ul>
+            }
+            @if (recording() === goal.line) {
+              <form
+                class="record"
+                (submit)="$event.preventDefault(); record(goal.line)"
+              >
+                <label
+                  [for]="'record-' + goal.line"
+                  class="label"
+                  i18n="@@study.progress.recordLabel"
+                  >O que você fez, quando e como foi</label
+                >
+                <textarea
+                  [id]="'record-' + goal.line"
+                  class="ui-input"
+                  rows="2"
+                  maxlength="500"
+                  [value]="note()"
+                  (input)="typedNote($event)"
+                ></textarea>
+                <div class="row">
+                  <button
+                    uiButton="primary"
+                    size="sm"
+                    type="submit"
+                    [disabled]="busy() || !note().trim()"
+                    i18n="@@study.progress.recordSave"
+                  >
+                    Salvar registro
+                  </button>
+                  <button
+                    uiButton="ghost"
+                    size="sm"
+                    type="button"
+                    (click)="recording.set(null)"
+                    i18n="@@study.cancel"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            } @else {
+              <button
+                uiButton="outline"
+                size="sm"
+                type="button"
+                (click)="startRecord(goal.line)"
+                i18n="@@study.progress.record"
+              >
+                Registrar evidência
+              </button>
+            }
+          }
+        </li>
+      }
+    </ol>
+
+    @if (current.subjects.length) {
+      <details class="subjects">
+        <summary i18n="@@study.progress.bySubject">Por assunto</summary>
+        <p class="legend">
+          @for (state of states; track state) {
+            <span
+              ><strong>{{ masteryLabels[state] }}</strong
+              >: {{ masteryHints[state] }}.</span
+            >&ngsp;
+          }
+        </p>
+        <ul class="subject-list">
+          @for (subject of current.subjects; track subject.node) {
+            <li class="subject">
+              <div class="subject-head">
+                <span class="subject-name">{{ subject.name }}</span>
+                <ui-pill
+                  [tone]="
+                    subject.mastery === 'new'
+                      ? 'muted'
+                      : subject.mastery === 'building'
+                        ? 'info'
+                        : 'ok'
+                  "
+                  >{{ masteryLabels[subject.mastery] }}</ui-pill
+                >
+                @if (subject.fragile) {
+                  <ui-pill tone="warn" i18n="@@study.progress.fragile"
+                    >frágil</ui-pill
+                  >
+                }
+              </div>
+              @if (subject.adjusted) {
+                <p class="note" i18n="@@study.progress.adjusted">
+                  ajustado por você
+                </p>
+              } @else if (subject.knownFrom; as from) {
+                <p class="note">{{ knownLabels[from] }}</p>
+              }
+              <p class="note">
+                @if (subject.last; as last) {
+                  <span i18n="@@study.progress.last">Última evidência:</span
+                  >&ngsp;{{ evidenceText(last) }}
+                } @else {
+                  <span i18n="@@study.progress.noEvidence"
+                    >Ainda sem evidência.</span
+                  >
+                }
+              </p>
+              <label class="adjust">
+                <span i18n="@@study.progress.adjust">Ajustar o estado</span>
+                <select
+                  class="ui-input"
+                  [disabled]="busy()"
+                  (change)="setMastery(subject.node, $event)"
+                >
+                  <option
+                    value=""
+                    [selected]="!subject.adjusted"
+                    i18n="@@study.progress.byEvidence"
+                  >
+                    Pelas evidências
+                  </option>
+                  @for (state of states; track state) {
+                    <option
+                      [value]="state"
+                      [selected]="subject.adjusted && subject.mastery === state"
+                    >
+                      {{ masteryLabels[state] }}
+                    </option>
+                  }
+                </select>
+              </label>
+            </li>
+          }
+        </ul>
+      </details>
+    }
+
+    <div class="diagnostic" aria-labelledby="diagnostic-title" role="group">
+      <h3 id="diagnostic-title" i18n="@@study.diagnostic.title">
+        Diagnóstico inicial
+      </h3>
+      @if (diagnostic(); as diag) {
+        @if (diag.current !== null) {
+          <p class="state" i18n="@@study.diagnostic.counter">
+            Pergunta {{ diag.current }} de {{ diag.total }} · {{ diag.subject }}
+          </p>
+          <p class="question">{{ diag.question }}</p>
+          <form (submit)="$event.preventDefault(); send()">
+            <label
+              for="diagnostic-answer"
+              class="label"
+              i18n="@@study.diagnostic.answerLabel"
+              >Sua resposta, sem consultar</label
+            >
+            <textarea
+              id="diagnostic-answer"
+              class="ui-input"
+              rows="2"
+              maxlength="4000"
+              [value]="answer()"
+              [disabled]="busy()"
+              (input)="typedAnswer($event)"
+            ></textarea>
+            <p class="payer">{{ payer() }}</p>
+            <button
+              uiButton="primary"
+              type="submit"
+              [disabled]="busy() || !answer().trim()"
+              i18n="@@study.diagnostic.send"
+            >
+              Responder
+            </button>
+          </form>
+        } @else {
+          <p class="state" i18n="@@study.diagnostic.done">
+            Diagnóstico concluído.
+          </p>
+          @if (diag.known.length) {
+            <p>
+              <span i18n="@@study.diagnostic.known">Já sei:</span>&ngsp;{{
+                diag.known.join(', ')
+              }}.
+            </p>
+          }
+          @if (diag.fragile.length) {
+            <p>
+              <span i18n="@@study.diagnostic.fragile">Frágil:</span>&ngsp;{{
+                diag.fragile.join(', ')
+              }}.
+            </p>
+          }
+        }
+      }
+      @if (!diagnostic() || diagnostic()?.current === null) {
+        <p class="muted" i18n="@@study.diagnostic.offer">
+          Opcional: de 10 a 15 perguntas do mais básico ao mais avançado. O que
+          você acertar sai da próxima atividade; o que errar fica marcado como
+          frágil.
+        </p>
+        <button
+          uiButton="outline"
+          type="button"
+          [disabled]="busy() || !hasPath()"
+          (click)="diagnose()"
+          i18n="@@study.diagnostic.start"
+        >
+          Fazer o diagnóstico
+        </button>
+        @if (!hasPath()) {
+          <p class="muted" i18n="@@study.diagnostic.needsPath">
+            Monte o percurso antes: as perguntas saem dos assuntos dele.
+          </p>
+        }
+      }
+    </div>
+    <p class="visually-hidden" role="status">
+      @if (busy()) {
+        <span i18n="@@study.progress.working">Trabalhando…</span>
+      }
+    </p>
+  }
+</section>

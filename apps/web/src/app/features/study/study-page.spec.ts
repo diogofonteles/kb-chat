@@ -1,4 +1,9 @@
-import { provideHttpClient } from '@angular/common/http';
+import {
+  HttpResponse,
+  provideHttpClient,
+  withInterceptors,
+  type HttpInterceptorFn,
+} from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -21,6 +26,17 @@ import { ChatStore } from '@features/chat/chat-store.js';
 import { StudyPage } from './study-page.js';
 
 const URL = '/api/v1/topics/bioquimica/study';
+
+/** The progress panel (KBC-205) reads its own endpoint: answered here with an empty one. */
+const progressAnswered: HttpInterceptorFn = (request, next) =>
+  request.url.endsWith('/study/progress')
+    ? of(
+        new HttpResponse({
+          status: 200,
+          body: { goals: [], subjects: [], diagnostic: null },
+        }),
+      )
+    : next(request);
 const ANSWERS = {
   purpose: 'passar na prova',
   deadline: '',
@@ -114,7 +130,7 @@ async function open(
         },
       },
       provideZonelessChangeDetection(),
-      provideHttpClient(),
+      provideHttpClient(withInterceptors([progressAnswered])),
       provideHttpClientTesting(),
       provideRouter([]),
       { provide: StudyApi, useValue: api },
@@ -350,6 +366,11 @@ describe('StudyPage (KBC-200)', () => {
     expect(screen.getByRole('heading', { name: 'Percurso' })).toBeTruthy();
     expect(screen.getByText('Baseado na ementa enviada')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Assuntos' })).toBeNull();
+    // KBC-205 FR-3: progress sits below the goals, with the diagnostic open to a path.
+    expect(screen.getByRole('heading', { name: 'Progresso' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Fazer o diagnóstico' }),
+    ).toHaveProperty('disabled', false);
     expect(
       screen.getByText('Você já estudou ou já sabe o que ele pede antes.'),
     ).toBeTruthy();

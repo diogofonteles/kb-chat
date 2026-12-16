@@ -1,0 +1,136 @@
+:host {
+  display: block;
+}
+
+.progress {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.progress h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.goals,
+.records,
+.subject-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goal,
+.subject,
+.diagnostic {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md);
+}
+
+.goal-text,
+.diagnostic h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.count,
+.missing,
+.note,
+.legend,
+.payer,
+.muted,
+.when {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.count {
+  color: var(--color-text);
+}
+
+.external {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.records {
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.record,
+.diagnostic form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.subjects summary {
+  min-height: var(--target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.subjects[open] summary {
+  margin-bottom: var(--space-2);
+}
+
+.legend {
+  margin-bottom: var(--space-2);
+}
+
+.subject-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.subject-name {
+  font-weight: 600;
+}
+
+.adjust {
+  display: grid;
+  gap: var(--space-1);
+  max-width: 20rem;
+  font-size: var(--text-sm);
+}
+
+.adjust select {
+  min-height: var(--target);
+}
+
+.question {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.state {
+  margin: 0;
+  font-weight: 600;
+}
+
+.label {
+  font-size: var(--text-sm);
+}
+
+.skeleton {
+  min-height: 6rem;
+  border-radius: var(--radius-md);
+  background: var(--overlay-hover);
+}
