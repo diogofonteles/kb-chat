@@ -39,10 +39,17 @@
   font-size: var(--text-sm);
 }
 
+/* The radio covers its pill: the click, the touch and the keyboard all land on it. */
+.chip {
+  position: relative;
+}
+
 .chip input {
   position: absolute;
+  inset: 0;
+  margin: 0;
   opacity: 0;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .chip.on {
