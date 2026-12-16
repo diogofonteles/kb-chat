@@ -154,6 +154,15 @@ export class StudyReviews {
       now: new Date(this.host.now()),
       examDate: this.examDate(key),
     });
+    // KBC-205 FR-1: a card recalled is an answer given alone; "again" is a miss.
+    if (card.node)
+      this.host.store.evidence.add(key, {
+        node: card.node,
+        kind: 'card',
+        right: grade !== 'again',
+        support: 'alone',
+        at: this.host.now(),
+      });
     return shown(this.changed(key, target.id, { schedule }));
   }
 

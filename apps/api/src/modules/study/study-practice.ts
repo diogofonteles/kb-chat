@@ -5,7 +5,9 @@ import {
   type StudyActivity,
   type StudyCorrection,
   type StudyInterleaved,
+  type StudyActivityKind,
   type StudyMoreKind,
+  type StudySupport,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type { LevelView } from '../../ports/level-view.js';
@@ -33,9 +35,24 @@ import {
   interleavedQuestion,
   moreQuestion,
 } from './study-prompts.js';
+import { RIGHT_SCORE } from './study-mastery.js';
 import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
 
 /** What practice needs from the rest of study mode. */
+/**
+ * KBC-205 BR-1: how much help an activity gives. A worked or faded example leads the way; a
+ * case asks to carry the concept somewhere new; the rest are answered alone.
+ */
+const SUPPORT_OF: Readonly<Record<StudyActivityKind, StudySupport>> = {
+  explanation: 'with',
+  worked_example: 'with',
+  faded_exercise: 'with',
+  open_exercise: 'alone',
+  multiple_choice: 'alone',
+  retrieval: 'alone',
+  case: 'transfer',
+};
+
 export interface PracticeHost {
   readonly store: StudyStorePort;
   /** A correction was kept: an error comes back as a review card (KBC-203 BR-1). */
@@ -109,10 +126,32 @@ export class StudyPractice {
       ),
     );
     const correction = this.correctionOf(done, activity.id, target.answer);
-    this.host.store.saveCorrection(key, target.node, correction);
-    if (target.node !== INTERLEAVED_NODE)
-      this.host.corrected(key, target.node, correction);
+    this.kept(key, { node: target.node, kind: activity.kind, correction });
     return correction;
+  }
+
+  /**
+   * The correction kept; on a subject (not the interleaved list) an error comes back as a card
+   * (KBC-203) and the answer is evidence about the subject (KBC-205 FR-1).
+   */
+  private kept(
+    key: StudyKey,
+    at: {
+      readonly node: string;
+      readonly kind: StudyActivityKind;
+      readonly correction: StudyCorrection;
+    },
+  ): void {
+    this.host.store.saveCorrection(key, at.node, at.correction);
+    if (at.node === INTERLEAVED_NODE) return;
+    this.host.corrected(key, at.node, at.correction);
+    this.host.store.evidence.add(key, {
+      node: at.node,
+      kind: 'activity',
+      right: at.correction.score >= RIGHT_SCORE,
+      support: SUPPORT_OF[at.kind],
+      at: this.host.now(),
+    });
   }
 
   private correctionOf(

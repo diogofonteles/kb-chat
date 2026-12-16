@@ -20,6 +20,7 @@ import type {
   TutorMessage,
   TutorState,
 } from '../../ports/study-tutor.js';
+import type { NewEvidence } from '../../ports/study-evidence.js';
 import { parseActivities, parseCorrection } from './study-activities.js';
 import { fold } from './study-map.js';
 import { correctionQuestion } from './study-prompts.js';
@@ -135,6 +136,12 @@ export class StudyTutor {
         'STUDY_TUTOR_CHANGED',
         'The conversation changed while the tutor answered',
       );
+    if (step.fact)
+      this.host.store.evidence.add(key, {
+        node,
+        ...step.fact,
+        at: this.host.now(),
+      });
   }
 
   /** BR-4: "Já sei isso" opens one to three questions, asked one at a time. */
@@ -238,6 +245,7 @@ export class StudyTutor {
     return {
       messages: [this.say(text, { ...move, errorKind, sources })],
       state: stateAfter(state, { ...move, errorKind, right: reply.right }),
+      ...factOf(reply, state.hints),
     };
   }
 
@@ -312,6 +320,7 @@ export class StudyTutor {
       return {
         messages: [this.checkMessage(next, 'Certo.')],
         state: { ...at.state, check: next },
+        fact: CHECK_RIGHT,
       };
     const text = `Certo. Você provou que já sabe ${at.lesson.name}: o assunto ficou marcado como dominado e o percurso seguiu para o próximo.`;
     return {
@@ -320,6 +329,7 @@ export class StudyTutor {
       ],
       state: { ...at.state, check: null },
       mastered: this.host.now(),
+      fact: CHECK_RIGHT,
     };
   }
 
@@ -334,6 +344,7 @@ export class StudyTutor {
         }),
       ],
       state: { ...state, check: null },
+      fact: { ...CHECK_RIGHT, right: false },
     };
   }
 
@@ -411,11 +422,32 @@ export class StudyTutor {
   }
 }
 
+const CHECK_RIGHT = { kind: 'check', right: true, support: 'alone' } as const;
+
+/**
+ * KBC-205 FR-1: an attempt judged right is evidence, with help when a hint came since the last
+ * right one; a wrong attempt is a miss with help. Anything else proves nothing.
+ */
+function factOf(
+  reply: { readonly right: boolean; readonly errorKind: unknown },
+  hints: number,
+): Pick<Step, 'fact'> {
+  if (reply.right)
+    return {
+      fact: { kind: 'tutor', right: true, support: hints ? 'with' : 'alone' },
+    };
+  return reply.errorKind
+    ? { fact: { kind: 'tutor', right: false, support: 'with' } }
+    : {};
+}
+
 interface Step {
   readonly messages: readonly NewTutorMessage[];
   readonly state: TutorState;
   /** BR-4: when the check was passed, written with the turn. */
   readonly mastered?: string;
+  /** KBC-205 FR-1: what the turn proved about the subject, once it is kept. */
+  readonly fact?: Pick<NewEvidence, 'kind' | 'right' | 'support'>;
 }
 
 interface TutorAt {

@@ -556,3 +556,93 @@ describe('tutor routes (KBC-204)', () => {
     expect(refused.statusCode).toBe(400);
   });
 });
+
+describe('progress routes (KBC-205)', () => {
+  const inject = (
+    server: FastifyInstance,
+    headers: Record<string, string>,
+    [method, path, payload]: ['GET' | 'POST', string, object?],
+  ) =>
+    server.inject({
+      method,
+      url: `${STUDY}${path}`,
+      headers,
+      ...(payload && { payload }),
+    });
+
+  it('the diagnostic runs through the stub, the panel counts per goal line, and another person reaches nothing', async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    expect(
+      (await inject(app, HOST, ['POST', '/diagnostic'])).json().error.code,
+    ).toBe('STUDY_DIAGNOSTIC_NO_PATH');
+    await call(app, 'POST', ['/path']);
+    const opened = await inject(app, HOST, ['POST', '/diagnostic']);
+    expect(opened.json()).toMatchObject({ total: 10, current: 1 });
+    expect(opened.body).not.toContain('Gabarito');
+    let last = opened.json();
+    for (let n = 0; n < 10; n += 1) {
+      const answered = await inject(app, HOST, [
+        'POST',
+        '/diagnostic/answers',
+        { answer: '2 ATP' },
+      ]);
+      expect(answered.statusCode).toBe(200);
+      last = answered.json();
+    }
+    expect(last.current).toBeNull();
+    expect(last.known.length).toBeGreaterThan(0);
+    const panel = (await inject(app, HOST, ['GET', '/progress'])).json();
+    expect(panel.goals.length).toBe(GOAL.card.length);
+    expect(
+      panel.subjects.some(
+        (one: { knownFrom: string | null }) => one.knownFrom === 'diagnostic',
+      ),
+    ).toBe(true);
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    expect((await inject(app, bia, ['GET', '/progress'])).statusCode).toBe(404);
+  });
+
+  it('with study mode hidden, a member reaches no panel, adjustment or diagnostic', async () => {
+    const { app, member } = await start();
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    await call(app, 'PUT', ['/hidden', { hidden: true }]);
+    expect((await inject(app, bia, ['GET', '/progress'])).statusCode).toBe(403);
+    expect(
+      (
+        await inject(app, bia, [
+          'POST',
+          '/progress',
+          { kind: 'external', line: 1, note: 'x' },
+        ])
+      ).statusCode,
+    ).toBe(403);
+    expect((await inject(app, bia, ['POST', '/diagnostic'])).statusCode).toBe(
+      403,
+    );
+  });
+
+  it('a malformed adjustment or an empty answer is refused', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    expect(
+      (
+        await inject(app, HOST, [
+          'POST',
+          '/progress',
+          { kind: 'mastery', node: 'x', mastery: 'genius' },
+        ])
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await inject(app, HOST, [
+          'POST',
+          '/diagnostic/answers',
+          { answer: ' ' },
+        ])
+      ).statusCode,
+    ).toBe(400);
+  });
+});

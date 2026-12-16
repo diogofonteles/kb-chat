@@ -21,6 +21,10 @@ import {
   SqliteStudyCards,
 } from './sqlite-study-cards.js';
 import {
+  SqliteStudyEvidence,
+  STUDY_EVIDENCE_MIGRATION,
+} from './sqlite-study-evidence.js';
+import {
   SqliteStudyTutor,
   STUDY_TUTOR_MIGRATION,
 } from './sqlite-study-tutor.js';
@@ -133,6 +137,7 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
   },
   STUDY_CARDS_MIGRATION,
   STUDY_TUTOR_MIGRATION,
+  STUDY_EVIDENCE_MIGRATION,
 ];
 
 const pathItemsSchema = z.array(studyPathItemSchema);
@@ -154,10 +159,12 @@ export class SqliteStudyStore implements StudyStorePort {
   readonly cards: SqliteStudyCards;
   /** The tutor conversations (KBC-204). */
   readonly tutor: SqliteStudyTutor;
+  readonly evidence: SqliteStudyEvidence;
 
   constructor(private readonly db: DatabaseSync) {
     this.cards = new SqliteStudyCards(db);
     this.tutor = new SqliteStudyTutor(db);
+    this.evidence = new SqliteStudyEvidence(db);
   }
 
   goal(key: StudyKey): StudyGoal | null {

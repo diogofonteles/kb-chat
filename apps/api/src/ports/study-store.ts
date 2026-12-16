@@ -1,4 +1,5 @@
 import type { StudyCardsPort } from './study-cards.js';
+import type { StudyEvidencePort } from './study-evidence.js';
 import type { StudyTutorPort } from './study-tutor.js';
 import type {
   AnswerSource,
@@ -69,6 +70,8 @@ export interface StudyStorePort {
   readonly cards: StudyCardsPort;
   /** The tutor conversations and the subjects proved known (KBC-204). */
   readonly tutor: StudyTutorPort;
+  /** KBC-205: evidence, states set by hand and the diagnostic. */
+  readonly evidence: StudyEvidencePort;
   goal(key: StudyKey): StudyGoal | null;
   saveGoal(
     key: StudyKey,

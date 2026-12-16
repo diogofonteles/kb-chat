@@ -1652,6 +1652,40 @@ describe('tutor (KBC-204)', () => {
     expect(store.tutor.mastered(key).has('glicolise')).toBe(false);
   });
 
+  it('KBC-205 FR-1: a wrong attempt is a miss with help; one right after a hint, right with help; a check answer, alone', async () => {
+    const { service, key, store } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'pista',
+          message: 'Confira [1@p.12].',
+        }),
+      },
+      {
+        text: tutorSays({
+          kind: 'certo',
+          strategy: 'resposta',
+          message: 'Isso [1@p.12].',
+        }),
+      },
+      { text: CHECK },
+      { text: RIGHT },
+    ]);
+    await service.tutor.ask(key, ask('4'), turnOf(runner));
+    await service.tutor.ask(key, ask('2'), turnOf(runner));
+    await service.tutor.know(key, 'glicolise', turnOf(runner));
+    await service.tutor.ask(key, ask('2'), turnOf(runner));
+    const facts = store.evidence
+      .all(key)
+      .map((one) => [one.kind, one.right, one.support]);
+    expect(facts).toEqual([
+      ['tutor', false, 'with'],
+      ['tutor', true, 'with'],
+      ['check', true, 'alone'],
+    ]);
+  });
+
   it('the conversation of a subject without a lesson is refused', async () => {
     const { service, key } = setup();
     await expect(
@@ -1659,5 +1693,272 @@ describe('tutor (KBC-204)', () => {
     ).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
+  });
+});
+
+describe('mastery and progress (KBC-205)', () => {
+  const everything = { allows: () => true } as unknown as LevelView;
+  const item = (node: string, name: string, goals: number[] = [1]) => ({
+    node,
+    name,
+    depth: 'essential' as const,
+    requires: [],
+    goals,
+  });
+
+  /** A goal whose first line is served by five subjects (all seen by a master's view). */
+  function fivePath(card?: string[]) {
+    let at = '2026-12-15T10:00:00.000Z';
+    const context = setup(ENTRIES, () => at);
+    const { store, key } = context;
+    const answers = store.goal(key)?.answers;
+    if (card && answers) store.saveGoal(key, { answers, card }, at);
+    store.savePath(key, {
+      origin: 'map',
+      docs: [HANDOUT],
+      generatedAt: at,
+      items: [
+        item('metabolismo', 'Metabolismo'),
+        item('glicolise', 'Glicólise'),
+        item('ciclo-de-krebs', 'Ciclo de Krebs'),
+        item('enzimas', 'Enzimas'),
+        item('lipidios', 'Lipídios', [1, 2]),
+      ],
+    });
+    return { ...context, setNow: (now: string) => (at = now) };
+  }
+
+  const alone = (node: string, at: string) => ({
+    node,
+    kind: 'activity' as const,
+    right: true,
+    support: 'alone' as const,
+    at,
+  });
+
+  it('AC-1: right answers alone in the lesson on one day build; on another day, autonomous', async () => {
+    const { service, key, setNow } = fivePath();
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    const kept = await service.generate(
+      key,
+      plan,
+      turnOf(fakeRunner(PRACTICE).runner),
+    );
+    const open = kept?.activities.find((one) => one.kind === 'open_exercise');
+    const right = fakeRunner(RIGHT).runner;
+    const answer = () =>
+      service.practice.correct(
+        key,
+        { node: 'glicolise', activity: open?.id ?? -1, answer: '2 ATP' },
+        turnOf(right),
+      );
+    await answer();
+    await answer();
+    const sameDay = await service.mastery.progress(key, studentView);
+    expect(
+      sameDay.subjects.find((one) => one.node === 'glicolise'),
+    ).toMatchObject({
+      mastery: 'building',
+      last: { kind: 'activity', right: true, support: 'alone' },
+    });
+    setNow('2026-12-16T09:00:00.000Z');
+    await answer();
+    const next = await service.mastery.progress(key, studentView);
+    expect(next.subjects.find((one) => one.node === 'glicolise')?.mastery).toBe(
+      'autonomous',
+    );
+  });
+
+  it('AC-3, BR-4: a line with five subjects, two autonomous, shows 2/5 and the three missing', async () => {
+    const { service, key, store } = fivePath();
+    for (const node of ['glicolise', 'lipidios']) {
+      store.evidence.add(key, alone(node, '2026-12-14T10:00:00.000Z'));
+      store.evidence.add(key, alone(node, '2026-12-15T10:00:00.000Z'));
+    }
+    const progress = await service.mastery.progress(key, everything);
+    const [first, second] = progress.goals;
+    expect(first).toMatchObject({
+      line: 1,
+      reached: 2,
+      total: 5,
+      external: false,
+    });
+    const missing = progress.subjects
+      .filter((one) => first?.subjects.includes(one.node))
+      .filter((one) => one.mastery === 'new' || one.mastery === 'building')
+      .map((one) => one.name);
+    expect(missing).toEqual(['Metabolismo', 'Ciclo de Krebs', 'Enzimas']);
+    expect(second).toMatchObject({ line: 2, reached: 1, total: 1 });
+  });
+
+  it('BR-5 (level): a subject the person does not see today is neither listed nor counted', async () => {
+    const { service, key } = fivePath();
+    const progress = await service.mastery.progress(key, studentView);
+    expect(progress.subjects.map((one) => one.node)).not.toContain('enzimas');
+    expect(progress.goals[0]?.total).toBe(4);
+  });
+
+  it('AC-4, BR-5: a state set by hand wins and says so; cleared, the evidence speaks again', async () => {
+    const { service, key } = fivePath();
+    const set = await service.mastery.adjust(
+      key,
+      { kind: 'mastery', node: 'glicolise', mastery: 'autonomous' },
+      studentView,
+    );
+    expect(set.subjects.find((one) => one.node === 'glicolise')).toMatchObject({
+      mastery: 'autonomous',
+      adjusted: true,
+    });
+    expect(set.goals[0]?.reached).toBe(1);
+    const cleared = await service.mastery.adjust(
+      key,
+      { kind: 'clear', node: 'glicolise' },
+      studentView,
+    );
+    expect(
+      cleared.subjects.find((one) => one.node === 'glicolise'),
+    ).toMatchObject({
+      mastery: 'new',
+      adjusted: false,
+    });
+    await expect(
+      service.mastery.adjust(
+        key,
+        { kind: 'mastery', node: 'enzimas', mastery: 'new' },
+        studentView,
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('AC-5, BR-6: a lab practice says the AI does not watch it and takes a record by hand', async () => {
+    const { service, key } = fivePath([
+      'Vou conseguir explicar a glicólise',
+      'Vou conseguir executar dosagem de glicose no laboratório',
+      'Vou conseguir dizer onde está cada assunto',
+    ]);
+    const before = await service.mastery.progress(key, studentView);
+    expect(before.goals.map((one) => one.external)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    const after = await service.mastery.adjust(
+      key,
+      {
+        kind: 'external',
+        line: 2,
+        note: 'Fiz a dosagem na aula prática de 10/12.',
+      },
+      studentView,
+    );
+    expect(after.goals[1]?.records).toEqual([
+      expect.objectContaining({
+        kind: 'external',
+        note: 'Fiz a dosagem na aula prática de 10/12.',
+      }),
+    ]);
+    await expect(
+      service.mastery.adjust(
+        key,
+        { kind: 'external', line: 9, note: 'x' },
+        studentView,
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('AC-2, BR-3: a diagnostic all right on a subject marks it known and moves the next activity on; a miss is fragile', async () => {
+    const { service, key } = fivePath();
+    const questions = Array.from({ length: 10 }, (_, n) =>
+      [
+        `## Pergunta ${n + 1}`,
+        `Assunto: ${n < 5 ? 'Metabolismo' : 'Glicólise'}`,
+        `Pergunta ${n + 1}?`,
+        'Gabarito: 2 [1@p.12]',
+      ].join('\n'),
+    ).join('\n\n');
+    const grades = Array.from({ length: 10 }, (_, n) => ({
+      text: n < 5 || n === 9 ? RIGHT : WRONG,
+    }));
+    const { runner, questions: asked } = scriptedRunner([
+      { text: questions },
+      ...grades,
+    ]);
+    const first = await service.mastery.diagnose(key, turnOf(runner));
+    expect(first).toMatchObject({
+      total: 10,
+      current: 1,
+      subject: 'Metabolismo',
+    });
+    expect(JSON.stringify(first)).not.toContain('Gabarito');
+    expect(asked[0]).toContain(
+      'Metabolismo; Glicólise; Ciclo de Krebs; Lipídios',
+    );
+    const before = await service.state(key, studentView);
+    expect(before.next?.node).toBe('metabolismo');
+    let last = first;
+    for (let n = 0; n < 10; n += 1)
+      last = await service.mastery.answer(key, 'resposta', turnOf(runner));
+    expect(last).toMatchObject({
+      current: null,
+      known: ['Metabolismo'],
+      fragile: ['Glicólise'],
+    });
+    const progress = await service.mastery.progress(key, studentView);
+    expect(
+      progress.subjects.find((one) => one.node === 'metabolismo'),
+    ).toMatchObject({
+      mastery: 'autonomous',
+      knownFrom: 'diagnostic',
+    });
+    expect(
+      progress.subjects.find((one) => one.node === 'glicolise')?.fragile,
+    ).toBe(false);
+    const after = await service.state(key, studentView);
+    expect(after.next?.node).not.toBe('metabolismo');
+  });
+
+  it('FR-2: the diagnostic needs a path, and an open one is resumed, not asked again', async () => {
+    const { service, key } = setup();
+    const { runner, questions } = scriptedRunner([]);
+    await expect(
+      service.mastery.diagnose(key, turnOf(runner)),
+    ).rejects.toMatchObject({
+      code: 'STUDY_DIAGNOSTIC_NO_PATH',
+    });
+    await expect(
+      service.mastery.answer(key, 'x', turnOf(runner)),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(questions).toHaveLength(0);
+  });
+
+  it('FR-1: a card recalled and a tutor attempt judged right are evidence too', async () => {
+    const { service, key, store } = fivePath();
+    store.cards.add(key, [
+      {
+        card: {
+          node: 'lipidios',
+          subject: 'Lipídios',
+          kind: 'short',
+          origin: 'lesson',
+          originKey: 'lesson:lipidios:t:1',
+          front: 'O que são lipídios?',
+          back: 'Gorduras',
+          source: null,
+          docs: [],
+        },
+        schedule: firstSchedule(new Date('2026-12-15T10:00:00.000Z')),
+      },
+    ]);
+    const [card] = store.cards.due(key, '2030-01-01T00:00:00.000Z');
+    await service.reviews.grade(
+      key,
+      { id: card?.id ?? -1, view: studentView },
+      'good',
+    );
+    const kinds = store.evidence
+      .all(key)
+      .map((one) => [one.node, one.kind, one.right]);
+    expect(kinds).toContainEqual(['lipidios', 'card', true]);
   });
 });
