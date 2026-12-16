@@ -168,6 +168,11 @@ describe('StudyPathPanel (KBC-201)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Glicólise' }));
     await fixture.whenStable();
     expect(screen.getByRole('alert').textContent).toContain(explanation);
+    // The refused need is not left ticked.
+    expect(
+      (screen.getByRole('checkbox', { name: 'Glicólise' }) as HTMLInputElement)
+        .checked,
+    ).toBe(false);
   });
 
   it('AC-7: the collection’s changes wait for the person: accept or ignore', async () => {

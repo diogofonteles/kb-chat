@@ -147,13 +147,23 @@ export class StudyPathPanel {
     if (depth) this.edit({ kind: 'depth', node: entry.node, depth });
   }
 
-  /** A need ticked or unticked: the whole list is sent (FR-3). */
+  /** A need ticked or unticked: the whole list is sent (FR-3); a refusal unticks it again. */
   protected need(entry: StudyPathEntry, other: string, event: Event): void {
-    const on = (event.target as HTMLInputElement | null)?.checked === true;
+    const box = event.target as HTMLInputElement | null;
+    const on = box?.checked === true;
     const requires = on
       ? [...entry.requires, other]
       : entry.requires.filter((one) => one !== other);
-    this.edit({ kind: 'requires', node: entry.node, requires });
+    this.write(
+      this.api.editPath(this.topic(), {
+        kind: 'requires',
+        node: entry.node,
+        requires,
+      }),
+      () => {
+        if (box) box.checked = !on;
+      },
+    );
   }
 
   protected merge(entry: StudyPathEntry, event: Event): void {
@@ -165,7 +175,10 @@ export class StudyPathPanel {
     this.write(this.api.settlePath(this.topic(), action));
   }
 
-  private write(call: ReturnType<StudyApi['editPath']>): void {
+  private write(
+    call: ReturnType<StudyApi['editPath']>,
+    undo: () => void = () => undefined,
+  ): void {
     this.busy.set(true);
     this.failure.set('');
     call.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -175,6 +188,7 @@ export class StudyPathPanel {
       },
       error: (err: unknown) => {
         this.busy.set(false);
+        undo();
         this.failure.set(
           explanationOf(err) ?? errorMessage(toUiErrorCode(err)),
         );
