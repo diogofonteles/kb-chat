@@ -40,7 +40,7 @@ jobs:
       web-digest: ${{ steps.web.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # The arm runner image (20261207) ships a Docker Hub login that Docker Hub refuses, so every
+      # The runner images (arm 20261207, and x64 alike) ship a Docker Hub login that Docker Hub refuses, so every
       # pull from docker.io fails, even of public images. Pull anonymously instead.
       - name: Drop the runner's Docker Hub login
         run: docker logout || true

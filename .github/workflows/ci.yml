@@ -231,7 +231,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      # The arm runner image ships a Docker Hub login Docker Hub refuses (see deploy.yml).
+      # The runner images ship a Docker Hub login Docker Hub refuses (see deploy.yml).
       - name: Drop the runner's Docker Hub login
         run: docker logout || true
       - uses: docker/setup-buildx-action@v3
@@ -258,6 +258,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      # The runner images ship a Docker Hub login Docker Hub refuses (see deploy.yml).
+      - name: Drop the runner's Docker Hub login
+        run: docker logout || true
       - name: Prove the live events cross the real Caddyfile
         run: deploy/scripts/board-edge-proof.sh
 
