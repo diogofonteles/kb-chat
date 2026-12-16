@@ -144,8 +144,11 @@ test('AC-1, AC-2, AC-3, AC-5, AC-7, AC-4: goal, the first subject’s cited less
     'Glicólise',
     'Lipídios',
   ]);
+  // The kept goal card; the progress panel (KBC-205) repeats each line under "Progresso".
   await expect(
-    study.getByText('Vou conseguir calcular o saldo de ATP da glicólise'),
+    study
+      .getByRole('region', { name: 'Suas metas' })
+      .getByText('Vou conseguir calcular o saldo de ATP da glicólise'),
   ).toBeVisible();
   await shot(page, 'study-home');
 
