@@ -91,6 +91,9 @@ export default defineConfig({
     baseURL: WEB_ORIGIN,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
+    // The app's service worker (KBC-208) stays out of other specs: page.route must see
+    // every request. The phone spec turns it on.
+    serviceWorkers: 'block',
   },
   projects: [
     {

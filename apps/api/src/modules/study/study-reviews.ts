@@ -4,9 +4,12 @@ import type {
   StudyCardPatch,
   StudyCorrection,
   StudyGrade,
+  StudyOfflineAnswer,
   StudyReview,
   StudyReviewCard,
   StudyReviewSummary,
+  StudySync,
+  StudySyncSkip,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type { LevelView } from '../../ports/level-view.js';
@@ -146,12 +149,18 @@ export class StudyReviews {
   /** BR-3: FSRS's next date for the grade given; no AI. */
   async grade(
     key: StudyKey,
-    target: { readonly id: number; readonly view: LevelView },
+    target: {
+      readonly id: number;
+      readonly view: LevelView;
+      /** When it was given (an answer from offline); never after now. */
+      readonly at?: string;
+    },
     grade: StudyGrade,
   ): Promise<StudyReviewCard> {
     const card = await this.cardOf(key, target);
+    const at = givenAt(target.at, this.host.now(), card.schedule.lastReview);
     const schedule = nextSchedule(card.schedule, grade, {
-      now: new Date(this.host.now()),
+      now: new Date(at),
       examDate: this.examDate(key),
     });
     const graded = this.changed(key, target.id, { schedule });
@@ -163,9 +172,69 @@ export class StudyReviews {
         kind: 'card',
         right: grade !== 'again',
         support: 'alone',
-        at: this.host.now(),
+        at,
       });
     return shown(graded);
+  }
+
+  /**
+   * KBC-208 BR-2: answers given with no network, applied in the order they were given. An id
+   * already taken is never graded again (AC-4); a card gone meanwhile is skipped and said (AC-5).
+   */
+  async sync(
+    key: StudyKey,
+    view: LevelView,
+    answers: readonly StudyOfflineAnswer[],
+  ): Promise<StudySync> {
+    const out: {
+      applied: number;
+      already: number;
+      skipped: StudySync['skipped'];
+    } = { applied: 0, already: 0, skipped: [] };
+    const ordered = [...answers].sort(
+      (a, b) => Date.parse(a.at) - Date.parse(b.at),
+    );
+    for (const answer of ordered) {
+      const receipts = this.host.store.receipts;
+      if (!receipts.claim(key.person, answer.id, this.host.now())) {
+        out.already += 1;
+        continue;
+      }
+      const result = await this.applyOne(key, view, answer);
+      if (result === 'applied') out.applied += 1;
+      else
+        out.skipped.push({ id: answer.id, card: answer.card, reason: result });
+    }
+    return out;
+  }
+
+  private async applyOne(
+    key: StudyKey,
+    view: LevelView,
+    answer: StudyOfflineAnswer,
+  ): Promise<'applied' | StudySyncSkip> {
+    // A card still there but out of today's level is not "deleted" (R1-13): its id goes back.
+    if (
+      this.host.store.cards.card(key, answer.card) &&
+      !(await this.visible(key, view, answer.card))
+    ) {
+      this.host.store.receipts.release(key.person, answer.id);
+      return 'card_hidden';
+    }
+    try {
+      await this.grade(
+        key,
+        { id: answer.card, view, at: answer.at },
+        answer.grade,
+      );
+      return 'applied';
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'NOT_FOUND')
+        return 'card_removed';
+      // Anything else may pass: the id goes back, so the device may send it again.
+      this.host.store.receipts.release(key.person, answer.id);
+      throw error;
+    }
   }
 
   /** BR-3: an open answer read by the tutor (the person's AI), with the grade it suggests. */
@@ -231,6 +300,15 @@ export class StudyReviews {
     return card;
   }
 
+  private async visible(
+    key: StudyKey,
+    view: LevelView,
+    id: number,
+  ): Promise<boolean> {
+    const card = this.host.store.cards.card(key, id);
+    return !!card && (await this.seen(key.topic, view))(card);
+  }
+
   private async cardOf(
     key: StudyKey,
     target: { readonly id: number; readonly view: LevelView },
@@ -266,4 +344,23 @@ function shown(card: StoredCard): StudyReviewCard {
     suspended: card.suspended,
     reps: card.schedule.reps,
   };
+}
+
+/**
+ * When a grade counts: the moment it was given offline, never after now and never before the
+ * card's last review (FSRS reads time forward).
+ */
+/** How far back an answer from offline may count when its card has no review yet. */
+const OFFLINE_BACK_MS = 7 * 24 * 60 * 60 * 1000;
+
+function givenAt(
+  at: string | undefined,
+  now: string,
+  last: string | null,
+): string {
+  if (!at) return now;
+  const time = Math.min(Date.parse(at), Date.parse(now));
+  // A device's clock far behind (a card never reviewed) counts at most a week back.
+  const floor = last ? Date.parse(last) : Date.parse(now) - OFFLINE_BACK_MS;
+  return new Date(Math.max(time, floor)).toISOString();
 }

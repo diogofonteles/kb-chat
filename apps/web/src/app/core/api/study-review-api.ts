@@ -3,11 +3,14 @@ import { Injectable, inject } from '@angular/core';
 import {
   studyCardCheckSchema,
   studyReviewCardSchema,
+  studySyncSchema,
   type StudyCardCheck,
   type StudyCardInput,
   type StudyCardPatch,
   type StudyGrade,
+  type StudyOfflineAnswer,
   type StudyReviewCard,
+  type StudySync,
 } from '@kb-chat/contracts';
 import { map, type Observable } from 'rxjs';
 import { studyUrl } from './study-api.js';
@@ -35,6 +38,20 @@ export class StudyReviewApi {
     return this.http
       .post(`${cardUrl(topic, id)}/review`, { grade })
       .pipe(map((body) => studyReviewCardSchema.parse(body)));
+  }
+
+  /** KBC-208: answers given with no network, applied once each in the order given. */
+  /** Answers kept offline by `person` (their e-mail): refused under anyone else's session. */
+  sync(
+    topic: string,
+    batch: {
+      readonly person: string;
+      readonly answers: readonly StudyOfflineAnswer[];
+    },
+  ): Observable<StudySync> {
+    return this.http
+      .post(`${studyUrl(topic)}/reviews/sync`, batch)
+      .pipe(map((body) => studySyncSchema.parse(body)));
   }
 
   /** An open answer read by the person's AI, with the grade it suggests (BR-3). */

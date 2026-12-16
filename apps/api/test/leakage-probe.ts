@@ -244,6 +244,10 @@ export const NO_CONTENT: Readonly<Record<string, string>> = {
   'GET /api/v1/media-worker/jobs/:id/voice-profiles': WORKER,
   'GET /api/v1/topics/:topic/study/lessons/:node':
     "a subject of the collection map, and this world has no map; a lesson's sources are held to the level in the study tests (KBC-200)",
+  'GET /api/v1/topics/:topic/study/lessons/:node/audio':
+    "a stored lesson's audio, and this world has no map, so no lesson; it reads the lesson through the same level check, and the file is served to its person only, in the study tests (KBC-208)",
+  'GET /api/v1/topics/:topic/study/lessons/:node/audio/file':
+    "a stored lesson's audio file, and this world has no map, so no lesson; served to its person only, in the study tests (KBC-208)",
   'GET /api/v1/topics/:topic/study/plan':
     "a person's plan over the path of a collection map, and this world has no map; subjects above the level are left out with the path in the study tests (KBC-206)",
   'GET /api/v1/study/course/plan':

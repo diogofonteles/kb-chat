@@ -34,9 +34,11 @@
             </button>
           </p>
         } @else {
-          <a class="title" [routerLink]="['/midia', current.id]">{{
-            currentTrack()?.title ?? current.title
-          }}</a>
+          <a
+            class="title"
+            [routerLink]="current.lesson?.link ?? ['/midia', current.id]"
+            >{{ currentTrack()?.title ?? current.title }}</a
+          >
           @if (currentTrack()) {
             <span class="subtitle">{{ current.title }}</span>
           } @else if (current.artist) {
@@ -233,7 +235,7 @@
       <a
         uiIconButton
         class="expand"
-        [routerLink]="['/midia', current.id]"
+        [routerLink]="current.lesson?.link ?? ['/midia', current.id]"
         aria-label="Abrir o player"
         i18n-aria-label="@@mini.expand"
         (click)="openHere(current.id)"

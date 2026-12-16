@@ -1,5 +1,6 @@
 import type { StudyCardsPort } from './study-cards.js';
 import type { StudyCoursePort } from './study-course.js';
+import type { StudyReceiptsPort } from './study-receipts.js';
 import type { StudyEvidencePort } from './study-evidence.js';
 import type { StudyPlanPort } from './study-plan.js';
 import type { StudyTutorPort } from './study-tutor.js';
@@ -78,6 +79,8 @@ export interface StudyStorePort {
   readonly plan: StudyPlanPort;
   /** KBC-207: the person's course grid. */
   readonly course: StudyCoursePort;
+  /** KBC-208: answers given offline, taken once by their id. */
+  readonly receipts: StudyReceiptsPort;
   goal(key: StudyKey): StudyGoal | null;
   saveGoal(
     key: StudyKey,

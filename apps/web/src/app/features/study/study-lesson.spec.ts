@@ -1,3 +1,6 @@
+import { Component, input } from '@angular/core';
+import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
+import { StudyActivities } from './study-activities.js';
 import { provideHttpClient } from '@angular/common/http';
 import type { StudyPlanKind } from '@kb-chat/contracts';
 import {
@@ -58,6 +61,8 @@ async function open(
 ) {
   const rendered = await render(StudyLesson, {
     inputs: { topic: 'bioquimica', node: 'glicolise', name: 'Glicólise', only },
+    // The audio has its own spec (KBC-208); here it would hold an open request.
+    componentImports: [UiBanner, UiButton, UiIcon, StudyActivities, NoAudio],
     providers: [
       provideZonelessChangeDetection(),
       provideHttpClient(),
@@ -82,6 +87,14 @@ async function open(
   else request.flush(answer);
   await rendered.fixture.whenStable();
   return { ...rendered, http };
+}
+
+/** Stands in for "Ouvir esta aula" (lesson-audio.spec.ts). */
+@Component({ selector: 'app-lesson-audio', template: '' })
+class NoAudio {
+  readonly topic = input('');
+  readonly node = input('');
+  readonly name = input('');
 }
 
 describe('StudyLesson (KBC-200)', () => {

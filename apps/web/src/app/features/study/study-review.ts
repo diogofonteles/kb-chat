@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
@@ -7,6 +8,7 @@ import {
   Injector,
   afterNextRender,
   computed,
+  effect,
   inject,
   input,
   linkedSignal,
@@ -19,10 +21,15 @@ import {
   studyReviewSchema,
   type StudyCardCheck,
   type StudyGrade,
+  type StudyReview as Review,
   type StudyReviewCard,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
 import { StudyReviewApi, reviewUrl } from '@core/api/study-review-api.js';
+import {
+  OfflineReviewSync,
+  isOffline,
+} from '@core/offline/offline-review-sync.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import type { Observable } from 'rxjs';
 import {
@@ -51,6 +58,8 @@ export class StudyReview {
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  protected readonly offline = inject(OfflineReviewSync);
+  private readonly window = inject(DOCUMENT).defaultView;
 
   readonly topic = input.required<string>();
   readonly opened = output<LessonOpening>();
@@ -60,9 +69,17 @@ export class StudyReview {
   protected readonly loaded = httpResource(() => reviewUrl(this.topic()), {
     parse: (body) => studyReviewSchema.parse(body),
   });
+  /** KBC-208: today's queue kept on the device, opened when there is no network. */
+  protected readonly kept = signal<Review | null>(null);
   /** The queue as it was opened: grading a card moves on, it does not reload. */
   private readonly queue = linkedSignal<readonly StudyReviewCard[]>(() =>
-    this.loaded.hasValue() ? this.loaded.value().cards : [],
+    this.loaded.hasValue()
+      ? this.loaded.value().cards
+      : (this.kept()?.cards ?? []),
+  );
+  /** Opened from the device: grades wait for the network. */
+  protected readonly fromDevice = computed(
+    () => !this.loaded.hasValue() && this.kept() !== null,
   );
   protected readonly done = signal(0);
   protected readonly card = computed(() => this.queue()[this.done()] ?? null);
@@ -89,6 +106,20 @@ export class StudyReview {
   protected readonly html = cardHtml;
   protected readonly isOpen = isOpen;
   protected readonly sourceLabel = sourceLabel;
+
+  constructor() {
+    effect(() => {
+      const topic = this.topic();
+      if (this.loaded.hasValue())
+        void this.offline.keepQueue(topic, this.loaded.value());
+      else if (isOffline(this.loaded.error()))
+        this.offline.keptQueue(topic).then(
+          (one) => this.kept.set(one),
+          // The device's storage failed: say so instead of an endless "sem rede".
+          () => this.failure.set(errorMessage('OFFLINE')),
+        );
+    });
+  }
 
   protected typed(event: Event): void {
     if (event.target instanceof HTMLTextAreaElement)
@@ -117,15 +148,39 @@ export class StudyReview {
 
   /** A grade: FSRS sets the next day, and the next card comes. */
   protected grade(card: StudyReviewCard, grade: StudyGrade): void {
-    this.run(this.api.grade(this.topic(), card.id, grade), () => {
-      this.done.update((n) => n + 1);
-      this.focusAfterRender('#review-front', '#review-title');
-      this.announcement.set(
-        this.left() > 0
-          ? $localize`:@@review.next:Próximo cartão. Faltam ${this.left()}:left:.`
-          : $localize`:@@review.finished:Revisão de hoje concluída.`,
-      );
-    });
+    if (this.fromDevice() || this.window?.navigator.onLine === false) {
+      void this.keepOffline(card, grade);
+      return;
+    }
+    this.run(
+      this.api.grade(this.topic(), card.id, grade),
+      () => {
+        // Graded with the network, it leaves the queue kept on the device too (BR-2).
+        void this.offline.answered(this.topic(), card.id);
+        this.next();
+      },
+      (err) =>
+        isOffline(err) ? (void this.keepOffline(card, grade), true) : false,
+    );
+  }
+
+  /** KBC-208 FR-2: the grade waits on the device; the next card comes all the same. */
+  private async keepOffline(
+    card: StudyReviewCard,
+    grade: StudyGrade,
+  ): Promise<void> {
+    if (await this.offline.keep(this.topic(), card.id, grade)) this.next();
+    else this.failure.set(errorMessage('OFFLINE'));
+  }
+
+  private next(): void {
+    this.done.update((n) => n + 1);
+    this.focusAfterRender('#review-front', '#review-title');
+    this.announcement.set(
+      this.left() > 0
+        ? $localize`:@@review.next:Próximo cartão. Faltam ${this.left()}:left:.`
+        : $localize`:@@review.finished:Revisão de hoje concluída.`,
+    );
   }
 
   protected openSource(card: StudyReviewCard): void {
@@ -144,7 +199,12 @@ export class StudyReview {
     );
   }
 
-  private run<T>(call: Observable<T>, done: (value: T) => void): void {
+  /** `handled`: a failure the caller took care of (true), so no message is shown. */
+  private run<T>(
+    call: Observable<T>,
+    done: (value: T) => void,
+    handled: (err: unknown) => boolean = () => false,
+  ): void {
     this.busy.set(true);
     this.failure.set('');
     call.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -154,7 +214,7 @@ export class StudyReview {
       },
       error: (err: unknown) => {
         this.busy.set(false);
-        this.failure.set(errorMessage(toUiErrorCode(err)));
+        if (!handled(err)) this.failure.set(errorMessage(toUiErrorCode(err)));
       },
     });
   }

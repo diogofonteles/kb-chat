@@ -109,7 +109,11 @@ import {
   StudyMap,
   StudyService,
   studyRoutes,
+  StudyAudio,
+  type AudioWiring,
 } from './modules/study/index.js';
+import { voiceFor } from './adapters/tts-adapters.js';
+import type { TtsPort } from './ports/tts.js';
 import type { VaultReaderPort } from './ports/vault-reader.js';
 import {
   registerDocumentUploads,
@@ -278,6 +282,8 @@ export interface AppDeps {
    * turn takes the runner of the provider in Settings (ai.registry, KBC-007 FR-5).
    */
   readonly llm?: AgentLlmPort;
+  /** A fixed voice for the lessons' audio (tests: a fake that counts its calls, KBC-208). */
+  readonly tts?: TtsPort;
   readonly ledger?: SpendLedgerPort;
   /** Local usage log (KBC-006); in memory when not given. */
   readonly usage?: UsageLogPort;
@@ -484,8 +490,53 @@ async function registerStudy(
       runner: (principal) => runner(principal, 'fast'),
       ratePerMinute: deps.config.RESEARCH_RATE_LIMIT,
       course: courseWiring(deps),
+      audio: audioWiring(deps),
     }),
   );
+}
+
+/**
+ * KBC-208 D3: the voice of the AI the person uses now: OpenAI and Gemini with their own key
+ * (Gemini free on the free tier); the fake under the stub; none for subscriptions, OpenRouter
+ * and the app's AI. Its spend goes into the same daily cap (ADR 0016).
+ */
+function audioWiring(deps: FullDeps): AudioWiring {
+  return {
+    audio: new StudyAudio(join(deps.config.KB_CHAT_STATE_DIR, 'study-audio')),
+    speakerOf: (principal) => ({
+      tts: voiceOf(deps, principal),
+      guard: async (usd) => {
+        if (usd <= 0) return;
+        const spent = await deps.ledger.spentToday(principal);
+        if (spent + usd > deps.ai.registry.dailyCapUsd(principal))
+          throw new AppError('DAILY_CAP_REACHED', 'Daily AI spend cap reached');
+      },
+      record: async (usd, model) => {
+        if (usd > 0)
+          await deps.ledger.append({
+            ts: new Date().toISOString(),
+            principal,
+            model,
+            inputTokens: 0,
+            outputTokens: 0,
+            usd,
+            interrupted: false,
+          });
+      },
+    }),
+  };
+}
+
+function voiceOf(deps: FullDeps, principal: string): TtsPort | null {
+  if (deps.tts) return deps.tts;
+  const { registry } = deps.ai;
+  const active = registry.active(principal);
+  const choice = active === 'app' ? null : registry.choice(principal);
+  return voiceFor({
+    active,
+    key: choice?.key ?? null,
+    geminiPaid: choice?.plan?.gemini === 'paid',
+  });
 }
 
 /** KBC-207: the course grid reads a PDF with the person's AI, in their spend; every collection. */

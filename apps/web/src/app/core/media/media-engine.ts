@@ -38,7 +38,16 @@ export interface PlayableSource {
   readonly fileVersion?: number;
   /** The parts this person may not hear, skipped by the player (KBC-106 FR-5). */
   readonly hidden?: readonly HiddenSpan[];
+  /**
+   * A study lesson read aloud (KBC-208): it is no item of the library, so the library's
+   * bookmarks, silences and saved positions leave it alone; its title opens `link`.
+   */
+  readonly lesson?: { readonly link: readonly string[] };
 }
+
+/** The library's id of what plays, or null for a lesson's audio (KBC-208). */
+export const libraryIdOf = (source: PlayableSource | null): string | null =>
+  source && !source.lesson ? source.id : null;
 
 /**
  * The media element the engine drives. In the app it is one hidden `<audio>` in the page

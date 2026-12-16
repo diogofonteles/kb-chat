@@ -27,6 +27,11 @@ import {
   type CourseWiring,
 } from './course-routes.js';
 import { registerProgress } from './progress-routes.js';
+import {
+  LESSON_AUDIO,
+  registerAudio,
+  type AudioWiring,
+} from './audio-routes.js';
 import { registerTutor } from './tutor-routes.js';
 import {
   abortOnDisconnect,
@@ -48,6 +53,8 @@ export interface StudyRouteOptions {
   readonly ratePerMinute: number;
   /** The course grid's AI and collections (KBC-207). */
   readonly course: CourseWiring;
+  /** A lesson read aloud with the person's voice (KBC-208). */
+  readonly audio: AudioWiring;
 }
 
 /** A master hides study mode from a collection (D2). */
@@ -68,6 +75,7 @@ export const STUDY_AI_ROUTES = [
   '/api/v1/topics/:topic/study/interleaved',
   '/api/v1/topics/:topic/study/interleaved/answers',
   '/api/v1/topics/:topic/study/cards/:id/check',
+  LESSON_AUDIO,
   '/api/v1/topics/:topic/study/tutor/:node',
   '/api/v1/topics/:topic/study/tutor/:node/know',
   '/api/v1/topics/:topic/study/diagnostic',
@@ -105,6 +113,7 @@ export const studyRoutes =
     registerProgress(typed, wiring);
     registerPlan(typed, wiring);
     registerCourse(typed, wiring, options.course);
+    registerAudio(typed, wiring, options.audio);
     await Promise.resolve();
   };
 

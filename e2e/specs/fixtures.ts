@@ -121,6 +121,8 @@ export interface PageOptions {
   readonly viewport: { width: number; height: number } | null;
   /** Runs in every page of the context before the app (registered before any page). */
   readonly initScript?: () => void;
+  /** The app's service worker (KBC-208) stays off unless a spec is about it. */
+  readonly serviceWorkers?: 'allow' | 'block';
 }
 
 /** `pageAs`, with a script that runs before the app in every page of the context. */
@@ -132,6 +134,7 @@ export async function pageWith(
   const context = await browser.newContext({
     baseURL: WEB_ORIGIN,
     viewport: options.viewport ?? undefined,
+    serviceWorkers: options.serviceWorkers ?? 'block',
   });
   if (options.initScript) await context.addInitScript(options.initScript);
   const page = await context.newPage();

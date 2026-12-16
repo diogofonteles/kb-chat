@@ -3,7 +3,8 @@ import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import type {
   StudyReview as Review,
@@ -12,6 +13,7 @@ import type {
 import { fireEvent, render, screen } from '@testing-library/angular';
 import { of, throwError } from 'rxjs';
 import { StudyReviewApi } from '@core/api/study-review-api.js';
+import { OfflineReviewSync } from '@core/offline/offline-review-sync.js';
 import { StudyReview } from './study-review.js';
 
 const URL = '/api/v1/topics/bioquimica/study/review';
@@ -36,8 +38,9 @@ const card = (over: Partial<StudyReviewCard> = {}): StudyReviewCard => ({
 });
 
 async function open(
-  answer: Review | 500,
+  answer: Review | 500 | 0,
   api: Partial<Record<keyof StudyReviewApi, unknown>> = {},
+  offline?: Partial<Record<keyof OfflineReviewSync, unknown>>,
 ) {
   const rendered = await render(StudyReview, {
     inputs: { topic: 'bioquimica' },
@@ -46,6 +49,7 @@ async function open(
       provideHttpClient(),
       provideHttpClientTesting(),
       { provide: StudyReviewApi, useValue: api },
+      ...(offline ? [{ provide: OfflineReviewSync, useValue: offline }] : []),
     ],
   });
   const http = TestBed.inject(HttpTestingController);
@@ -53,6 +57,8 @@ async function open(
   const request = http.expectOne(URL);
   if (answer === 500)
     request.flush('', { status: 500, statusText: 'Server Error' });
+  else if (answer === 0)
+    request.error(new ProgressEvent('error'), { status: 0 });
   else request.flush(answer);
   await rendered.fixture.whenStable();
   return rendered;
@@ -146,5 +152,70 @@ describe('StudyReview (KBC-203)', () => {
   it('a failed load offers to retry', async () => {
     await open(500);
     expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeTruthy();
+  });
+
+  it('KBC-208 FR-2: with no network the queue kept on the device opens and a grade waits', async () => {
+    const waiting = signal(0);
+    const offline = {
+      waiting,
+      notice: signal(''),
+      keepQueue: vi.fn(async () => undefined),
+      keptQueue: vi.fn(async () => ({
+        cards: [card(), card({ id: 2, front: 'Outra?' })],
+        minutes: 1,
+        examDate: null,
+      })),
+      keep: vi.fn(async () => {
+        waiting.update((n) => n + 1);
+        return true;
+      }),
+    };
+    const grade = vi.fn();
+    const { fixture } = await open(0, { grade }, offline);
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    expect(
+      screen.getByText(/Sem rede: revisando a fila guardada/u),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar resposta' }));
+    await fixture.whenStable();
+    fireEvent.click(screen.getByRole('button', { name: 'Bom' }));
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    expect(grade).not.toHaveBeenCalled();
+    expect(offline.keep).toHaveBeenCalledWith('bioquimica', 1, 'good');
+    expect(screen.getByText('Outra?')).toBeTruthy();
+    expect(screen.getByText('1 resposta esperando a rede')).toBeTruthy();
+  });
+
+  it('KBC-208: a grade that loses the network on the way waits on the device', async () => {
+    const offline = {
+      waiting: signal(0),
+      notice: signal(''),
+      keepQueue: vi.fn(async () => undefined),
+      keptQueue: vi.fn(),
+      keep: vi.fn(async () => true),
+    };
+    const grade = vi.fn(() =>
+      throwError(() => new HttpErrorResponse({ status: 0 })),
+    );
+    const { fixture } = await open(
+      {
+        cards: [card(), card({ id: 2, front: 'Outra?' })],
+        minutes: 1,
+        examDate: null,
+      },
+      { grade },
+      offline,
+    );
+    expect(offline.keepQueue).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar resposta' }));
+    await fixture.whenStable();
+    fireEvent.click(screen.getByRole('button', { name: 'Bom' }));
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    expect(offline.keep).toHaveBeenCalledWith('bioquimica', 1, 'good');
+    expect(screen.getByText('Outra?')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

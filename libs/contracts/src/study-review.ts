@@ -100,3 +100,45 @@ export const studyReviewSummarySchema = z.object({
   total: z.number().int().nonnegative(),
 });
 export type StudyReviewSummary = z.infer<typeof studyReviewSummarySchema>;
+
+/** KBC-208 D2: at most this many answers given offline are sent in one request. */
+export const STUDY_SYNC_MAX = 200;
+
+/** A grade given with no network: its id is made on the device, `at` is when it was given. */
+export const studyOfflineAnswerSchema = z.object({
+  id: z.uuid(),
+  card: z.number().int().positive(),
+  grade: studyGradeSchema,
+  at: z.iso.datetime({ offset: true }),
+});
+export type StudyOfflineAnswer = z.infer<typeof studyOfflineAnswerSchema>;
+
+export const studySyncRequestSchema = z.object({
+  /** Whose answers (their e-mail, lower case): a session of anyone else is refused (AC-9). */
+  person: z.string().trim().toLowerCase().min(3).max(320),
+  answers: z.array(studyOfflineAnswerSchema).min(1).max(STUDY_SYNC_MAX),
+});
+
+/**
+ * Why an answer was not applied: its card was deleted meanwhile (AC-5), or it is still there
+ * but out of the person's level today (it may be answered again when it comes back).
+ */
+export const STUDY_SYNC_SKIPS = ['card_removed', 'card_hidden'] as const;
+export type StudySyncSkip = (typeof STUDY_SYNC_SKIPS)[number];
+
+/**
+ * What the server did with the answers (BR-2): applied in the order given, an id it has
+ * already seen counted as `already` and never graded again (AC-4).
+ */
+export const studySyncSchema = z.object({
+  applied: z.number().int().nonnegative(),
+  already: z.number().int().nonnegative(),
+  skipped: z.array(
+    z.object({
+      id: z.string(),
+      card: z.number().int().positive(),
+      reason: z.enum(STUDY_SYNC_SKIPS),
+    }),
+  ),
+});
+export type StudySync = z.infer<typeof studySyncSchema>;

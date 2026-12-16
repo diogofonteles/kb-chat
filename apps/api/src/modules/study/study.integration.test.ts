@@ -1,4 +1,8 @@
-import { createTestAuth, signInAs } from '../../../test/auth-factories.js';
+import {
+  TEST_OWNER_EMAIL,
+  createTestAuth,
+  signInAs,
+} from '../../../test/auth-factories.js';
 import {
   researchEventSchema,
   studyLessonSchema,
@@ -7,6 +11,8 @@ import {
 } from '@kb-chat/contracts';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { TtsPort } from '../../ports/tts.js';
+import { FakeTts } from '../../adapters/tts-adapters.js';
 import { FIXTURE_VAULT } from '../../../test/fixture-paths.js';
 import type { Feature } from '@kb-chat/contracts';
 import { buildApp } from '../../app.js';
@@ -27,7 +33,7 @@ afterEach(async () => {
   app = undefined;
 });
 
-async function start() {
+async function start(options: { tts?: TtsPort } = {}) {
   const config = loadConfig({
     KB_VAULT: FIXTURE_VAULT,
     KB_CHAT_SEARCH: 'fixture',
@@ -41,14 +47,16 @@ async function start() {
   });
   const llm = new StubLlmAdapter();
   const auth = createTestAuth();
+  const ledger = new MemorySpendLedger();
   app = await buildApp({
     config,
     vault,
     index,
     llm,
     auth,
-    ledger: new MemorySpendLedger(),
+    ledger,
     logger: createLogger('silent'),
+    ...options,
   });
   Object.assign(HOST, (await signInAs(auth)).headers);
   /** Bia, a member with the collections and features given. */
@@ -61,7 +69,7 @@ async function start() {
     );
     return { host: 'localhost', ...headers };
   };
-  return { app, llm, member };
+  return { app, llm, member, ledger, auth };
 }
 
 const as = (
@@ -340,6 +348,265 @@ describe('review routes (KBC-203)', () => {
       headers,
       ...(payload && { payload }),
     });
+
+  it('KBC-208 AC-3: the cost first, the audio made once and played with ranges; again, no new call or cost', async () => {
+    const tts = new FakeTts();
+    const { app, ledger } = await start({ tts });
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    const audio = '/lessons/lei-do-ritmo/audio';
+    const before = await inject(app, HOST, ['GET', audio]);
+    expect(before.json()).toMatchObject({
+      ready: false,
+      voice: 'fake',
+      url: null,
+    });
+    expect(before.json().estimateUsd).toBeGreaterThan(0);
+    const made = await inject(app, HOST, ['POST', audio]);
+    expect(made.statusCode).toBe(200);
+    expect(made.json()).toMatchObject({ ready: true });
+    const voice = () =>
+      ledger.entries.filter((entry) => entry.model === 'fake-tts');
+    expect(voice()).toHaveLength(1);
+    expect(voice()[0]?.usd).toBeCloseTo(before.json().estimateUsd);
+    const file = await app.inject({
+      method: 'GET',
+      url: made.json().url,
+      headers: { ...HOST, range: 'bytes=0-43' },
+    });
+    expect(file.statusCode).toBe(206);
+    expect(file.headers['content-type']).toBe('audio/wav');
+    expect(file.rawPayload.subarray(0, 4).toString()).toBe('RIFF');
+    await inject(app, HOST, ['POST', audio]);
+    expect(tts.calls).toBe(1);
+    expect(voice()).toHaveLength(1);
+    // Another person never reaches it.
+    const other = await app.inject({ method: 'GET', url: made.json().url });
+    expect(other.statusCode).toBe(401);
+  });
+
+  it("KBC-208 AC-8: today's cap reached, the audio is not made, the voice is not called and nothing is charged", async () => {
+    const tts = new FakeTts();
+    const { app, ledger } = await start({ tts });
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    const principal = ledger.entries[0]?.principal ?? '';
+    await ledger.append({
+      ts: new Date().toISOString(),
+      principal,
+      model: 'earlier',
+      inputTokens: 0,
+      outputTokens: 0,
+      usd: 1_000,
+      interrupted: false,
+    });
+    const before = ledger.entries.length;
+    const made = await inject(app, HOST, [
+      'POST',
+      '/lessons/lei-do-ritmo/audio',
+    ]);
+    expect(made.json()).toMatchObject({ error: { code: 'DAILY_CAP_REACHED' } });
+    expect(tts.calls).toBe(0);
+    expect(ledger.entries).toHaveLength(before);
+  });
+
+  it('KBC-208 AC-7: with an AI that has no voice the audio explains it and charges nothing', async () => {
+    const { app, ledger } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    const before = ledger.entries.length;
+    const state = await inject(app, HOST, [
+      'GET',
+      '/lessons/lei-do-ritmo/audio',
+    ]);
+    expect(state.json()).toMatchObject({ voice: null, estimateUsd: null });
+    const made = await inject(app, HOST, [
+      'POST',
+      '/lessons/lei-do-ritmo/audio',
+    ]);
+    expect(made.statusCode).toBe(409);
+    expect(made.json()).toMatchObject({ error: { code: 'STUDY_NO_VOICE' } });
+    expect(ledger.entries).toHaveLength(before);
+  });
+
+  it('KBC-208 AC-2, AC-4, AC-5: answers given offline apply in order, a resent id once, a deleted card skipped', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/close',
+      { summary: 'Tudo flui e reflui.' },
+    ]);
+    const cards = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
+      id: number;
+      reps: number;
+    }[];
+    expect(cards.length).toBeGreaterThanOrEqual(3);
+    const [first, second, gone] = cards as unknown as [
+      { id: number },
+      { id: number },
+      { id: number },
+    ];
+    await inject(app, HOST, ['DELETE', `/cards/${gone.id}`]);
+    const minute = (n: number) =>
+      new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    const answers = [
+      // Sent out of order: the server applies them by when they were given.
+      { id: crypto.randomUUID(), card: first.id, grade: 'good', at: minute(2) },
+      {
+        id: crypto.randomUUID(),
+        card: first.id,
+        grade: 'again',
+        at: minute(1),
+      },
+      {
+        id: crypto.randomUUID(),
+        card: second.id,
+        grade: 'easy',
+        at: minute(3),
+      },
+      { id: crypto.randomUUID(), card: gone.id, grade: 'good', at: minute(4) },
+    ];
+    const sent = await inject(app, HOST, [
+      'POST',
+      '/reviews/sync',
+      { person: TEST_OWNER_EMAIL, answers },
+    ]);
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json()).toEqual({
+      applied: 3,
+      already: 0,
+      skipped: [{ id: answers[3]?.id, card: gone.id, reason: 'card_removed' }],
+    });
+    const after = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
+      id: number;
+      reps: number;
+    }[];
+    const reps = (id: number) => after.find((one) => one.id === id)?.reps;
+    expect([reps(first.id), reps(second.id)]).toEqual([2, 1]);
+    // The network fell mid-way: the same answers again change nothing.
+    const again = await inject(app, HOST, [
+      'POST',
+      '/reviews/sync',
+      { person: TEST_OWNER_EMAIL, answers },
+    ]);
+    expect(again.json()).toEqual({ applied: 0, already: 4, skipped: [] });
+    const still = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
+      id: number;
+      reps: number;
+    }[];
+    expect(still.find((one) => one.id === first.id)?.reps).toBe(2);
+  });
+
+  it('KBC-208 AC-9: answers sent while acting as someone are refused, whichever view the tab names', async () => {
+    const { app, member, auth } = await start();
+    await member(['hermetismo'], ['search', 'research']);
+    const bia = (await auth.people.list()).find(
+      (one) => one.email === 'bia@example.com',
+    );
+    const started = await app.inject({
+      method: 'POST',
+      url: `/api/v1/people/${bia?.id ?? ''}/act-as`,
+      headers: HOST,
+      payload: { reason: 'ajudar na revisão' },
+    });
+    expect(started.statusCode).toBeLessThan(300);
+    const answers = [
+      {
+        id: crypto.randomUUID(),
+        card: 1,
+        grade: 'good',
+        at: new Date().toISOString(),
+      },
+    ];
+    const sent = (view: string, person: string) =>
+      app.inject({
+        method: 'POST',
+        url: `${STUDY}/reviews/sync`,
+        headers: { ...HOST, 'x-kb-chat-view': view },
+        payload: { person, answers },
+      });
+    // The installed app's tab still names its own view: refused before the route.
+    const stale = await sent('self', TEST_OWNER_EMAIL);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe('VIEW_CHANGED');
+    // A tab that knows it shows Bia: neither the owner's answers nor "Bia's" are applied.
+    for (const person of [TEST_OWNER_EMAIL, 'bia@example.com']) {
+      const acting = await sent(bia?.id ?? '', person);
+      expect(acting.statusCode).toBe(409);
+      expect(acting.json().error.code).toBe('STUDY_SYNC_OTHER_PERSON');
+    }
+    // R3-01: Bia without "research", or without the collection, changes nothing for that tab.
+    for (const access of [
+      { topics: ['hermetismo'], features: [] },
+      { topics: [], features: ['search', 'research'] },
+    ] as const) {
+      await auth.people.update(
+        bia?.id ?? '',
+        { topics: [...access.topics], features: [...access.features] },
+        'owner@example.com',
+      );
+      const refused = await sent('self', TEST_OWNER_EMAIL);
+      expect(refused.json().error.code).toBe('VIEW_CHANGED');
+    }
+  });
+
+  it("KBC-208: a sync of another person's card or a bad body is refused", async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/close',
+      { summary: 'Tudo flui e reflui.' },
+    ]);
+    const mine = (await inject(app, HOST, ['GET', '/cards'])).json().cards;
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    // AC-9: the owner's answers sent under Bia's session are refused, and kept.
+    const offline = {
+      id: crypto.randomUUID(),
+      card: mine[0].id,
+      grade: 'good',
+      at: new Date().toISOString(),
+    };
+    const crossed = await inject(app, bia, [
+      'POST',
+      '/reviews/sync',
+      { person: TEST_OWNER_EMAIL, answers: [offline] },
+    ]);
+    expect(crossed.statusCode).toBe(409);
+    expect(crossed.json()).toMatchObject({
+      error: { code: 'STUDY_SYNC_OTHER_PERSON' },
+    });
+    const theirs = await inject(app, bia, [
+      'POST',
+      '/reviews/sync',
+      {
+        person: 'bia@example.com',
+        answers: [
+          {
+            id: crypto.randomUUID(),
+            card: mine[0].id,
+            grade: 'good',
+            at: new Date().toISOString(),
+          },
+        ],
+      },
+    ]);
+    expect(theirs.json()).toMatchObject({
+      applied: 0,
+      skipped: [{ reason: 'card_removed' }],
+    });
+    const bad = await inject(app, HOST, [
+      'POST',
+      '/reviews/sync',
+      {
+        person: TEST_OWNER_EMAIL,
+        answers: [{ id: 'x', card: 1, grade: 'good', at: 'now' }],
+      },
+    ]);
+    expect(bad.statusCode).toBe(400);
+  });
 
   it('a closed lesson gives cards; another person never reaches them by id', async () => {
     const { app, member } = await start();

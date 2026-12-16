@@ -647,7 +647,7 @@ export class Sidebar {
   }
 
   protected signOut(): void {
-    this.signOutAction.run();
+    void this.signOutAction.run();
   }
 
   private readFolded(): ReadonlySet<string> {
