@@ -1,4 +1,12 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -143,7 +151,9 @@ describe('Hot swap of the search index (KBC-100 FR-5, AC-13, NFR-2)', () => {
       .toBeGreaterThan(0);
     expect(reloads).toBe(0);
     await rm(trigger, { recursive: true });
-    await writeFile(trigger, 'index-20261107150000.sqlite\n');
+    // Written beside and renamed, as install-index.sh does: a poll never sees it half written.
+    await writeFile(`${trigger}.next`, 'index-20261107150000.sqlite\n');
+    await rename(`${trigger}.next`, trigger);
 
     await expect
       .poll(() => readFile(`${trigger}.ack`, 'utf8').catch(() => ''), {
