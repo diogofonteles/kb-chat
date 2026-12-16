@@ -3,6 +3,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -46,6 +49,8 @@ import type { LessonOpening } from './study-lesson-opening.js';
 export class StudyReview {
   private readonly api = inject(StudyReviewApi);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly topic = input.required<string>();
   readonly opened = output<LessonOpening>();
@@ -96,20 +101,24 @@ export class StudyReview {
     this.run(this.api.check(this.topic(), card.id, answer), (check) => {
       this.check.set(check);
       this.revealed.set(true);
+      this.focusAfterRender('#review-back');
       this.announcement.set(
         $localize`:@@review.checked:Correção pronta: sugestão ${GRADE_LABELS[check.suggested]}:grade:.`,
       );
     });
   }
 
+  /** The answer, with focus on it: the button pressed is gone (WCAG 2.4.3). */
   protected reveal(): void {
     this.revealed.set(true);
+    this.focusAfterRender('#review-back');
   }
 
   /** A grade: FSRS sets the next day, and the next card comes. */
   protected grade(card: StudyReviewCard, grade: StudyGrade): void {
     this.run(this.api.grade(this.topic(), card.id, grade), () => {
       this.done.update((n) => n + 1);
+      this.focusAfterRender('#review-front', '#review-title');
       this.announcement.set(
         this.left() > 0
           ? $localize`:@@review.next:Próximo cartão. Faltam ${this.left()}:left:.`
@@ -120,6 +129,18 @@ export class StudyReview {
 
   protected openSource(card: StudyReviewCard): void {
     if (card.source) this.opened.emit(card.source);
+  }
+
+  /** Focus on the first of `selectors` shown, once it renders. */
+  private focusAfterRender(...selectors: string[]): void {
+    afterNextRender(
+      () =>
+        selectors
+          .map((one) => this.host.nativeElement.querySelector<HTMLElement>(one))
+          .find((one) => one !== null)
+          ?.focus(),
+      { injector: this.injector },
+    );
   }
 
   private run<T>(call: Observable<T>, done: (value: T) => void): void {

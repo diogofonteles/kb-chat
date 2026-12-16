@@ -54,15 +54,17 @@ export function nextSchedule(
 }
 
 /**
- * BR-6: the last moment a card may be due with an exam ahead: noon (UTC) of the day before it,
- * or now when that has passed; null with no exam, or one already gone.
+ * BR-6: the last moment a card may be due with an exam ahead: noon (UTC) of the day before
+ * it. Once that has passed, the start of the exam's day: the card was just reviewed before
+ * the exam, and must not stay due (it would come back in a loop). Null with no exam, or one
+ * already begun.
  */
 export function examLimit(examDate: string | null, now: Date): string | null {
   if (!examDate) return null;
   const exam = Date.parse(`${examDate}T00:00:00.000Z`);
   if (Number.isNaN(exam) || exam <= now.getTime()) return null;
-  const limit = exam - 12 * 3600 * 1000;
-  return new Date(Math.max(limit, now.getTime())).toISOString();
+  const eve = exam - 12 * 3600 * 1000;
+  return new Date(eve > now.getTime() ? eve : exam).toISOString();
 }
 
 /** BR-3: the grade the tutor's correction suggests; the person may change it. */
@@ -96,6 +98,7 @@ const CARD_KINDS: Partial<Record<StudyActivityKind, StudyReviewKind>> = {
 export function cardsFromLesson(lesson: {
   readonly node: string;
   readonly name: string;
+  readonly createdAt: string;
   readonly activities: readonly KeptActivity[];
   readonly sources: readonly AnswerSource[];
 }): NewCard[] {
@@ -110,7 +113,8 @@ export function cardsFromLesson(lesson: {
       subject: lesson.name,
       kind,
       origin: 'lesson' as const,
-      originKey: `lesson:${lesson.node}:${activity.id}`,
+      // A lesson written again (its sources changed level) gives its own cards.
+      originKey: `lesson:${lesson.node}:${lesson.createdAt}:${activity.id}`,
       front:
         kind === 'explain'
           ? `Explique com suas palavras: ${firstLine(activity.body)}`
@@ -118,6 +122,7 @@ export function cardsFromLesson(lesson: {
       back: activity.key || activity.body,
       source:
         sourceOf(`${activity.key}\n${activity.body}`, lesson.sources) ?? null,
+      docs: lesson.sources.map((one) => one.id),
     }));
 }
 
@@ -125,6 +130,11 @@ export function cardsFromLesson(lesson: {
 export function cardFromError(error: {
   readonly node: string;
   readonly subject: string;
+  /** When the lesson was written, and the sources its key draws on. */
+  readonly lesson: {
+    readonly createdAt: string;
+    readonly sources: readonly AnswerSource[];
+  };
   readonly activity: KeptActivity;
   readonly comment: string;
   readonly sources: readonly AnswerSource[];
@@ -135,11 +145,16 @@ export function cardFromError(error: {
     subject: error.subject,
     kind: 'open',
     origin: 'error',
-    originKey: `error:${error.node}:${error.activity.id}`,
+    originKey: `error:${error.node}:${error.lesson.createdAt}:${error.activity.id}`,
     front: error.activity.body,
     back,
     source:
       sourceOf(back, error.sources) ?? sourceOf('', error.sources) ?? null,
+    docs: [
+      ...new Set(
+        [...error.lesson.sources, ...error.sources].map((one) => one.id),
+      ),
+    ],
   };
 }
 

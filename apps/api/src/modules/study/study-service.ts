@@ -97,6 +97,10 @@ export class StudyService {
       store: deps.store,
       now: deps.now,
       visible: (topic, doc, view) => this.visible(topic, doc, view),
+      subjects: async (topic, view) => {
+        const subjects = await this.visibleSubjects(topic, view);
+        return subjects && new Set(subjects.map((one) => one.node));
+      },
     });
     this.practice = new StudyPractice({
       corrected: (key, node, correction) =>
@@ -158,7 +162,7 @@ export class StudyService {
     return {
       hidden: this.deps.store.hidden(key.topic),
       interleaved: await this.practice.interleaved(key, view),
-      review: this.reviews.summary(key, view),
+      review: await this.reviews.summary(key, view),
     };
   }
 

@@ -33,9 +33,17 @@ import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
 export interface ReviewHost {
   readonly store: StudyStorePort;
   readonly now: () => string;
-  /** A document the person may read today (a card citing another stays out of the queue). */
+  /** A document the person may read today. */
   readonly visible: (topic: string, doc: string, view: LevelView) => boolean;
+  /** The map's subjects the person sees today (null: the collection has no map). */
+  readonly subjects: (
+    topic: string,
+    view: LevelView,
+  ) => Promise<ReadonlySet<string> | null>;
 }
+
+/** Whether the person may see a card today: its subject and every document it draws on. */
+type Seen = (card: StoredCard) => boolean;
 
 /** Spaced review (KBC-203): the cards, today's queue, grades and the tutor's reading. */
 export class StudyReviews {
@@ -64,23 +72,25 @@ export class StudyReviews {
         activity,
         comment: error.correction.comment,
         sources: error.correction.sources,
+        lesson,
       }),
     ]);
   }
 
   /** The block on the study page: how many are due and about how long (FR-2). */
-  summary(key: StudyKey, view: LevelView): StudyReviewSummary {
-    const due = this.dueCards(key, view);
+  async summary(key: StudyKey, view: LevelView): Promise<StudyReviewSummary> {
+    const seen = await this.seen(key.topic, view);
+    const due = this.dueCards(key, seen);
     return {
       due: due.length,
       minutes: minutesOf(due.map((card) => card.kind)),
-      total: this.host.store.cards.count(key),
+      total: this.host.store.cards.all(key).filter(seen).length,
     };
   }
 
   /** Today's queue (FR-2, BR-5): due, oldest first; what is left today comes first tomorrow. */
-  queue(key: StudyKey, view: LevelView): StudyReview {
-    const due = this.dueCards(key, view);
+  async queue(key: StudyKey, view: LevelView): Promise<StudyReview> {
+    const due = this.dueCards(key, await this.seen(key.topic, view));
     return {
       cards: due.map(shown),
       minutes: minutesOf(due.map((card) => card.kind)),
@@ -88,8 +98,10 @@ export class StudyReviews {
     };
   }
 
-  all(key: StudyKey): StudyReviewCard[] {
-    return this.host.store.cards.all(key).map(shown);
+  /** FR-3: the cards the person sees today. */
+  async all(key: StudyKey, view: LevelView): Promise<StudyReviewCard[]> {
+    const seen = await this.seen(key.topic, view);
+    return this.host.store.cards.all(key).filter(seen).map(shown);
   }
 
   /** FR-3: a card of the person's own, due now. */
@@ -105,6 +117,7 @@ export class StudyReviews {
         front: input.front,
         back: input.back,
         source: null,
+        docs: [],
       },
     ]);
     if (!card) throw new AppError('INTERNAL', 'The card was not kept');
@@ -112,24 +125,36 @@ export class StudyReviews {
   }
 
   /** FR-3: edit, suspend or take back a card. */
-  patch(key: StudyKey, id: number, patch: StudyCardPatch): StudyReviewCard {
-    return shown(this.changed(key, id, patch));
+  async patch(
+    key: StudyKey,
+    target: { readonly id: number; readonly view: LevelView },
+    patch: StudyCardPatch,
+  ): Promise<StudyReviewCard> {
+    await this.cardOf(key, target);
+    return shown(this.changed(key, target.id, patch));
   }
 
   /** FR-3, AC-5: gone for good. */
-  remove(key: StudyKey, id: number): void {
-    if (!this.host.store.cards.remove(key, id))
-      throw new AppError('NOT_FOUND', 'No such card');
+  async remove(
+    key: StudyKey,
+    target: { readonly id: number; readonly view: LevelView },
+  ): Promise<void> {
+    await this.cardOf(key, target);
+    this.host.store.cards.remove(key, target.id);
   }
 
   /** BR-3: FSRS's next date for the grade given; no AI. */
-  grade(key: StudyKey, id: number, grade: StudyGrade): StudyReviewCard {
-    const card = this.cardOf(key, id);
+  async grade(
+    key: StudyKey,
+    target: { readonly id: number; readonly view: LevelView },
+    grade: StudyGrade,
+  ): Promise<StudyReviewCard> {
+    const card = await this.cardOf(key, target);
     const schedule = nextSchedule(card.schedule, grade, {
       now: new Date(this.host.now()),
       examDate: this.examDate(key),
     });
-    return shown(this.changed(key, id, { schedule }));
+    return shown(this.changed(key, target.id, { schedule }));
   }
 
   /** BR-3: an open answer read by the tutor (the person's AI), with the grade it suggests. */
@@ -138,9 +163,7 @@ export class StudyReviews {
     target: { readonly id: number; readonly answer: string },
     turn: StudyTurn,
   ): Promise<StudyCardCheck> {
-    const card = this.cardOf(key, target.id);
-    if (card.source && !this.host.visible(key.topic, card.source.id, turn.view))
-      throw new AppError('NOT_FOUND', 'No such card');
+    const card = await this.cardOf(key, { id: target.id, view: turn.view });
     const question = correctionQuestion({
       name: card.subject || card.front.slice(0, 80),
       activity: card.front,
@@ -172,13 +195,19 @@ export class StudyReviews {
     );
   }
 
-  private dueCards(key: StudyKey, view: LevelView): StoredCard[] {
-    return this.host.store.cards
-      .due(key, this.host.now())
-      .filter(
-        (card) =>
-          !card.source || this.host.visible(key.topic, card.source.id, view),
-      );
+  private dueCards(key: StudyKey, seen: Seen): StoredCard[] {
+    return this.host.store.cards.due(key, this.host.now()).filter(seen);
+  }
+
+  /**
+   * BR-4 with KBC-202 BR-6: a card is shown only while its subject is on the person's map
+   * and every document it draws on is at their level; otherwise it is as if it did not exist.
+   */
+  private async seen(topic: string, view: LevelView): Promise<Seen> {
+    const subjects = await this.host.subjects(topic, view);
+    return (card) =>
+      (card.node === null || subjects === null || subjects.has(card.node)) &&
+      card.docs.every((doc) => this.host.visible(topic, doc, view));
   }
 
   private changed(
@@ -191,9 +220,13 @@ export class StudyReviews {
     return card;
   }
 
-  private cardOf(key: StudyKey, id: number): StoredCard {
-    const card = this.host.store.cards.card(key, id);
-    if (!card) throw new AppError('NOT_FOUND', 'No such card');
+  private async cardOf(
+    key: StudyKey,
+    target: { readonly id: number; readonly view: LevelView },
+  ): Promise<StoredCard> {
+    const card = this.host.store.cards.card(key, target.id);
+    if (!card || !(await this.seen(key.topic, target.view))(card))
+      throw new AppError('NOT_FOUND', 'No such card');
     return card;
   }
 

@@ -31,7 +31,7 @@ const cardParams = topicParams.extend({
   id: z.coerce.number().int().positive(),
 });
 
-function registerQueue(typed: Typed, { service }: Wiring): void {
+function registerQueue(typed: Typed, wiring: Wiring): void {
   typed.get(
     '/api/v1/topics/:topic/study/review',
     {
@@ -40,7 +40,8 @@ function registerQueue(typed: Typed, { service }: Wiring): void {
     },
     (request) => {
       const { topic } = request.params;
-      return service.reviews.queue(
+      wiring.refuseWhenHidden(request, topic);
+      return wiring.service.reviews.queue(
         keyOf(request, topic),
         levelViewOf(request, topic),
       );
@@ -56,9 +57,16 @@ function registerCards(typed: Typed, wiring: Wiring): void {
       config: { access: STUDY_ACCESS },
       schema: { params: topicParams, response: { 200: studyCardsSchema } },
     },
-    (request) => ({
-      cards: service.reviews.all(keyOf(request, request.params.topic)),
-    }),
+    async (request) => {
+      const { topic } = request.params;
+      wiring.refuseWhenHidden(request, topic);
+      return {
+        cards: await service.reviews.all(
+          keyOf(request, topic),
+          levelViewOf(request, topic),
+        ),
+      };
+    },
   );
   typed.post(
     '/api/v1/topics/:topic/study/cards',
@@ -94,16 +102,26 @@ function registerCardEdits(typed: Typed, wiring: Wiring): void {
     (request) => {
       const { topic, id } = request.params;
       wiring.refuseWhenHidden(request, topic);
-      return service.reviews.patch(keyOf(request, topic), id, request.body);
+      return service.reviews.patch(
+        keyOf(request, topic),
+        { id, view: levelViewOf(request, topic) },
+        request.body,
+      );
     },
   );
   typed.delete(
     '/api/v1/topics/:topic/study/cards/:id',
-    { config: { access: STUDY_ACCESS }, schema: { params: cardParams } },
+    {
+      config: { access: STUDY_ACCESS },
+      schema: { params: cardParams, response: { 204: z.undefined() } },
+    },
     async (request, reply) => {
       const { topic, id } = request.params;
       wiring.refuseWhenHidden(request, topic);
-      service.reviews.remove(keyOf(request, topic), id);
+      await service.reviews.remove(keyOf(request, topic), {
+        id,
+        view: levelViewOf(request, topic),
+      });
       return reply.code(204).send();
     },
   );
@@ -125,7 +143,7 @@ function registerGrade(typed: Typed, wiring: Wiring): void {
       wiring.refuseWhenHidden(request, topic);
       return wiring.service.reviews.grade(
         keyOf(request, topic),
-        id,
+        { id, view: levelViewOf(request, topic) },
         request.body.grade,
       );
     },

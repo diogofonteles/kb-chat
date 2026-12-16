@@ -29,6 +29,7 @@ export const STUDY_CARDS_MIGRATION = {
       front TEXT NOT NULL,
       back TEXT NOT NULL,
       source TEXT,
+      docs TEXT NOT NULL DEFAULT '[]',
       due TEXT NOT NULL,
       schedule TEXT NOT NULL,
       suspended INTEGER NOT NULL DEFAULT 0,
@@ -56,14 +57,16 @@ const scheduleSchema = z.object({
   lastReview: z.string().nullable(),
 });
 
+const docsSchema = z.array(z.string());
+
 const COLUMNS = `c.id, c.node, c.subject, c.kind, c.origin, c.front, c.back, c.source,
-  c.schedule, c.suspended`;
+  c.docs, c.schedule, c.suspended`;
 const OF_PERSON = `JOIN study_goals g ON g.id = c.goal_id WHERE g.person = ? AND g.topic = ?`;
 
 /** A card, unless its lesson or error already gave one, or gave one that was deleted (AC-5). */
 const INSERT_CARD = `INSERT INTO study_cards (goal_id, node, subject, kind, origin, origin_key, front,
-    back, source, due, schedule)
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    back, source, docs, due, schedule)
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
   WHERE NOT EXISTS (SELECT 1 FROM study_cards_gone WHERE goal_id = ? AND origin_key = ?)
   ON CONFLICT (goal_id, origin_key) DO NOTHING RETURNING id`;
 
@@ -76,7 +79,15 @@ export class SqliteStudyCards implements StudyCardsPort {
   ): StoredCard[] {
     const goal = this.goalId(key);
     if (goal === null) throw new Error('study cards without a goal');
-    const ids = cards.flatMap((one) => this.insert(goal, one) ?? []);
+    this.db.exec('BEGIN');
+    let ids: number[];
+    try {
+      ids = cards.flatMap((one) => this.insert(goal, one) ?? []);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
     return ids.flatMap((id) => this.card(key, id) ?? []);
   }
 
@@ -96,6 +107,7 @@ export class SqliteStudyCards implements StudyCardsPort {
         card.front,
         card.back,
         card.source && JSON.stringify(card.source),
+        JSON.stringify(card.docs),
         schedule.due,
         JSON.stringify(schedule),
         goal,
@@ -180,11 +192,14 @@ export class SqliteStudyCards implements StudyCardsPort {
   }
 
   capDue(key: StudyKey, limit: string): void {
-    for (const card of this.all(key))
-      if (card.schedule.due > limit)
-        this.change(key, card.id, {
-          schedule: { ...card.schedule, due: limit },
-        });
+    const goal = this.goalId(key);
+    if (goal === null) return;
+    this.db
+      .prepare(
+        `UPDATE study_cards SET due = ?, schedule = json_set(schedule, '$.due', ?)
+         WHERE goal_id = ? AND due > ?`,
+      )
+      .run(limit, limit, goal, limit);
   }
 
   private rows(sql: string, params: (string | number)[]): StoredCard[] {
@@ -203,6 +218,7 @@ export class SqliteStudyCards implements StudyCardsPort {
           row['source'] === null
             ? null
             : studyCardSourceSchema.parse(JSON.parse(String(row['source']))),
+        docs: docsSchema.parse(JSON.parse(String(row['docs']))),
         schedule: scheduleSchema.parse(JSON.parse(String(row['schedule']))),
         suspended: Number(row['suspended']) === 1,
       }));

@@ -25,6 +25,8 @@ export interface NewCard {
   readonly front: string;
   readonly back: string;
   readonly source: StudyCardSource | null;
+  /** Every document the card's text draws on: one the person no longer sees hides it. */
+  readonly docs: readonly string[];
 }
 
 /** A review card as kept (KBC-203, ADR 0043 §10). */
@@ -37,6 +39,7 @@ export interface StoredCard {
   readonly front: string;
   readonly back: string;
   readonly source: StudyCardSource | null;
+  readonly docs: readonly string[];
   readonly schedule: Schedule;
   readonly suspended: boolean;
 }

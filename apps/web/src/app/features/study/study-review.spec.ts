@@ -76,8 +76,10 @@ describe('StudyReview (KBC-203)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mostrar resposta' }));
     await fixture.whenStable();
     expect(screen.getByText('2 ATP')).toBeTruthy();
+    expect(document.activeElement?.id).toBe('review-back');
     fireEvent.click(screen.getByRole('button', { name: 'Bom' }));
     await fixture.whenStable();
+    expect(document.activeElement?.id).toBe('review-front');
     expect(grade).toHaveBeenCalledWith('bioquimica', 1, 'good');
     expect(check).not.toHaveBeenCalled();
     expect(screen.getByText('Outra?')).toBeTruthy();

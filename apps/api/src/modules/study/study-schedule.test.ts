@@ -44,20 +44,35 @@ describe('spaced review schedule (KBC-203)', () => {
     const examDate = '2026-12-25';
     let schedule = firstSchedule(NOW);
     let now = NOW;
-    for (let i = 0; i < 4; i += 1) {
+    // Every review made before the exam leaves the next one no later than the exam's start.
+    let reviews = 0;
+    while (now.toISOString() < '2026-12-25T00:00:00.000Z') {
       schedule = nextSchedule(schedule, 'easy', { now, examDate });
-      expect(schedule.due < '2026-12-25T00:00:00.000Z').toBe(true);
+      expect(schedule.due <= '2026-12-25T00:00:00.000Z').toBe(true);
+      expect(schedule.due > now.toISOString()).toBe(true);
       now = new Date(schedule.due);
+      reviews += 1;
     }
+    expect(reviews).toBeGreaterThan(2);
     expect(examLimit(examDate, NOW)).toBe('2026-12-24T12:00:00.000Z');
   });
 
-  it('BR-6: an exam already gone, or none, sets no limit; one tomorrow brings cards to now', () => {
+  it('BR-6: an exam already gone, or none, sets no limit; past noon of the eve, the exam’s day is the limit', () => {
     expect(examLimit('2026-12-01', NOW)).toBeNull();
     expect(examLimit(null, NOW)).toBeNull();
     expect(examLimit('2026-12-16', new Date('2026-12-15T20:00:00.000Z'))).toBe(
-      '2026-12-15T20:00:00.000Z',
+      '2026-12-16T00:00:00.000Z',
     );
+  });
+
+  it('BR-6 (review R1): a card graded the evening before the exam leaves today’s queue', () => {
+    const now = new Date('2026-12-24T15:00:00.000Z');
+    const graded = nextSchedule(firstSchedule(now), 'easy', {
+      now,
+      examDate: '2026-12-25',
+    });
+    expect(graded.due > now.toISOString()).toBe(true);
+    expect(graded.due <= '2026-12-25T00:00:00.000Z').toBe(true);
   });
 
   it('BR-3: the tutor’s score suggests a grade', () => {
@@ -94,6 +109,7 @@ describe('spaced review schedule (KBC-203)', () => {
     const cards = cardsFromLesson({
       node: 'glicolise',
       name: 'Glicólise',
+      createdAt: '2026-12-15T00:00:00.000Z',
       activities,
       sources: [SOURCE],
     });
@@ -101,7 +117,7 @@ describe('spaced review schedule (KBC-203)', () => {
     expect(cards[0]).toMatchObject({
       kind: 'explain',
       front: 'Explique com suas palavras: Saldo: 4 − 2 = 2 ATP.',
-      originKey: 'lesson:glicolise:1',
+      originKey: 'lesson:glicolise:2026-12-15T00:00:00.000Z:1',
     });
     expect(cards[1]).toMatchObject({
       kind: 'open',
@@ -121,10 +137,12 @@ describe('spaced review schedule (KBC-203)', () => {
       activity: { id: 3, kind: 'open_exercise', body: 'Saldo?', key: '2 ATP' },
       comment: 'Faltou o investimento [1@p.12].',
       sources: [SOURCE],
+      lesson: { createdAt: '2026-12-15T00:00:00.000Z', sources: [SOURCE] },
     });
     expect(card).toMatchObject({
       origin: 'error',
-      originKey: 'error:glicolise:3',
+      originKey: 'error:glicolise:2026-12-15T00:00:00.000Z:3',
+      docs: [SOURCE.id],
       back: '2 ATP\n\nFaltou o investimento [1@p.12].',
       source: { pages: { from: 12 } },
     });

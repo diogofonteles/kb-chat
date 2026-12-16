@@ -1,7 +1,6 @@
 <section class="review" aria-labelledby="review-title">
   <button
     uiButton="ghost"
-    size="sm"
     type="button"
     (click)="back.emit()"
     i18n="@@review.stop"
@@ -25,7 +24,6 @@
       <button
         uiBannerAction
         uiButton="white"
-        size="sm"
         type="button"
         (click)="loaded.reload()"
         i18n="@@review.retry"
@@ -48,7 +46,12 @@
           <span class="subject">{{ current.subject }}</span>
         }
       </p>
-      <div class="front answer" [innerHTML]="html(current.front)"></div>
+      <div
+        id="review-front"
+        class="front answer"
+        tabindex="-1"
+        [innerHTML]="html(current.front)"
+      ></div>
 
       @if (isOpen(current) && !revealed()) {
         <label for="review-answer" i18n="@@review.answerLabel"
@@ -94,7 +97,9 @@
         </button>
       } @else {
         <section class="back" aria-labelledby="review-back">
-          <h3 id="review-back" i18n="@@review.backTitle">Resposta</h3>
+          <h3 id="review-back" tabindex="-1" i18n="@@review.backTitle">
+            Resposta
+          </h3>
           <div class="answer" [innerHTML]="html(current.back)"></div>
           @if (check(); as read) {
             <div class="tutor" aria-labelledby="review-tutor">
