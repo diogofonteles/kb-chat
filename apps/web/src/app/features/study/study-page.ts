@@ -27,6 +27,7 @@ import {
   type StudyState,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
+import { isOffline } from '@core/offline/offline-review-sync.js';
 import { StudyApi, studyUrl } from '@core/api/study-api.js';
 import { StudyPlanApi } from '@core/api/study-plan-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
@@ -124,6 +125,13 @@ export class StudyPage {
     source: this.slug,
     computation: () => null,
   });
+  /**
+   * KBC-208 FR-1: with no network the page cannot read the study state, but today's review
+   * kept on the device still opens (the review reads its own kept queue).
+   */
+  protected readonly offlineReview = computed(
+    () => !this.state() && isOffline(this.loaded.error()),
+  );
   protected readonly state = computed<StudyState | null>(
     () =>
       this.written() ?? (this.loaded.hasValue() ? this.loaded.value() : null),

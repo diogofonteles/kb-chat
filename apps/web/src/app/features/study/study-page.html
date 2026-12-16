@@ -13,7 +13,13 @@
       <ui-banner tone="err" role="alert" [title]="failure()" />
     }
 
-    @if (loaded.error() && !state()) {
+    @if (offlineReview()) {
+      <app-study-review
+        [topic]="slug()"
+        (opened)="opened.set($event)"
+        (back)="loaded.reload()"
+      />
+    } @else if (loaded.error() && !state()) {
       <ui-banner
         tone="err"
         role="alert"
