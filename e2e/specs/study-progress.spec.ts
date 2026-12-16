@@ -80,7 +80,7 @@ test('AC-4, AC-5: a state set by hand says so; a lab practice takes a record by 
   test.setTimeout(180_000);
   const { page, study, progress } = await withPath(browser, viewport, 'prog');
   await expect(
-    progress.getByText(/\d+ de \d+ assuntos você já faz/).first(),
+    progress.getByText(/\d+ de \d+ assuntos? você já faz/u).first(),
   ).toBeVisible();
 
   // AC-4: by hand, and the panel says it.
