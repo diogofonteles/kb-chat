@@ -1,0 +1,132 @@
+import type { ResearchEvent } from '@kb-chat/contracts';
+import { describe, expect, it } from 'vitest';
+import {
+  inLessonOrder,
+  interleavingOffered,
+  parseActivities,
+  parseCorrection,
+  splitKey,
+  withoutKeyStream,
+} from './study-activities.js';
+
+const LESSON = [
+  'Intro sem título [1@p.2].',
+  '## Explicação',
+  'A glicólise quebra a glicose [1@p.12].',
+  '## Exemplo resolvido',
+  'Saldo: 4 − 2 = 2 ATP [1@p.13].',
+  '## Exercício com passos faltando',
+  'Saldo: 4 − ___ = ___ ATP.',
+  '## **Exercício aberto**',
+  'Qual o saldo de duas glicoses?',
+  '## Pergunta sem consulta',
+  'O que a glicólise produz?',
+  '## Gabarito',
+  '4: 2 e 2 [1@p.13]',
+  '5: 4 ATP de saldo',
+  'critério: mostrar a conta',
+  '6: piruvato e ATP',
+].join('\n');
+
+describe('lesson activities (KBC-202)', () => {
+  it('BR-2, BR-3: reads the sections by heading and keeps each exercise’s key apart', () => {
+    const activities = parseActivities(LESSON);
+    expect(activities.map((one) => one.kind)).toEqual([
+      'explanation',
+      'explanation',
+      'worked_example',
+      'faded_exercise',
+      'open_exercise',
+      'retrieval',
+    ]);
+    expect(activities[3]?.key).toBe('2 e 2 [1@p.13]');
+    expect(activities[4]?.key).toBe(
+      '4 ATP de saldo\ncritério: mostrar a conta',
+    );
+    expect(activities.every((one) => !one.body.includes('Gabarito'))).toBe(
+      true,
+    );
+    expect(splitKey(LESSON)[0]).not.toContain('piruvato e ATP');
+  });
+
+  it('AC-1: a new subject starts with the worked example, then the exercise with steps missing', () => {
+    const order = inLessonOrder(parseActivities(LESSON), false);
+    expect(order.slice(0, 2).map((one) => one.kind)).toEqual([
+      'worked_example',
+      'faded_exercise',
+    ]);
+    expect(order.at(-1)?.kind).toBe('retrieval');
+  });
+
+  it('AC-2: a subject already studied starts with a question with no material at hand', () => {
+    const order = inLessonOrder(parseActivities(LESSON), true);
+    expect(order[0]?.kind).toBe('retrieval');
+    expect(order[0]?.id).toBe(5);
+  });
+
+  it('AC-5, BR-6: an interleaved list needs two related subjects studied', () => {
+    const related = (a: string, b: string) =>
+      [a, b].sort().join() === 'enzimas,glicolise';
+    expect(interleavingOffered(new Set(['glicolise']), related)).toBe(false);
+    expect(
+      interleavingOffered(new Set(['glicolise', 'lipidios']), related),
+    ).toBe(false);
+    expect(
+      interleavingOffered(new Set(['enzimas', 'glicolise']), related),
+    ).toBe(true);
+  });
+
+  it('BR-4: reads the grade, the error’s kind and the comment, in the forms models write', () => {
+    expect(
+      parseCorrection(
+        '**Nota:** 0,5\nTipo de erro: lacuna conceitual\nComentário: falta o gasto [1@p.13].\nReveja a fase de investimento.',
+      ),
+    ).toEqual({
+      score: 0.5,
+      errorKind: 'concept_gap',
+      comment: 'falta o gasto [1@p.13].\nReveja a fase de investimento.',
+    });
+    expect(
+      parseCorrection(
+        'Nota: 7/10\nTipo de erro: distração\nComentário: conta errada.',
+      ),
+    ).toMatchObject({
+      score: 0.7,
+      errorKind: 'distraction',
+    });
+    expect(
+      parseCorrection('Nota: 100%\nTipo de erro: nenhum\nComentário: certo.'),
+    ).toMatchObject({
+      score: 1,
+      errorKind: null,
+    });
+    expect(
+      parseCorrection(
+        'Nota: 0\nTipo de erro: falha de transferência\nComentário: x',
+      ),
+    ).toMatchObject({
+      errorKind: 'transfer_failure',
+    });
+    expect(parseCorrection('Sem formato nenhum.')).toBeNull();
+  });
+
+  it('BR-3: the stream stops before the answer key, even when it starts mid-token', () => {
+    const sent: ResearchEvent[] = [];
+    const send = withoutKeyStream<ResearchEvent>((event) => sent.push(event));
+    const token = (text: string): ResearchEvent => ({
+      type: 'token',
+      text,
+      segment: 0,
+    });
+    send(token('## Exercício aberto\nQual o saldo?\n'));
+    send(token('\n## Gaba'));
+    send(token('rito\n1: 2 ATP'));
+    send({ type: 'retract', segment: 0 });
+    const text = sent
+      .map((event) => (event.type === 'token' ? event.text : ''))
+      .join('');
+    expect(text).not.toContain('2 ATP');
+    expect(text).toContain('Qual o saldo?');
+    expect(sent.at(-1)?.type).toBe('retract');
+  });
+});

@@ -17,6 +17,7 @@ const lesson = (costUsd: number | null): StoredLesson => ({
   engine: 'stub',
   costUsd,
   createdAt: AT,
+  activities: [],
 });
 
 describe('study.db store (ADR 0043)', () => {

@@ -23,6 +23,8 @@ import type { VaultReaderPort } from '../../ports/vault-reader.js';
 import { splitFrontmatter, type CatalogEntry } from '../catalog/index.js';
 import type { MapSection, MapSubject, StudyMap } from './study-map.js';
 import { StudyPaths } from './study-paths.js';
+import { StudyPractice, hideKey } from './study-practice.js';
+import { parseActivities, splitKey } from './study-activities.js';
 import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
 import {
   cardLines,
@@ -75,6 +77,8 @@ export type LessonPlan =
 export class StudyService {
   /** The study path (KBC-201). */
   readonly paths: StudyPaths;
+  /** Exercises, corrections and interleaving (KBC-202). */
+  readonly practice: StudyPractice;
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.paths = new StudyPaths({
@@ -85,6 +89,13 @@ export class StudyService {
       readDocument: (topic, id) => deps.vault.readDocument(topic, id),
       visibleSubjects: (topic, view) => this.visibleSubjects(topic, view),
       visible: (topic, doc, view) => this.visible(topic, doc, view),
+    });
+    this.practice = new StudyPractice({
+      store: deps.store,
+      now: deps.now,
+      titleOf: deps.titleOf,
+      subject: (key, node, view) => this.subject(key, node, view),
+      related: (key, view) => this.related(key, view),
     });
   }
 
@@ -125,7 +136,15 @@ export class StudyService {
           }
         : null,
       mapMissing: subjects === null,
+      ...(await this.extras(key, view)),
+    };
+  }
+
+  /** D2's flag and the interleaved list (KBC-202 FR-4). */
+  private async extras(key: StudyKey, view: LevelView) {
+    return {
       hidden: this.deps.store.hidden(key.topic),
+      interleaved: await this.practice.interleaved(key, view),
     };
   }
 
@@ -180,7 +199,7 @@ export class StudyService {
     const subject = await this.subject(key, node, view);
     const stored = this.deps.store.lesson(key, node);
     if (stored && this.seesAll(key.topic, stored, view))
-      return { kind: 'stored', lesson: lessonOf(stored, 'ready') };
+      return { kind: 'stored', lesson: this.lessonOf(key, stored) };
     // A source was restricted since: the lesson is written again from what is visible.
     if (stored) this.deps.store.deleteLesson(key, node);
     const sources = await this.visibleSources(key.topic, node, view);
@@ -204,13 +223,16 @@ export class StudyService {
     plan: Extract<LessonPlan, { kind: 'generate' }>,
     turn: StudyTurn,
   ): Promise<StudyLesson | null> {
-    const done = await runTurn(key.topic, plan.question, turn);
+    const done = await runTurn(key.topic, plan.question, hideKey(turn));
     if (done.status === 'failed' || done.interrupted || !done.answer.trim())
       return null;
+    const answer = withUncitedTutor(done.answer.trim());
     const stored = this.deps.store.saveLesson(key, {
       node: plan.subject.node,
       name: plan.subject.name,
-      body: clamped(withUncitedTutor(done.answer.trim())),
+      // The key stays out of the body the page reads (BR-3).
+      body: clamped(splitKey(answer)[0].trim()),
+      activities: parseActivities(answer),
       sources: done.sources
         .filter((source): source is AnswerSource => !('restricted' in source))
         .slice(0, MAX_LESSON_SOURCES),
@@ -218,7 +240,42 @@ export class StudyService {
       costUsd: done.billing === 'per-token' ? done.usd : 0,
       createdAt: this.deps.now(),
     });
-    return lessonOf(stored, 'ready');
+    return this.lessonOf(key, stored);
+  }
+
+  /** A kept lesson as the page reads it: activities in BR-1's order, with the corrections. */
+  lessonOf(key: StudyKey, stored: StoredLesson): StudyLesson {
+    return {
+      ...lessonOf(stored, 'ready'),
+      ...this.practice.lessonParts(key, stored),
+    };
+  }
+
+  /** KBC-202 BR-6: one subject needs the other on the path, or the map gives them one parent. */
+  private async related(
+    key: StudyKey,
+    view: LevelView,
+  ): Promise<(a: string, b: string) => boolean> {
+    const parents = new Map(
+      ((await this.visibleSubjects(key.topic, view)) ?? []).map((one) => [
+        one.node,
+        one.parent ?? null,
+      ]),
+    );
+    const needs = new Map(
+      (this.deps.store.path(key)?.items ?? []).map((item) => [
+        item.node,
+        item.requires,
+      ]),
+    );
+    const needsOf = (a: string, b: string) =>
+      needs.get(a)?.includes(b) === true;
+    return (a, b) => {
+      const parent = parents.get(a);
+      const sameParent =
+        parent !== undefined && parent !== null && parent === parents.get(b);
+      return sameParent || needsOf(a, b) || needsOf(b, a);
+    };
   }
 
   /** Closes a lesson (FR-5): the tutor's comment, and where the person stopped. */
@@ -243,13 +300,9 @@ export class StudyService {
     if (!comment)
       throw new AppError('PROVIDER_UNAVAILABLE', 'The tutor wrote no comment');
     const nextStep = await this.nextStepAfter(key, subject, turn.view);
-    this.deps.store.saveProgress(key, {
-      node,
-      summary,
-      comment,
-      nextStep,
-      at: this.deps.now(),
-    });
+    const at = this.deps.now();
+    this.deps.store.closeLesson(key, node, at);
+    this.deps.store.saveProgress(key, { node, summary, comment, nextStep, at });
     return { comment, nextStep };
   }
 
@@ -311,7 +364,7 @@ export class StudyService {
       .path(key)
       ?.items.find((one) => one.node === node);
     return item
-      ? { node, name: item.name, description: '', depth: 0 }
+      ? { node, name: item.name, description: '', depth: 0, parent: null }
       : undefined;
   }
 
@@ -413,6 +466,8 @@ export class StudyService {
       sources: [],
       costUsd: null,
       createdAt: this.deps.now(),
+      activities: [],
+      corrections: [],
     };
   }
 }
@@ -477,6 +532,8 @@ function lessonOf(
     sources: [...stored.sources],
     costUsd: stored.costUsd,
     createdAt: stored.createdAt,
+    activities: [],
+    corrections: [],
   };
 }
 export type { StudyTurn } from './study-turn.js';

@@ -204,7 +204,7 @@ describe('StudyService (KBC-200)', () => {
     const { service, key } = setup();
     const plan = await service.plan(key, 'glicolise', studentView);
     if (plan.kind !== 'generate') throw new Error('expected a plan');
-    expect(plan.question).not.toContain('Gabarito');
+    expect(plan.question).not.toContain('Gabarito da prova');
   });
 
   it('AC-4: a subject with nothing the person may read says what is missing and calls no AI', async () => {
@@ -474,5 +474,170 @@ describe('nextActivity', () => {
     expect(
       nextActivity([subject('a', false), subject('b', true)], 'b'),
     ).toMatchObject({ node: 'a', reason: 'continue' });
+  });
+});
+
+const PRACTICE = [
+  '## Explicação',
+  'A glicólise quebra a glicose em piruvato [1@p.12].',
+  '## Exemplo resolvido',
+  'Saldo: 4 produzidos − 2 gastos = 2 ATP [1@p.12].',
+  '## Exercício com passos faltando',
+  'Saldo: 4 − ___ = ___ ATP.',
+  '## Exercício aberto',
+  'Qual é o saldo de ATP da glicólise? Explique a conta.',
+  '## Pergunta sem consulta',
+  'O que a glicólise produz?',
+  '## Gabarito',
+  '3: 2 e 2 [1@p.12]',
+  '4: saldo de 2 ATP: 4 produzidos menos 2 gastos [1@p.12]',
+  '5: piruvato e ATP',
+].join('\n');
+
+describe('practice (KBC-202)', () => {
+  async function lesson() {
+    const context = setup();
+    const { service, key } = context;
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    const kept = await service.generate(
+      key,
+      plan,
+      turnOf(fakeRunner(PRACTICE).runner),
+    );
+    if (!kept) throw new Error('expected a lesson');
+    return { ...context, kept };
+  }
+
+  it('AC-1, BR-3: a new subject starts with the worked example, then the steps missing; no key reaches the page', async () => {
+    const { kept } = await lesson();
+    expect(kept.activities.map((one) => one.kind)).toEqual([
+      'worked_example',
+      'faded_exercise',
+      'explanation',
+      'open_exercise',
+      'retrieval',
+    ]);
+    expect(JSON.stringify(kept)).not.toContain('piruvato e ATP');
+    expect(kept.body).not.toContain('Gabarito');
+  });
+
+  it('AC-3, BR-4: a wrong answer on the ATP balance gets the grade, the error kind and the page', async () => {
+    const { service, key, kept } = await lesson();
+    const open = kept.activities.find((one) => one.kind === 'open_exercise');
+    const tutor = fakeRunner(
+      'Nota: 0\nTipo de erro: lacuna conceitual\nComentário: o saldo é 2 ATP, não 4: faltou descontar o investimento [1@p.12].',
+    );
+    const correction = await service.practice.correct(
+      key,
+      { node: 'glicolise', activity: open?.id ?? -1, answer: '4 ATP' },
+      turnOf(tutor.runner),
+    );
+    expect(correction).toMatchObject({
+      score: 0,
+      errorKind: 'concept_gap',
+      answer: '4 ATP',
+    });
+    expect(correction.comment).toContain('[1@p.12]');
+    expect(correction.sources[0]?.pages?.[0]?.from).toBe(12);
+    // The tutor corrects against the key, which the page never got.
+    expect(tutor.questions[0]).toContain(
+      'saldo de 2 ATP: 4 produzidos menos 2 gastos',
+    );
+    const again = await service.plan(key, 'glicolise', studentView);
+    expect(again.kind === 'stored' && again.lesson.corrections).toEqual([
+      correction,
+    ]);
+  });
+
+  it('a worked example is not an exercise to correct', async () => {
+    const { service, key, kept } = await lesson();
+    const example = kept.activities.find(
+      (one) => one.kind === 'worked_example',
+    );
+    await expect(
+      service.practice.correct(
+        key,
+        { node: 'glicolise', activity: example?.id ?? -1, answer: 'x' },
+        turnOf(fakeRunner('Nota: 1').runner),
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('AC-2: once the lesson was closed, it starts with a question with no material at hand', async () => {
+    const { service, key } = await lesson();
+    await service.close(
+      key,
+      { node: 'glicolise', summary: 'Glicose vira piruvato.' },
+      turnOf(fakeRunner('Boa síntese [1@p.12].').runner),
+    );
+    const again = await service.plan(key, 'glicolise', studentView);
+    expect(again.kind === 'stored' && again.lesson.activities[0]?.kind).toBe(
+      'retrieval',
+    );
+  });
+
+  it('AC-4, BR-5: "explique de outro jeito" adds a new explanation to the kept lesson', async () => {
+    const { service, key, kept } = await lesson();
+    const other = fakeRunner(
+      '## Explicação\nComo um orçamento: gasta-se antes de ganhar [1@p.12].',
+    );
+    const added = await service.practice.more(
+      key,
+      { node: 'glicolise', kind: 'another_way' },
+      turnOf(other.runner),
+    );
+    expect(added).toBe(true);
+    expect(other.questions[0]).toContain('de outro jeito');
+    const again = await service.plan(key, 'glicolise', studentView);
+    const activities = again.kind === 'stored' ? again.lesson.activities : [];
+    expect(activities).toHaveLength(kept.activities.length + 1);
+    expect(
+      activities.find((one) => one.id === kept.activities.length),
+    ).toMatchObject({
+      kind: 'explanation',
+      body: 'Como um orçamento: gasta-se antes de ganhar [1@p.12].',
+    });
+  });
+
+  it('AC-5, BR-6: no interleaved list with one subject studied; offered after two of one parent', async () => {
+    const { service, key, store } = await lesson();
+    const close = (node: string) =>
+      store.closeLesson(key, node, '2026-12-15T13:00:00.000Z');
+    close('glicolise');
+    expect((await service.state(key, studentView)).interleaved.offered).toBe(
+      false,
+    );
+    await expect(
+      service.practice.interleave(key, turnOf(fakeRunner('').runner)),
+    ).rejects.toMatchObject({ code: 'STUDY_INTERLEAVING_UNAVAILABLE' });
+    store.saveLesson(key, {
+      node: 'ciclo-de-krebs',
+      name: 'Ciclo de Krebs',
+      body: 'x',
+      sources: [],
+      engine: 'stub',
+      costUsd: 0,
+      createdAt: '2026-12-15T12:00:00.000Z',
+      activities: [],
+    });
+    close('ciclo-de-krebs');
+    expect((await service.state(key, studentView)).interleaved.offered).toBe(
+      true,
+    );
+    const list = fakeRunner(
+      '## Exercício aberto\nQuantos ATP?\n## Exercício aberto\nOnde ocorre o ciclo?\n## Gabarito\n1: 2 [1@p.12]\n2: na mitocôndria [1@p.12]',
+    );
+    expect(await service.practice.interleave(key, turnOf(list.runner))).toBe(
+      true,
+    );
+    expect(list.questions[0]).toContain('Glicólise');
+    expect(list.questions[0]).toContain('Ciclo de Krebs');
+    const state = await service.state(key, studentView);
+    expect(state.interleaved.activities.map((one) => one.body)).toEqual([
+      'Quantos ATP?',
+      'Onde ocorre o ciclo?',
+    ]);
+    expect(JSON.stringify(state.interleaved)).not.toContain('mitocôndria');
   });
 });

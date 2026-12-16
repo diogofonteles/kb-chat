@@ -3,6 +3,9 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   answerSourceSchema,
+  studyActivityKindSchema,
+  studyCorrectionSchema,
+  type StudyCorrection,
   studyAnswersSchema,
   studyCardSchema,
   studyPathStoredEditSchema,
@@ -13,6 +16,11 @@ import {
   type StudyPathStoredEdit,
 } from '@kb-chat/contracts';
 import { z } from 'zod';
+import {
+  INTERLEAVED_NODE,
+  type StoredActivity,
+  type StoredList,
+} from '../../ports/study-store.js';
 import type {
   StoredLesson,
   StoredPath,
@@ -89,12 +97,41 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 4,
+    name: 'lesson activities, corrections and the interleaved list',
+    sql: `
+      ALTER TABLE study_lessons ADD COLUMN activities TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE study_lessons ADD COLUMN closed_at TEXT;
+      CREATE TABLE study_corrections (
+        goal_id INTEGER NOT NULL REFERENCES study_goals (id) ON DELETE CASCADE,
+        node TEXT NOT NULL,
+        activity INTEGER NOT NULL,
+        correction TEXT NOT NULL,
+        PRIMARY KEY (goal_id, node, activity)
+      ) STRICT;
+      CREATE TABLE study_interleaved (
+        goal_id INTEGER PRIMARY KEY REFERENCES study_goals (id) ON DELETE CASCADE,
+        activities TEXT NOT NULL,
+        sources TEXT NOT NULL,
+        at TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 const pathItemsSchema = z.array(studyPathItemSchema);
 const pathDocsSchema = z.array(z.string());
 
 const sourcesSchema = z.array(answerSourceSchema);
+const activitiesSchema = z.array(
+  z.object({
+    id: z.number().int().nonnegative(),
+    kind: studyActivityKindSchema,
+    body: z.string(),
+    key: z.string(),
+  }),
+);
 
 export class SqliteStudyStore implements StudyStorePort {
   constructor(private readonly db: DatabaseSync) {}
@@ -147,6 +184,13 @@ export class SqliteStudyStore implements StudyStorePort {
   }
 
   deleteLesson(key: StudyKey, node: string): void {
+    // A lesson written again has other activities: their answers go with the old one.
+    this.db
+      .prepare(
+        `DELETE FROM study_corrections WHERE node = ? AND goal_id =
+           (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
+      )
+      .run(node, key.person, key.topic);
     this.db
       .prepare(
         `DELETE FROM study_lessons WHERE node = ? AND goal_id =
@@ -176,7 +220,8 @@ export class SqliteStudyStore implements StudyStorePort {
   lesson(key: StudyKey, node: string): StoredLesson | null {
     const row = this.db
       .prepare(
-        `SELECT l.node, l.name, l.body, l.sources, l.engine, l.cost_usd, l.created_at
+        `SELECT l.node, l.name, l.body, l.sources, l.engine, l.cost_usd, l.created_at,
+           l.activities
          FROM study_lessons l JOIN study_goals g ON g.id = l.goal_id
          WHERE g.person = ? AND g.topic = ? AND l.node = ?`,
       )
@@ -191,6 +236,7 @@ export class SqliteStudyStore implements StudyStorePort {
       engine: String(row['engine']),
       costUsd: cost === null ? null : Number(cost),
       createdAt: String(row['created_at']),
+      activities: activitiesSchema.parse(JSON.parse(String(row['activities']))),
     };
   }
 
@@ -209,8 +255,9 @@ export class SqliteStudyStore implements StudyStorePort {
     if (goal === null) throw new Error('study lesson without a goal');
     this.db
       .prepare(
-        `INSERT INTO study_lessons (goal_id, node, name, body, sources, engine, cost_usd, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO study_lessons (goal_id, node, name, body, sources, engine, cost_usd, created_at,
+           activities)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (goal_id, node) DO NOTHING`,
       )
       .run(
@@ -222,6 +269,7 @@ export class SqliteStudyStore implements StudyStorePort {
         lesson.engine,
         lesson.costUsd,
         lesson.createdAt,
+        JSON.stringify(activitiesSchema.parse(lesson.activities)),
       );
     return this.lesson(key, lesson.node) ?? lesson;
   }
@@ -327,6 +375,103 @@ export class SqliteStudyStore implements StudyStorePort {
          VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM study_path_edits WHERE goal_id = ?), ?)`,
       )
       .run(goal, goal, JSON.stringify(valid));
+  }
+
+  addActivities(
+    key: StudyKey,
+    node: string,
+    activities: readonly StoredActivity[],
+  ): void {
+    const lesson = this.lesson(key, node);
+    const goal = this.goalId(key);
+    if (!lesson || goal === null)
+      throw new Error('study activities without a lesson');
+    const all = activitiesSchema.parse([...lesson.activities, ...activities]);
+    this.db
+      .prepare(
+        'UPDATE study_lessons SET activities = ? WHERE goal_id = ? AND node = ?',
+      )
+      .run(JSON.stringify(all), goal, node);
+  }
+
+  closeLesson(key: StudyKey, node: string, at: string): void {
+    this.db
+      .prepare(
+        `UPDATE study_lessons SET closed_at = ? WHERE node = ? AND goal_id =
+           (SELECT id FROM study_goals WHERE person = ? AND topic = ?)`,
+      )
+      .run(at, node, key.person, key.topic);
+  }
+
+  closedNodes(key: StudyKey): ReadonlySet<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT l.node FROM study_lessons l JOIN study_goals g ON g.id = l.goal_id
+         WHERE g.person = ? AND g.topic = ? AND l.closed_at IS NOT NULL
+         ORDER BY l.closed_at, l.node`,
+      )
+      .all(key.person, key.topic);
+    return new Set(rows.map((row) => String(row['node'])));
+  }
+
+  corrections(key: StudyKey, node: string): StudyCorrection[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.correction FROM study_corrections c JOIN study_goals g ON g.id = c.goal_id
+         WHERE g.person = ? AND g.topic = ? AND c.node = ? ORDER BY c.activity`,
+      )
+      .all(key.person, key.topic, node);
+    return rows.map((row) =>
+      studyCorrectionSchema.parse(JSON.parse(String(row['correction']))),
+    );
+  }
+
+  saveCorrection(
+    key: StudyKey,
+    node: string,
+    correction: StudyCorrection,
+  ): void {
+    const goal = this.goalId(key);
+    if (goal === null) throw new Error('study correction without a goal');
+    const valid = studyCorrectionSchema.parse(correction);
+    this.db
+      .prepare(
+        `INSERT INTO study_corrections (goal_id, node, activity, correction) VALUES (?, ?, ?, ?)
+         ON CONFLICT (goal_id, node, activity) DO UPDATE SET correction = excluded.correction`,
+      )
+      .run(goal, node, valid.activity, JSON.stringify(valid));
+  }
+
+  interleaved(key: StudyKey): StoredList | null {
+    const row = this.db
+      .prepare(
+        `SELECT i.activities, i.sources, i.at FROM study_interleaved i
+         JOIN study_goals g ON g.id = i.goal_id WHERE g.person = ? AND g.topic = ?`,
+      )
+      .get(key.person, key.topic);
+    if (!row) return null;
+    return {
+      activities: activitiesSchema.parse(JSON.parse(String(row['activities']))),
+      sources: sourcesSchema.parse(JSON.parse(String(row['sources']))),
+      at: String(row['at']),
+    };
+  }
+
+  saveInterleaved(key: StudyKey, list: StoredList): void {
+    const goal = this.goalId(key);
+    if (goal === null) throw new Error('study list without a goal');
+    const activities = activitiesSchema.parse(list.activities);
+    const sources = sourcesSchema.parse(list.sources);
+    this.db
+      .prepare('DELETE FROM study_corrections WHERE goal_id = ? AND node = ?')
+      .run(goal, INTERLEAVED_NODE);
+    this.db
+      .prepare(
+        `INSERT INTO study_interleaved (goal_id, activities, sources, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (goal_id) DO UPDATE SET activities = excluded.activities,
+           sources = excluded.sources, at = excluded.at`,
+      )
+      .run(goal, JSON.stringify(activities), JSON.stringify(sources), list.at);
   }
 
   private goalId(key: StudyKey): number | null {

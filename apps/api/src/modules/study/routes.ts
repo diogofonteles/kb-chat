@@ -17,6 +17,7 @@ import type { ResearchRunnerPort } from '../../ports/research-runner.js';
 import { levelViewOf } from '../access-levels/index.js';
 import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
 import { registerPath } from './path-routes.js';
+import { registerPractice } from './practice-routes.js';
 import {
   abortOnDisconnect,
   keyOf,
@@ -52,6 +53,10 @@ export const STUDY_AI_ROUTES = [
   '/api/v1/topics/:topic/study/lessons/:node',
   '/api/v1/topics/:topic/study/lessons/:node/close',
   '/api/v1/topics/:topic/study/path',
+  '/api/v1/topics/:topic/study/lessons/:node/answers',
+  '/api/v1/topics/:topic/study/lessons/:node/more',
+  '/api/v1/topics/:topic/study/interleaved',
+  '/api/v1/topics/:topic/study/interleaved/answers',
 ] as const;
 
 /** Study mode (KBC-200, ADR 0043): a goal, the map's subjects, lessons and where one stopped. */
@@ -77,6 +82,7 @@ export const studyRoutes =
     registerClose(typed, wiring);
     registerHidden(typed, wiring);
     registerPath(typed, wiring);
+    registerPractice(typed, wiring);
     await Promise.resolve();
   };
 

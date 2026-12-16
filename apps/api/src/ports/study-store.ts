@@ -1,6 +1,8 @@
 import type {
   AnswerSource,
+  StudyActivityKind,
   StudyAnswers,
+  StudyCorrection,
   StudyGoal,
   StudyPathStoredEdit,
   StudyPathItem,
@@ -21,7 +23,26 @@ export interface StoredLesson {
   readonly engine: string;
   readonly costUsd: number | null;
   readonly createdAt: string;
+  /** KBC-202: the activities with their answer keys (only the correction reads a key). */
+  readonly activities: readonly StoredActivity[];
 }
+
+export interface StoredActivity {
+  readonly id: number;
+  readonly kind: StudyActivityKind;
+  readonly body: string;
+  readonly key: string;
+}
+
+/** An interleaved list (KBC-202 FR-4): its exercises, with keys. */
+export interface StoredList {
+  readonly activities: readonly StoredActivity[];
+  readonly sources: readonly AnswerSource[];
+  readonly at: string;
+}
+
+/** Where the list's answers are kept, as a lesson's are by its node. */
+export const INTERLEAVED_NODE = '#intercalada';
 
 export interface StoredProgress {
   readonly node: string;
@@ -68,4 +89,23 @@ export interface StudyStorePort {
   /** The person's edits, in the order made. */
   pathEdits(key: StudyKey): StudyPathStoredEdit[];
   addPathEdit(key: StudyKey, edit: StudyPathStoredEdit): void;
+  /** KBC-202 BR-1: a lesson closed at least once is of a subject already studied. */
+  closeLesson(key: StudyKey, node: string, at: string): void;
+  closedNodes(key: StudyKey): ReadonlySet<string>;
+  /** KBC-202: activities added to a kept lesson ("mais um exemplo", BR-5). */
+  addActivities(
+    key: StudyKey,
+    node: string,
+    activities: readonly StoredActivity[],
+  ): void;
+  /** The last correction of each activity of a lesson (or of the interleaved list). */
+  corrections(key: StudyKey, node: string): StudyCorrection[];
+  saveCorrection(
+    key: StudyKey,
+    node: string,
+    correction: StudyCorrection,
+  ): void;
+  interleaved(key: StudyKey): StoredList | null;
+  /** A new list replaces the last one and its answers. */
+  saveInterleaved(key: StudyKey, list: StoredList): void;
 }

@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { answerSourceSchema } from './research.js';
+import {
+  studyActivitySchema,
+  studyCorrectionSchema,
+  studyInterleavedSchema,
+} from './study-activities.js';
 import { studyPathSchema } from './study-path.js';
 
 /**
@@ -93,6 +98,12 @@ export const studyStateSchema = z.object({
   hidden: z.boolean().default(false),
   /** The study path (KBC-201), once made; absent from a state written before it. */
   path: studyPathSchema.nullable().default(null),
+  /** KBC-202 FR-4: the interleaved list, offered after two related subjects. */
+  interleaved: studyInterleavedSchema.default({
+    offered: false,
+    activities: [],
+    corrections: [],
+  }),
 });
 export type StudyState = z.infer<typeof studyStateSchema>;
 
@@ -108,6 +119,10 @@ export const studyLessonSchema = z.object({
   sources: z.array(answerSourceSchema).max(50),
   costUsd: z.number().min(0).nullable(),
   createdAt: z.string(),
+  /** KBC-202: the lesson's activities in the order to do them (BR-1); empty for older lessons. */
+  activities: z.array(studyActivitySchema).max(40).default([]),
+  /** The person's corrected answers, by activity. */
+  corrections: z.array(studyCorrectionSchema).default([]),
 });
 export type StudyLesson = z.infer<typeof studyLessonSchema>;
 
