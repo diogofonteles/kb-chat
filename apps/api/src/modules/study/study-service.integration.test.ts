@@ -1043,6 +1043,28 @@ describe('spaced review (KBC-203)', () => {
     ).toBeGreaterThan(before);
   });
 
+  it('review R3: saving the goal again with the same exam date leaves reviewed cards alone', async () => {
+    let clock = '2026-12-24T20:00:00.000Z';
+    const { service, key, store } = await closed(() => clock);
+    const goal = store.goal(key);
+    if (!goal) throw new Error('expected a goal');
+    const withExam = {
+      card: goal.card,
+      answers: { ...goal.answers, examDate: '2026-12-25' },
+    };
+    await service.saveGoal(key, withExam, studentView);
+    for (const card of (await service.reviews.queue(key, studentView)).cards)
+      await service.reviews.grade(
+        key,
+        { id: card.id, view: studentView },
+        'easy',
+      );
+    expect((await service.reviews.queue(key, studentView)).cards).toEqual([]);
+    clock = '2026-12-24T21:00:00.000Z';
+    await service.saveGoal(key, withExam, studentView);
+    expect((await service.reviews.queue(key, studentView)).cards).toEqual([]);
+  });
+
   it('NFR-1: a queue of 500 due cards opens in at most 300 ms', async () => {
     const store = memoryStudyStore();
     const reviews = new StudyReviews({

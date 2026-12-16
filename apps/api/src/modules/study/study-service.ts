@@ -196,8 +196,10 @@ export class StudyService {
     goal: StudyGoalInput,
     view: LevelView,
   ): Promise<StudyState> {
+    const before = this.deps.store.goal(key)?.answers.examDate ?? '';
     this.deps.store.saveGoal(key, goal, this.deps.now());
-    this.reviews.examChanged(key);
+    // BR-6 only when the date changes: saving the goal again must not make reviewed cards due.
+    if (goal.answers.examDate !== before) this.reviews.examChanged(key);
     return this.state(key, view);
   }
 
