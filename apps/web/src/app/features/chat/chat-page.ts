@@ -96,7 +96,7 @@ const isSettingsUrl = (url: string): boolean =>
   /^\/configuracoes(\/|\?|#|$)/.test(url);
 
 const isMediaUrl = (url: string): boolean =>
-  /^\/(midia|biblioteca|fila|adicionar|acervos|configuracoes|catalogo-ui)(\/|\?|#|$)/.test(
+  /^\/(midia|biblioteca|fila|adicionar|acervos|estudar|configuracoes|catalogo-ui)(\/|\?|#|$)/.test(
     url,
   );
 

@@ -7,9 +7,12 @@ import type {
   StudyTiming,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
+import { appDayOf } from '../../app-calendar.js';
 import type { LevelView } from '../../ports/level-view.js';
 import type { StudyKey, StudyStorePort } from '../../ports/study-store.js';
+import type { CourseGlance } from './study-course-book.js';
 import {
+  DEFAULT_ESTIMATES,
   estimatesOf,
   nextPlanned,
   weekOf,
@@ -64,6 +67,29 @@ export class StudyPlanBook {
     return { activity, week, availability, estimates };
   }
 
+  /** KBC-207: the collection as the plan across goals sees it; null without a goal. */
+  async glance(
+    key: StudyKey,
+    query: StudyPlanQuery,
+    view: LevelView,
+  ): Promise<CourseGlance | null> {
+    if (!this.host.store.goal(key)) return null;
+    const { common, availability } = await this.facts(key, view);
+    const due = await this.host.due(key, view);
+    return {
+      left: common.subjects.filter((one) => !one.done).length,
+      due,
+      lesson: common.estimates.lesson ?? DEFAULT_ESTIMATES.lesson,
+      activity: nextPlanned({
+        ...common,
+        minutes: query.minutes ?? null,
+        device: query.device,
+        due,
+        weights: availability.weights,
+      }),
+    };
+  }
+
   /** What the plan and the week are computed from, read once. */
   private async facts(key: StudyKey, view: LevelView) {
     const goal = this.host.store.goal(key);
@@ -75,10 +101,29 @@ export class StudyPlanBook {
     const common = {
       now: this.host.now(),
       subjects: await this.subjectsOf(key, view, closedAt),
-      examDate: goal.answers.examDate || null,
+      examDate: this.examOf(key, goal.answers.examDate),
       estimates,
     };
     return { common, availability, since, closedAt };
+  }
+
+  /**
+   * KBC-207 E5: the nearest exam from today on, the goal's own or one of a discipline of the
+   * person's course linked to this collection; a past one stays only as the goal's own.
+   */
+  private examOf(key: StudyKey, own: string): string | null {
+    const today = appDayOf(new Date(this.host.now()));
+    const course = this.host.store.course.course(key.person)?.course;
+    const exams = (course?.disciplines ?? [])
+      .filter((one) => one.topic === key.topic)
+      .flatMap((one) => one.deadlines)
+      .filter((one) => one.kind === 'exam' && one.date >= today)
+      .map((one) => one.date)
+      .sort();
+    const nearest = [own, exams[0] ?? '']
+      .filter((date) => date >= today)
+      .sort()[0];
+    return nearest || own || null;
   }
 
   /** What is kept; a weight of a goal line that no longer exists is dropped (the card shrank). */

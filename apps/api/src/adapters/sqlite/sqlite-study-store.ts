@@ -26,6 +26,10 @@ import {
 } from './sqlite-study-evidence.js';
 import { SqliteStudyPlan, STUDY_PLAN_MIGRATION } from './sqlite-study-plan.js';
 import {
+  SqliteStudyCourse,
+  STUDY_COURSE_MIGRATION,
+} from './sqlite-study-course.js';
+import {
   SqliteStudyTutor,
   STUDY_TUTOR_MIGRATION,
 } from './sqlite-study-tutor.js';
@@ -140,6 +144,7 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
   STUDY_TUTOR_MIGRATION,
   STUDY_EVIDENCE_MIGRATION,
   STUDY_PLAN_MIGRATION,
+  STUDY_COURSE_MIGRATION,
 ];
 
 const pathItemsSchema = z.array(studyPathItemSchema);
@@ -163,12 +168,14 @@ export class SqliteStudyStore implements StudyStorePort {
   readonly tutor: SqliteStudyTutor;
   readonly evidence: SqliteStudyEvidence;
   readonly plan: SqliteStudyPlan;
+  readonly course: SqliteStudyCourse;
 
   constructor(private readonly db: DatabaseSync) {
     this.cards = new SqliteStudyCards(db);
     this.tutor = new SqliteStudyTutor(db);
     this.evidence = new SqliteStudyEvidence(db);
     this.plan = new SqliteStudyPlan(db);
+    this.course = new SqliteStudyCourse(db);
   }
 
   goal(key: StudyKey): StudyGoal | null {

@@ -194,6 +194,10 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.studyDiagnosticNoPath:Monte o percurso antes do diagnóstico: as perguntas saem dos assuntos dele.`,
   STUDY_DIAGNOSTIC_MOVED: () =>
     $localize`:@@error.studyDiagnosticMoved:O diagnóstico avançou em outra aba. Mostramos a pergunta em que ele está.`,
+  STUDY_COURSE_UNREADABLE: () =>
+    $localize`:@@error.studyCourseUnreadable:Não consegui ler disciplinas neste arquivo. Ele pode ser uma imagem digitalizada ou não ser uma matriz curricular; você pode digitar a grade.`,
+  STUDY_DEADLINE_PAST: () =>
+    $localize`:@@error.studyDeadlinePast:A data da prova ou da entrega já passou. Escolha hoje ou um dia depois.`,
   STUDY_TUTOR_CHANGED: () =>
     $localize`:@@error.studyTutorChanged:A conversa com o tutor mudou em outra aba. Recarregamos para você continuar de onde ela está.`,
   EDIT_STALE: () =>

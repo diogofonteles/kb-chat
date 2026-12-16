@@ -14,6 +14,7 @@ import {
   PATH_START,
 } from '../modules/study/study-prompts.js';
 import { DIAGNOSTIC_START } from '../modules/study/progress-prompts.js';
+import { COURSE_READ_START } from '../modules/study/course-prompts.js';
 import { CHECK_START, TUTOR_START } from '../modules/study/tutor-prompts.js';
 import type {
   AgentChunk,
@@ -107,6 +108,25 @@ function defaultBatchReply(user: string): string {
 }
 
 const DEFAULT_ANSWER = 'Segundo o acervo, a natureza é sétupla [1].';
+
+/**
+ * A curriculum read by the stub (KBC-207): "Nº semestre" opens a semester, each line after it
+ * is a discipline, "(pré-requisito: X; Y)" its prerequisites. No semester: not a curriculum.
+ */
+function stubCourse(text: string): string {
+  let semester = 0;
+  const lines: string[] = [];
+  for (const raw of text.split('\n')) {
+    const header = /^(\d{1,2})\s*[ºo°]\s*semestre/iu.exec(raw.trim());
+    if (header) semester = Number(header[1]);
+    else if (semester > 0 && raw.trim()) {
+      const needs = /\(pré-requisitos?:\s*([^)]*)\)/iu.exec(raw)?.[1] ?? '';
+      const name = raw.replace(/\(.*\)/u, '').trim();
+      lines.push(`${semester} | ${name} | ${needs}`);
+    }
+  }
+  return lines.length > 0 ? lines.join('\n') : 'NENHUMA';
+}
 
 /**
  * E2E hooks of the stub (KBC-029), in the question: "[lento]" makes each agent call wait
@@ -544,7 +564,14 @@ export class StubLlmAdapter implements AgentLlmPort {
   ): AsyncIterable<LlmChunk> {
     this.lastMessages = [...messages];
     this.calls += 1;
-    yield* this.words(this.options.answer ?? DEFAULT_ANSWER, messages, options);
+    const course = messages[0]?.content.startsWith(COURSE_READ_START)
+      ? stubCourse(messages[1]?.content ?? '')
+      : null;
+    yield* this.words(
+      course ?? this.options.answer ?? DEFAULT_ANSWER,
+      messages,
+      options,
+    );
   }
 
   async *streamAgent(

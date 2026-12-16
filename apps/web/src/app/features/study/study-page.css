@@ -43,6 +43,14 @@
   font-weight: 600;
 }
 
+.course-link {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  font-size: var(--text-sm);
+}
+
 .heading {
   display: grid;
   gap: var(--space-1);

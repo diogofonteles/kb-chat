@@ -20,6 +20,12 @@ import { registerPath } from './path-routes.js';
 import { registerPractice } from './practice-routes.js';
 import { registerReview } from './review-routes.js';
 import { registerPlan } from './plan-routes.js';
+import {
+  COURSE_PROPOSAL,
+  COURSE_READINGS,
+  registerCourse,
+  type CourseWiring,
+} from './course-routes.js';
 import { registerProgress } from './progress-routes.js';
 import { registerTutor } from './tutor-routes.js';
 import {
@@ -40,6 +46,8 @@ export interface StudyRouteOptions {
   readonly runner: (principal: string) => ResearchRunnerPort;
   /** AI calls per minute per client (RESEARCH_RATE_LIMIT). */
   readonly ratePerMinute: number;
+  /** The course grid's AI and collections (KBC-207). */
+  readonly course: CourseWiring;
 }
 
 /** A master hides study mode from a collection (D2). */
@@ -64,6 +72,8 @@ export const STUDY_AI_ROUTES = [
   '/api/v1/topics/:topic/study/tutor/:node/know',
   '/api/v1/topics/:topic/study/diagnostic',
   '/api/v1/topics/:topic/study/diagnostic/answers',
+  COURSE_READINGS,
+  COURSE_PROPOSAL,
 ] as const;
 
 /** Study mode (KBC-200, ADR 0043): a goal, the map's subjects, lessons and where one stopped. */
@@ -94,6 +104,7 @@ export const studyRoutes =
     registerTutor(typed, wiring);
     registerProgress(typed, wiring);
     registerPlan(typed, wiring);
+    registerCourse(typed, wiring, options.course);
     await Promise.resolve();
   };
 

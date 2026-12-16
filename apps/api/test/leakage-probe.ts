@@ -246,6 +246,8 @@ export const NO_CONTENT: Readonly<Record<string, string>> = {
     "a subject of the collection map, and this world has no map; a lesson's sources are held to the level in the study tests (KBC-200)",
   'GET /api/v1/topics/:topic/study/plan':
     "a person's plan over the path of a collection map, and this world has no map; subjects above the level are left out with the path in the study tests (KBC-206)",
+  'GET /api/v1/study/course/plan':
+    "a person's plan across the goals of their own course grid, which the probe never saves; a collection the person stops seeing leaves it as removed, with no title, in the course tests (KBC-207 BR-5)",
   'GET /api/v1/topics/:topic/study/progress':
     "a person's progress over the path of a collection map, and this world has no map; subjects above the level are left out in the study tests (KBC-205)",
   'GET /api/v1/topics/:topic/study/tutor/:node':

@@ -64,6 +64,10 @@ export const API_ERROR_CODES = [
   'STUDY_TUTOR_CHANGED',
   'STUDY_DIAGNOSTIC_NO_PATH',
   'STUDY_DIAGNOSTIC_MOVED',
+  /** A course PDF with no disciplines to read: scanned, or not a curriculum (KBC-207 AC-5). */
+  'STUDY_COURSE_UNREADABLE',
+  /** A new exam or delivery dated before today (KBC-207 AC-6). */
+  'STUDY_DEADLINE_PAST',
   /** The tab wrote as one view (the person's or the master's) the session no longer has. */
   'VIEW_CHANGED',
   /** A collection with that slug (the name without accents) already exists (KBC-048). */

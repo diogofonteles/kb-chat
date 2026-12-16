@@ -15,12 +15,18 @@ export const canStudy: CanMatchFn = () => {
   );
 };
 
-/** /acervos/:slug/estudar (KBC-200), inside the chat page's layout. */
+/** /acervos/:slug/estudar (KBC-200) and /estudar, the course grid (KBC-207), in the chat page's layout. */
 export const STUDY_ROUTES: Routes = [
   {
     path: 'acervos/:slug/estudar',
     canMatch: [canStudy],
     title: $localize`:@@route.studyTitle:Estudar — Nova Alexandria`,
     loadComponent: () => import('./study-page.js').then((m) => m.StudyPage),
+  },
+  {
+    path: 'estudar',
+    canMatch: [canStudy],
+    title: $localize`:@@route.courseTitle:Meu curso — Nova Alexandria`,
+    loadComponent: () => import('./course-page.js').then((m) => m.CoursePage),
   },
 ];

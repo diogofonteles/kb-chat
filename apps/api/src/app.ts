@@ -483,8 +483,28 @@ async function registerStudy(
       service,
       runner: (principal) => runner(principal, 'fast'),
       ratePerMinute: deps.config.RESEARCH_RATE_LIMIT,
+      course: courseWiring(deps),
     }),
   );
+}
+
+/** KBC-207: the course grid reads a PDF with the person's AI, in their spend; every collection. */
+function courseWiring(deps: FullDeps) {
+  return {
+    aiOf: (principal: string) => {
+      const llm = deps.llm ?? deps.ai.registry.llm(principal);
+      const spend = new SpendService({
+        llm,
+        ledger: deps.ledger,
+        ...spendScopeOf(deps, principal),
+      });
+      return { llm, spend };
+    },
+    topics: () =>
+      deps.catalog
+        .topics()
+        .map(({ topic }) => ({ slug: topic.slug, title: topic.title })),
+  };
 }
 
 /**

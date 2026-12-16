@@ -1,5 +1,6 @@
 import {
   STUDY_CARD_MIN,
+  studyAnswersSchema,
   type AnswerSource,
   pageSpanOf,
   type PageSpan,
@@ -26,6 +27,7 @@ import type { MapSection, MapSubject, StudyMap } from './study-map.js';
 import { StudyPaths } from './study-paths.js';
 import { StudyPractice, hideKey, type PracticeHost } from './study-practice.js';
 import { StudyMasteryBook } from './study-mastery-book.js';
+import { StudyCourseBook, type CourseHost } from './study-course-book.js';
 import { StudyPlanBook, type PlanHost } from './study-plan-book.js';
 import { StudyTutor, type TutorHost } from './study-tutor.js';
 import { StudyReviews } from './study-reviews.js';
@@ -91,6 +93,8 @@ export class StudyService {
   readonly mastery: StudyMasteryBook;
   /** The plan by time and device (KBC-206). */
   readonly plans: StudyPlanBook;
+  /** The person's course grid and the plan across goals (KBC-207). */
+  readonly courses: StudyCourseBook;
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.paths = new StudyPaths({
@@ -117,6 +121,36 @@ export class StudyService {
       known: (key, node) => this.passed(key, node),
     });
     this.plans = new StudyPlanBook(this.planHost());
+    this.courses = new StudyCourseBook(this.courseHost());
+  }
+
+  private courseHost(): CourseHost {
+    return {
+      store: this.deps.store,
+      now: this.deps.now,
+      titleOf: this.deps.titleOf,
+      hidden: (topic) => this.deps.store.hidden(topic),
+      ensureGoal: (key, purpose, view) => this.ensureGoal(key, purpose, view),
+      glance: (key, query, view) => this.plans.glance(key, query, view),
+    };
+  }
+
+  /** KBC-207 FR-2: a linked discipline's goal, its card from the map's subjects (no AI). */
+  private async ensureGoal(
+    key: StudyKey,
+    purpose: string,
+    view: LevelView,
+  ): Promise<void> {
+    if (this.deps.store.goal(key)) return;
+    const names = ((await this.visibleSubjects(key.topic, view)) ?? []).map(
+      (subject) => subject.name,
+    );
+    const answers = studyAnswersSchema.parse({ purpose });
+    this.deps.store.saveGoal(
+      key,
+      { answers, card: fallbackCard(names) },
+      this.deps.now(),
+    );
   }
 
   private planHost(): PlanHost {
