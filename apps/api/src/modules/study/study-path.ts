@@ -382,68 +382,75 @@ export function parsePath(
   return itemsOf(rows, nodes);
 }
 
-/** The labels a table header gives its columns (R2-1); the first column is the subject. */
+/** The labels a table header gives its columns (R2-1); the subject's column is named too. */
 const COLUMN_LABELS: readonly [RegExp, string][] = [
+  // Only the bare word: a subject named "Tema 1: …" is a row, not a header.
+  [/^(assunto|topico|tema)s?$/u, 'name'],
   [NEEDS_LABEL, 'precisa'],
   [GOALS_LABEL, 'metas'],
 ];
 
+interface PathLine {
+  readonly text: string;
+  readonly table: boolean;
+}
+
 /**
- * A Markdown table's cells carry no labels: the header row names the columns, and each row's
- * cells get their column's label ("precisa: …", "metas: …"). Lines that are not table rows
- * pass through.
+ * A Markdown table's cells carry no labels: the header row names the columns, and each row
+ * becomes "name | … | precisa: … | metas: …". A line that is not a table row ends the table
+ * (R3-2) and passes through.
  */
-function labelled(lines: readonly (string | null)[]): string[] {
+function labelled(lines: readonly (PathLine | null)[]): string[] {
   let columns: (string | null)[] | null = null;
   const out: string[] = [];
   for (const line of lines) {
     if (line === null) continue;
-    const cells = line.split('|').map((cell) => cell.trim());
-    const header = headerOf(cells);
-    if (header) {
-      columns = header;
-      continue;
-    }
-    out.push(columns ? withLabels(cells, columns) : line);
+    if (!line.table) columns = null;
+    const cells = line.text.split('|').map((cell) => cell.trim());
+    const header = line.table ? headerOf(cells) : null;
+    if (header) columns = header;
+    else out.push(columns ? withLabels(cells, columns) : line.text);
   }
   return out;
 }
 
-/** The labels of a header row, or null when the row is not one. */
+/** The labels of a header row (any column may be the subject's, R3-4), or null. */
 function headerOf(cells: readonly string[]): (string | null)[] | null {
-  const [first = ''] = cells;
-  if (!/^(assunto|topico|tema)s?$/u.test(fold(first))) return null;
-  return cells.map(
+  const labels = cells.map(
     (cell) =>
       COLUMN_LABELS.find(([label]) => label.test(fold(cell)))?.[1] ?? null,
   );
+  return labels.includes('name') ? labels : null;
 }
 
+/** The row with the subject's cell first and each labelled cell prefixed (R3-3). */
 function withLabels(
   cells: readonly string[],
   columns: readonly (string | null)[],
 ): string {
-  return cells
+  const name = cells[columns.indexOf('name')] ?? '';
+  const rest = cells
+    .filter((_, at) => columns[at] !== 'name')
     .map((cell, at) => {
-      const label = columns[at];
-      return label && !cell.includes(':') ? `${label}: ${cell}` : cell;
-    })
-    .join(' | ');
+      const label = columns.filter((one) => one !== 'name')[at];
+      const already = COLUMN_LABELS.find(([, name]) => name === label)?.[0];
+      return label && !already?.test(fold(cell)) ? `${label}: ${cell}` : cell;
+    });
+  return [name, ...rest].join(' | ');
 }
 
-/** A citation marker ("[1]", "[2, 3]") is not part of a subject's name. */
+/** A citation marker ("[1]", "[2, 3]", the app's "[1@p.2]") is not part of a name (R3-1). */
 const withoutCitations = (text: string): string =>
-  text.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/gu, '').trim();
+  text
+    .replace(/\s*\[\d{1,4}(?:@[^\]]*)?(?:\s*,\s*\d{1,4}(?:@[^\]]*)?)*\]/gu, '')
+    .trim();
 
-function rowText(line: string): string | null {
+function rowText(line: string): PathLine | null {
   const plain = line.replaceAll('**', '');
-  return (
-    (
-      TABLE_ROW.exec(plain)?.[1] ??
-      PATH_LINE.exec(plain)?.[1] ??
-      null
-    )?.trim() ?? null
-  );
+  const table = TABLE_ROW.exec(plain)?.[1];
+  if (table !== undefined) return { text: table.trim(), table: true };
+  const item = PATH_LINE.exec(plain)?.[1];
+  return item === undefined ? null : { text: item.trim(), table: false };
 }
 
 interface PathRow {
@@ -482,10 +489,7 @@ function rowOf(line: string, cardSize: number): PathRow {
   const [name = '', ...fields] = line.split('|').map((part) => part.trim());
   const field = (label: RegExp) => {
     const found = fields.find((one) => label.test(fold(one)));
-    if (found === undefined) return '';
-    return found.includes(':')
-      ? found.replace(/^[^:]*:/u, '')
-      : fold(found).replace(label, '');
+    return found === undefined ? '' : valueOf(found, label);
   };
   const goals = (field(GOALS_LABEL).match(/\d+/gu) ?? [])
     .map(Number)
@@ -501,6 +505,18 @@ function rowOf(line: string, cardSize: number): PathRow {
       .sort((a, b) => a - b)
       .slice(0, MAX_GOALS),
   };
+}
+
+/**
+ * A labelled field's value: after "label:" when the label is all that comes before the colon,
+ * else the field without its label ("metas 1, 2", "Meta 1: prova", R3-3).
+ */
+function valueOf(field: string, label: RegExp): string {
+  const colon = field.indexOf(':');
+  const head = colon < 0 ? '' : fold(field.slice(0, colon));
+  if (colon >= 0 && head.replace(label, '').trim() === '')
+    return field.slice(colon + 1);
+  return fold(field).replace(label, '');
 }
 
 /** The first field that is a depth word, with any punctuation around it ("Essencial."). */

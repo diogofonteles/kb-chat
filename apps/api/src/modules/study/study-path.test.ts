@@ -328,4 +328,23 @@ describe('study path rules (KBC-201)', () => {
       },
     ]);
   });
+
+  it('R3: the app’s citations, a list after a table, colons in cells and the subject in any column', () => {
+    const answer = [
+      '| Nº | Assunto | Profundidade | Pré-requisitos | Metas |',
+      '|:---:|---|---|---|---|',
+      '| 1 | Enzimas [1@p.2] | essencial | — | Meta 1: prova |',
+      '| 2 | Glicólise | essencial | Enzimas: cinética, Enzimas [2@3:10] | 2 |',
+      '',
+      '- Lipídios | essencial | metas: 1',
+    ].join('\n');
+    const items = parsePath(answer, [], 3);
+    expect(
+      items.map((one) => [one.node, one.depth, one.requires, one.goals]),
+    ).toEqual([
+      ['enzimas', 'essential', [], [1]],
+      ['glicolise', 'essential', ['enzimas'], [2]],
+      ['lipidios', 'essential', [], [1]],
+    ]);
+  });
 });
