@@ -229,10 +229,10 @@ export class StudyTutor {
       asked: turn.at.ask.solution,
     });
     const { errorKind } = reply;
-    const text = reply.held ? HELD_SOLUTION : reply.message;
+    const text = reply.held || !reply.message ? HELD_SOLUTION : reply.message;
     return {
       messages: [this.say(text, { ...move, errorKind, sources })],
-      state: stateAfter(state, { ...move, errorKind }),
+      state: stateAfter(state, { ...move, errorKind, right: reply.right }),
     };
   }
 
@@ -525,28 +525,34 @@ function stateAfter(
     readonly strategy: StudyTutorStrategy | null;
     readonly detour: StudyTutorDetour | null;
     readonly errorKind: StudyErrorKind | null;
+    readonly right: boolean;
   },
 ): TutorState {
   return {
-    hints: hintsAfter(state.hints, reply.strategy, reply.errorKind),
+    hints: hintsAfter(state.hints, reply),
     strategy: reply.strategy ?? state.strategy,
     detour: reply.detour,
     check: null,
   };
 }
 
-/** BR-1: a wrong attempt answered with a hint counts; the solution starts over. */
+/**
+ * BR-1: a wrong attempt answered with a hint counts; the solution, or an attempt judged right
+ * ("Tipo de erro: nenhum", or an answer with no error), starts the count over.
+ */
 function hintsAfter(
   hints: number,
-  strategy: StudyTutorStrategy | null,
-  errorKind: StudyErrorKind | null,
+  reply: {
+    readonly strategy: StudyTutorStrategy | null;
+    readonly errorKind: StudyErrorKind | null;
+    readonly right: boolean;
+  },
 ): number {
+  const { strategy, errorKind } = reply;
   if (strategy === 'solution') return 0;
-  const hint = strategy === 'hint' || strategy === 'question';
-  if (hint) return errorKind !== null ? hints + 1 : hints;
-  // A right attempt (an answer or a check with no error) starts the count over.
-  const right = strategy === 'answer' || strategy === 'check';
-  return right && errorKind === null ? 0 : hints;
+  if (errorKind !== null)
+    return strategy === 'hint' || strategy === 'question' ? hints + 1 : hints;
+  return reply.right || strategy === 'answer' ? 0 : hints;
 }
 
 /** BR-3: a change of strategy always says why; the model's sentence, else one from the error. */

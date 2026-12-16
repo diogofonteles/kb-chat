@@ -108,6 +108,7 @@ function ruleLines(input: TutorContext): string[] {
     input.solution
       ? 'Agora mostre a solução comentada, passo a passo, com a citação da fonte (Estratégia: solução).'
       : `Pistas já dadas: ${input.hints} de 2. Diante de uma tentativa errada, dê só a menor pista útil (Estratégia: pista ou pergunta) e nunca a solução.`,
+    'Quando a tentativa estiver certa, escreva "Tipo de erro: nenhum" e "Estratégia: resposta", confirme e siga.',
     ...ERROR_RULES,
     'Use só o acervo. Se o acervo não cobrir o que foi perguntado, diga que o acervo não cobre e não invente.',
   );
@@ -133,6 +134,8 @@ export function checkQuestion(input: {
 /** The tutor's reply read back; a reply without the format is all message, strategy unknown. */
 export interface TutorReply {
   readonly errorKind: StudyErrorKind | null;
+  /** "Tipo de erro: nenhum" written out: the attempt was judged right (BR-1). */
+  readonly right: boolean;
   readonly strategy: StudyTutorStrategy | null;
   /** A prerequisite's name, "end" when coming back, or null. */
   readonly detour: string | null;
@@ -160,6 +163,7 @@ export function parseTutorReply(answer: string): TutorReply {
   const message = [fields.get('mensagem') ?? '', rest].join('\n').trim();
   return {
     errorKind: errorKindOf(fields.get('tipo de erro') ?? ''),
+    right: fold(fields.get('tipo de erro') ?? '').startsWith('nenhum'),
     strategy: strategyOf(fields.get('estrategia') ?? ''),
     detour: detourOf(fields.get('desvio') ?? ''),
     reason: fields.get('motivo')?.trim() || null,

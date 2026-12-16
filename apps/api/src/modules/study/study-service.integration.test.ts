@@ -1543,7 +1543,14 @@ describe('tutor (KBC-204)', () => {
     const { runner, questions } = scriptedRunner([
       hint('Confira o investimento [1@p.12].'),
       hint('Some os ATP do pagamento [1@p.12].'),
-      { text: tutorSays({ strategy: 'resposta', message: 'Isso [1@p.12].' }) },
+      // A right attempt confirmed with a question, as a model often does (review R2).
+      {
+        text: tutorSays({
+          kind: 'nenhum',
+          strategy: 'pergunta',
+          message: 'Isso. E por quê [1@p.12]?',
+        }),
+      },
       hint('Releia a fase de pagamento [1@p.12].'),
     ]);
     for (const text of ['4', '6', '2', '8'])

@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -49,9 +49,15 @@ const thread = (over: Partial<StudyTutorThread> = {}): StudyTutorThread => ({
 async function open(
   answer: StudyTutorThread | 500,
   api: Partial<Record<keyof StudyTutorApi, unknown>> = {},
+  inputs: Record<string, unknown> = {},
 ) {
   const rendered = await render(StudyTutor, {
-    inputs: { topic: 'bioquimica', node: 'glicolise', name: 'Glicólise' },
+    inputs: {
+      topic: 'bioquimica',
+      node: 'glicolise',
+      name: 'Glicólise',
+      ...inputs,
+    },
     providers: [
       provideZonelessChangeDetection(),
       provideHttpClient(),
@@ -257,8 +263,49 @@ describe('StudyTutor (KBC-204)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
     await fixture.whenStable();
     const link = document.querySelector('.message a');
+    expect(link).toBeTruthy();
     if (link) fireEvent.click(link);
     expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('review R1: what is written comes from the page and goes back to it, so a source opened meanwhile loses nothing', async () => {
+    const { fixture } = await open(thread(), {}, { draft: 'Já escrevi isto' });
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>('Sua tentativa ou pergunta')
+        .value,
+    ).toBe('Já escrevi isto');
+    const changed = vi.fn();
+    fixture.componentInstance.draft.subscribe(changed);
+    type('Já escrevi isto e mais');
+    expect(changed).toHaveBeenCalledWith('Já escrevi isto e mais');
+  });
+
+  it('review R1: on a phone the reply takes the focus, so the keyboard does not cover it', async () => {
+    const ask = vi.fn(() => of(thread({ messages: [message()] })));
+    const { fixture } = await open(thread(), { ask }, { sheet: true });
+    type('O saldo é 4');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    await fixture.whenStable();
+    expect(document.activeElement?.classList.contains('message')).toBe(true);
+  });
+
+  it('review R1: a conversation moved in another tab is read again', async () => {
+    const ask = vi.fn(() =>
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { error: { code: 'STUDY_TUTOR_CHANGED', message: 'x' } },
+          }),
+      ),
+    );
+    const { fixture } = await open(thread(), { ask });
+    type('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    TestBed.tick();
+    TestBed.inject(HttpTestingController).expectOne(URL).flush(thread());
+    await fixture.whenStable();
+    expect(screen.getByRole('alert').textContent).toContain('outra aba');
   });
 
   it('a failed message says so and keeps what was written', async () => {

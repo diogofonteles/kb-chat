@@ -71,6 +71,7 @@ describe('parseTutorReply (KBC-204)', () => {
     );
     expect(reply).toEqual({
       errorKind: 'concept_gap',
+      right: false,
       strategy: 'detour',
       detour: 'Enzimas',
       reason: 'Falta o fundamento.',
@@ -103,6 +104,7 @@ describe('parseTutorReply (KBC-204)', () => {
   it('a reply without the format is all message, with nothing known', () => {
     expect(parseTutorReply('Só um texto.')).toEqual({
       errorKind: null,
+      right: false,
       strategy: null,
       detour: null,
       reason: null,
@@ -122,5 +124,19 @@ describe('parseTutorReply (KBC-204)', () => {
         'Tipo de erro: distração\nEstratégia: pista\nConfira o investimento.',
       ),
     ).toMatchObject({ strategy: 'hint', message: 'Confira o investimento.' });
+  });
+
+  it('BR-1 (review R2): a right attempt is asked for as "nenhum" and read back as right', () => {
+    expect(tutorQuestion(CONTEXT)).toContain(
+      'Quando a tentativa estiver certa, escreva "Tipo de erro: nenhum"',
+    );
+    expect(
+      parseTutorReply(
+        'Tipo de erro: nenhum\nEstratégia: pergunta\nMensagem: Isso.',
+      ).right,
+    ).toBe(true);
+    expect(parseTutorReply('Estratégia: pergunta\nMensagem: E?').right).toBe(
+      false,
+    );
   });
 });
