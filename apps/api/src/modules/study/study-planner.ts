@@ -137,7 +137,7 @@ export function daysToExam(
 }
 
 /** America/Recife has no daylight saving time: the app's days are always 24 h long. */
-const DAY = 24 * 60 * 60 * 1000;
+export const DAY = 24 * 60 * 60 * 1000;
 
 function examClose(examDate: string | null, now: string): boolean {
   const days = daysToExam(examDate, now);
@@ -295,7 +295,7 @@ function untilExam(input: WeekInput): number | null {
 }
 
 /** The blocks' minutes on each day in [from, to) (instants at the app's midnights). */
-function minutesBetween(
+export function minutesBetween(
   blocks: readonly StudyBlock[],
   from: number,
   to: number,
@@ -320,7 +320,7 @@ const weekdayOf = (midnight: number): number =>
   new Date(midnight + 12 * 60 * 60 * 1000).getUTCDay();
 
 /** Monday 00:00 of the week `now` falls in, in the app's calendar. */
-function mondayOf(now: string): number {
+export function mondayOf(now: string): number {
   const today = startOfAppDay(new Date(now)).getTime();
   const back = (weekdayOf(today) + 6) % 7;
   return today - back * DAY;
