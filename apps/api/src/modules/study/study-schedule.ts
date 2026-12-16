@@ -67,6 +67,19 @@ export function examLimit(examDate: string | null, now: Date): string | null {
   return new Date(eve > now.getTime() ? eve : exam).toISOString();
 }
 
+/**
+ * BR-6 when the date is saved: cards due after the exam come to the day before at noon, or
+ * to now once that has passed (an exam saved hours before it still brings them forward).
+ */
+export function examDeadline(
+  examDate: string | null,
+  now: Date,
+): string | null {
+  const limit = examLimit(examDate, now);
+  if (!limit || !examDate) return limit;
+  return limit.startsWith(examDate) ? now.toISOString() : limit;
+}
+
 /** BR-3: the grade the tutor's correction suggests; the person may change it. */
 export function gradeOf(score: number): StudyGrade {
   if (score >= 1) return 'easy';

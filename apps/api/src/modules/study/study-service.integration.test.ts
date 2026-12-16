@@ -11,6 +11,7 @@ import type { CatalogEntry } from '../catalog/index.js';
 import { StudyMap } from './study-map.js';
 import { StudyService, nextActivity, type StudyTurn } from './study-service.js';
 import { StudyReviews } from './study-reviews.js';
+import { firstSchedule } from './study-schedule.js';
 import { LESSON_START } from './study-prompts.js';
 
 const TOPIC = 'bioquimica';
@@ -962,6 +963,64 @@ describe('spaced review (KBC-203)', () => {
     expect(tutor.questions).toEqual([]);
     // Back at the person's level, the cards are there again, untouched.
     expect((await service.reviews.all(key, studentView))[0]).toEqual(card);
+  });
+
+  it('review R2: a card whose subject left the map is gone; one of the person’s own stays', async () => {
+    const store = memoryStudyStore();
+    const off = new Set<string>();
+    const reviews = new StudyReviews({
+      store,
+      now: () => '2026-12-15T12:00:00.000Z',
+      visible: () => true,
+      subjects: () => Promise.resolve(off),
+    });
+    const key = { person: 'p-1', topic: TOPIC };
+    store.saveGoal(
+      key,
+      {
+        answers: {
+          purpose: 'p',
+          deadline: '',
+          start: '',
+          materials: '',
+          examDate: '',
+        },
+        card: ['a', 'b', 'c'],
+      },
+      '2026-12-15T12:00:00.000Z',
+    );
+    const own = reviews.create(key, {
+      kind: 'short',
+      front: 'Minha',
+      back: 'B',
+    });
+    const [gone] = store.cards.add(key, [
+      {
+        card: {
+          node: 'glicolise',
+          subject: 'Glicólise',
+          kind: 'short',
+          origin: 'lesson',
+          originKey: 'lesson:glicolise:t:1',
+          front: 'Da aula',
+          back: 'B',
+          source: null,
+          docs: [],
+        },
+        schedule: firstSchedule(new Date('2026-12-15T12:00:00.000Z')),
+      },
+    ]);
+    expect((await reviews.all(key, studentView)).map((c) => c.id)).toEqual([
+      own.id,
+    ]);
+    expect(
+      (await reviews.queue(key, studentView)).cards.map((c) => c.id),
+    ).toEqual([own.id]);
+    await expect(
+      reviews.grade(key, { id: gone?.id ?? 0, view: studentView }, 'good'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    off.add('glicolise');
+    expect(await reviews.all(key, studentView)).toHaveLength(2);
   });
 
   it('review R1: a lesson written again gives its own cards, not blocked by the old ones', async () => {

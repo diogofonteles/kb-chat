@@ -4,6 +4,7 @@ import {
   MAX_LESSON_CARDS,
   cardFromError,
   cardsFromLesson,
+  examDeadline,
   examLimit,
   firstSchedule,
   gradeOf,
@@ -73,6 +74,13 @@ describe('spaced review schedule (KBC-203)', () => {
     });
     expect(graded.due > now.toISOString()).toBe(true);
     expect(graded.due <= '2026-12-25T00:00:00.000Z').toBe(true);
+  });
+
+  it('BR-6 (review R2): an exam saved hours before it brings cards to now, not to its day', () => {
+    const now = new Date('2026-12-24T20:00:00.000Z');
+    expect(examDeadline('2026-12-25', now)).toBe(now.toISOString());
+    expect(examDeadline('2026-12-25', NOW)).toBe('2026-12-24T12:00:00.000Z');
+    expect(examDeadline(null, NOW)).toBeNull();
   });
 
   it('BR-3: the tutor’s score suggests a grade', () => {

@@ -21,7 +21,7 @@ import { correctionQuestion } from './study-prompts.js';
 import {
   cardFromError,
   cardsFromLesson,
-  examLimit,
+  examDeadline,
   firstSchedule,
   gradeOf,
   minutesOf,
@@ -183,7 +183,7 @@ export class StudyReviews {
 
   /** BR-6: a new exam date brings every later card before it. */
   examChanged(key: StudyKey): void {
-    const limit = examLimit(this.examDate(key), new Date(this.host.now()));
+    const limit = examDeadline(this.examDate(key), new Date(this.host.now()));
     if (limit) this.host.store.cards.capDue(key, limit);
   }
 
