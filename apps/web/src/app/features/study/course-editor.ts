@@ -76,7 +76,6 @@ export class CourseEditor {
   protected readonly deviceLabels = DEVICE_LABELS;
   protected readonly today = todayOnDevice();
 
-  /** A name for each discipline, and no date before today (AC-6, the API checks it too). */
   /** Each collection's discipline: one collection studies one discipline (ADR 0043 §14). */
   private readonly links = computed(
     () =>
@@ -87,6 +86,7 @@ export class CourseEditor {
       ),
   );
 
+  /** A name for each discipline, and no date before today (AC-6, the API checks it too). */
   protected readonly valid = computed(() => {
     const { disciplines } = this.draft();
     const linked = disciplines.filter((one) => one.topic !== null);

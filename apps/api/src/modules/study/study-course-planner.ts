@@ -172,15 +172,20 @@ interface Reservation {
 function reserve(input: CourseInput, today: number): Reservation {
   const coverage = new Map<StudyDeadline, Covered>();
   const needs = new Map<CourseGoal, number>();
+  // What the reservation has given each goal so far: its next deadline needs only the rest.
+  const given = new Map<CourseGoal, number>();
   let used = 0;
   let slack = Number.POSITIVE_INFINITY;
   for (const { goal, deadline } of deadlinesInOrder(input.goals, today)) {
     const until = minutesBetween(input.blocks, today, dayOf(deadline.date));
-    const need = Math.max(0, goal.left * goal.lesson - (needs.get(goal) ?? 0));
+    const need = Math.max(0, goal.left * goal.lesson - (given.get(goal) ?? 0));
     const taken = Math.max(0, Math.min(need, until - used));
     slack = Math.min(slack, until - used - need);
     used += taken;
-    if (need > 0) needs.set(goal, (needs.get(goal) ?? 0) + need);
+    given.set(goal, (given.get(goal) ?? 0) + taken);
+    // A deadline today gets no time from the reservation, so it puts its goal in no one's way.
+    if (need > 0 && !needs.has(goal) && dayOf(deadline.date) > today)
+      needs.set(goal, need);
     const missing = Math.ceil(need - taken);
     coverage.set(deadline, {
       ...deadline,

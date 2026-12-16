@@ -8,6 +8,7 @@ import {
 
 // Wednesday 16 Dec 2026, 10:00 in Recife.
 const NOW = '2026-12-16T13:00:00.000Z';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAYS = [
   { days: [1, 2, 3, 4, 5], minutes: 60, device: 'desktop' as const },
 ];
@@ -255,4 +256,125 @@ describe('the plan across goals (KBC-207)', () => {
     ).toBe('bioquimica');
     expect(chooseGoal(input([near, other]), () => false)).toBeNull();
   });
+
+  it('R3: over many random grids, a deadline shown as covered is met by following the plan', () => {
+    let seed = 7;
+    const random = () =>
+      (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const pick = (n: number) => Math.floor(random() * n);
+    const start = Date.parse(NOW);
+    const results = Array.from({ length: 200 }, () => {
+      const days = [0, 1, 2, 3, 4, 5, 6].filter(() => random() < 0.6);
+      const block = {
+        days: days.length ? days : [1],
+        minutes: 10 + pick(80),
+        device: 'desktop' as const,
+      };
+      const goals = Array.from({ length: 1 + pick(4) }, (_, n) =>
+        goal(`g${n}`, {
+          weight: 1 + pick(3),
+          left: 1 + pick(60),
+          lesson: 5 + pick(20),
+          deadlines: Array.from({ length: pick(3) }, () => ({
+            kind: random() < 0.5 ? ('exam' as const) : ('delivery' as const),
+            date: new Date(start + pick(40) * DAY_MS)
+              .toISOString()
+              .slice(0, 10),
+            title: '',
+          })),
+        }),
+      );
+      return followPlan(goals, block);
+    });
+    expect(results.reduce((sum, one) => sum + one.checked, 0)).toBeGreaterThan(
+      50,
+    );
+    expect(results.flatMap((one) => one.broken)).toEqual([]);
+  }, 60_000);
+
+  it("R3-01: when a goal's first deadline does not fit, its later one says what is missing", () => {
+    const week = courseWeek(
+      input(
+        [
+          goal('g1', {
+            weight: 4,
+            left: 45,
+            lesson: 22,
+            deadlines: [
+              { kind: 'exam', date: '2026-12-29', title: '' },
+              { kind: 'exam', date: '2027-01-14', title: '' },
+            ],
+          }),
+        ],
+        { blocks: [{ days: [4, 6], minutes: 26, device: 'desktop' }] },
+      ),
+    );
+    expect(week.goals[0]?.deadlines.map((one) => one.covered)).toEqual([
+      false,
+      false,
+    ]);
+  });
 });
+
+interface Block { days: number[]; minutes: number; device: 'desktop' }
+
+/**
+ * Follows "Estudar agora" for 45 days from NOW, a lesson at a time inside the block, and
+ * says which deadlines the first week showed as covered still had lessons left on their day.
+ */
+function followPlan(
+  start: CourseGoal[],
+  block: Block,
+): { checked: number; broken: string[] } {
+  let goals = start;
+  const claimed = courseWeek(input(goals, { blocks: [block] })).goals.flatMap(
+    (one) =>
+      one.deadlines
+        .filter((deadline) => deadline.covered)
+        .map((deadline) => ({ key: one.key, date: deadline.date })),
+  );
+  const out = { checked: 0, broken: [] as string[] };
+  const carry = new Map<string, number>();
+  for (let day = 0; day < 45; day += 1) {
+    const at = new Date(Date.parse(NOW) + day * DAY_MS);
+    const today = claimed.filter(
+      (one) => one.date === at.toISOString().slice(0, 10),
+    );
+    out.checked += today.length;
+    out.broken.push(
+      ...today
+        .filter((one) => (goals.find((g) => g.key === one.key)?.left ?? 0) > 0)
+        .map((one) => `${one.key}:${one.date}`),
+    );
+    const minutes = block.days.includes(at.getUTCDay()) ? block.minutes : 0;
+    goals = studyDay(goals, { at: at.toISOString(), minutes, block, carry });
+  }
+  return out;
+}
+
+/** One day of following the plan: each lesson goes to the goal chosen for now. */
+function studyDay(
+  goals: CourseGoal[],
+  day: {
+    at: string;
+    minutes: number;
+    block: Block;
+    carry: Map<string, number>;
+  },
+): CourseGoal[] {
+  let left = day.minutes;
+  let now = goals;
+  while (left > 0) {
+    const chosen = chooseGoal(input(now, { blocks: [day.block], now: day.at }));
+    if (!chosen) break;
+    const spent = Math.min(left, chosen.lesson);
+    left -= spent;
+    const total = (day.carry.get(chosen.key) ?? 0) + spent;
+    const lessons = Math.floor(total / chosen.lesson);
+    day.carry.set(chosen.key, total - lessons * chosen.lesson);
+    now = now.map((g) =>
+      g.key === chosen.key ? { ...g, left: Math.max(0, g.left - lessons) } : g,
+    );
+  }
+  return now;
+}
