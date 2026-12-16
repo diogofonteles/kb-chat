@@ -170,6 +170,8 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.bookmarkLimit:Você chegou ao limite de 1.000 marcadores nesta mídia. Apague algum para marcar outro.`,
   VIEW_CHANGED: () =>
     $localize`:@@error.viewChanged:Esta aba estava em outra visão. Recarregando…`,
+  STUDY_PATH_CYCLE: () =>
+    $localize`:@@error.studyPathCycle:Essa dependência fecharia um ciclo no percurso.`,
   NOT_WHILE_ACTING: () =>
     $localize`:@@error.notWhileActing:Isto só a própria pessoa pode fazer.`,
   TOPIC_EXISTS: () =>

@@ -7,27 +7,26 @@ import {
   studyLessonSchema,
   studyHiddenRequestSchema,
   studyStateSchema,
-  topicSlugSchema,
   type ResearchEvent,
 } from '@kb-chat/contracts';
-import type {
-  FastifyBaseLogger,
-  FastifyInstance,
-  FastifyPluginAsync,
-  FastifyReply,
-  FastifyRequest,
-  RawReplyDefaultExpression,
-  RawRequestDefaultExpression,
-  RawServerDefault,
-} from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { AppError } from '../../app-error.js';
 import type { ResearchRunnerPort } from '../../ports/research-runner.js';
 import { levelViewOf } from '../access-levels/index.js';
 import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
+import { registerPath } from './path-routes.js';
+import {
+  abortOnDisconnect,
+  keyOf,
+  openStream,
+  topicParams,
+  type Typed,
+  type Wiring,
+} from './study-http.js';
 import { isNodeId } from './study-map.js';
-import type { StudyService, StudyTurn } from './study-service.js';
+import type { StudyService } from './study-service.js';
 
 export interface StudyRouteOptions {
   readonly service: StudyService;
@@ -43,7 +42,6 @@ const STUDY_ACCESS: RouteAccess = { topicParam: 'topic', feature: 'research' };
 /** A master hides study mode from a collection (D2). */
 const MASTER_ACCESS: RouteAccess = { ...STUDY_ACCESS, master: true };
 
-const topicParams = z.object({ topic: topicSlugSchema });
 const lessonParams = topicParams.extend({
   node: z.string().refine(isNodeId, 'not a subject id'),
 });
@@ -53,43 +51,8 @@ export const STUDY_AI_ROUTES = [
   '/api/v1/topics/:topic/study/goal/draft',
   '/api/v1/topics/:topic/study/lessons/:node',
   '/api/v1/topics/:topic/study/lessons/:node/close',
+  '/api/v1/topics/:topic/study/path',
 ] as const;
-
-const keyOf = (request: FastifyRequest, topic: string) => ({
-  person: principalOf(request),
-  topic,
-});
-
-/** Aborts the AI call when the client goes away. */
-function abortOnDisconnect(reply: FastifyReply): AbortSignal {
-  const abort = new AbortController();
-  reply.raw.on('close', () => {
-    if (!reply.raw.writableFinished) abort.abort();
-  });
-  return abort.signal;
-}
-
-type Typed = FastifyInstance<
-  RawServerDefault,
-  RawRequestDefaultExpression,
-  RawReplyDefaultExpression,
-  FastifyBaseLogger,
-  ZodTypeProvider
->;
-
-/** What each group of routes needs: the service, the AI routes' config and the person's turn. */
-interface Wiring {
-  readonly service: StudyService;
-  readonly aiConfig: {
-    readonly access: RouteAccess;
-    readonly rateLimit: object;
-  };
-  readonly turnOf: (
-    request: FastifyRequest,
-    reply: FastifyReply,
-    topic: string,
-  ) => StudyTurn;
-}
 
 /** Study mode (KBC-200, ADR 0043): a goal, the map's subjects, lessons and where one stopped. */
 export const studyRoutes =
@@ -103,6 +66,8 @@ export const studyRoutes =
         rateLimit: { max: options.ratePerMinute, timeWindow: '1 minute' },
       },
       turnOf: turnFor(options),
+      refuseWhenHidden: (request, topic) =>
+        refuseWhenHidden(options.service, request, topic),
     };
     registerState(typed, wiring);
     registerGoal(typed, wiring);
@@ -111,6 +76,7 @@ export const studyRoutes =
     registerLessonRun(typed, wiring);
     registerClose(typed, wiring);
     registerHidden(typed, wiring);
+    registerPath(typed, wiring);
     await Promise.resolve();
   };
 
@@ -322,14 +288,3 @@ const noCall = (): ResearchEvent => ({
   interrupted: false,
   steps: 0,
 });
-
-function openStream(reply: FastifyReply): (event: ResearchEvent) => void {
-  reply.hijack();
-  reply.raw.writeHead(200, {
-    'content-type': 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-cache, no-transform',
-    connection: 'keep-alive',
-    'x-accel-buffering': 'no',
-  });
-  return (event) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
-}

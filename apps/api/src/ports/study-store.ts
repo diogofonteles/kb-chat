@@ -1,4 +1,11 @@
-import type { AnswerSource, StudyAnswers, StudyGoal } from '@kb-chat/contracts';
+import type {
+  AnswerSource,
+  StudyAnswers,
+  StudyGoal,
+  StudyPathStoredEdit,
+  StudyPathItem,
+  StudyPathOrigin,
+} from '@kb-chat/contracts';
 
 /** One person's goal for one collection (KBC-200, ADR 0043). */
 export interface StudyKey {
@@ -24,6 +31,15 @@ export interface StoredProgress {
   readonly at: string;
 }
 
+/** A generated study path (KBC-201), before the person's edits. */
+export interface StoredPath {
+  readonly origin: StudyPathOrigin;
+  readonly items: readonly StudyPathItem[];
+  /** The ids of the collection's documents the person saw when it was made (BR-6). */
+  readonly docs: readonly string[];
+  readonly generatedAt: string;
+}
+
 /** Study state, kept in the app's state and never in the vault (BR-1). */
 export interface StudyStorePort {
   goal(key: StudyKey): StudyGoal | null;
@@ -46,4 +62,10 @@ export interface StudyStorePort {
   saveLesson(key: StudyKey, lesson: StoredLesson): StoredLesson;
   progress(key: StudyKey): StoredProgress | null;
   saveProgress(key: StudyKey, progress: StoredProgress): void;
+  path(key: StudyKey): StoredPath | null;
+  /** Replaces the generated path; the person's edits are kept (BR-5). */
+  savePath(key: StudyKey, path: StoredPath): void;
+  /** The person's edits, in the order made. */
+  pathEdits(key: StudyKey): StudyPathStoredEdit[];
+  addPathEdit(key: StudyKey, edit: StudyPathStoredEdit): void;
 }

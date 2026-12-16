@@ -5,12 +5,17 @@ import {
   answerSourceSchema,
   studyAnswersSchema,
   studyCardSchema,
+  studyPathStoredEditSchema,
+  studyPathOriginSchema,
+  studyPathItemSchema,
   type StudyAnswers,
   type StudyGoal,
+  type StudyPathStoredEdit,
 } from '@kb-chat/contracts';
 import { z } from 'zod';
 import type {
   StoredLesson,
+  StoredPath,
   StoredProgress,
   StudyKey,
   StudyStorePort,
@@ -65,7 +70,29 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 3,
+    name: 'study paths and the person edits of them',
+    sql: `
+      CREATE TABLE study_paths (
+        goal_id INTEGER PRIMARY KEY REFERENCES study_goals (id) ON DELETE CASCADE,
+        origin TEXT NOT NULL,
+        items TEXT NOT NULL,
+        docs TEXT NOT NULL,
+        generated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE study_path_edits (
+        goal_id INTEGER NOT NULL REFERENCES study_goals (id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        edit TEXT NOT NULL,
+        PRIMARY KEY (goal_id, seq)
+      ) STRICT;
+    `,
+  },
 ];
+
+const pathItemsSchema = z.array(studyPathItemSchema);
+const pathDocsSchema = z.array(z.string());
 
 const sourcesSchema = z.array(answerSourceSchema);
 
@@ -236,6 +263,70 @@ export class SqliteStudyStore implements StudyStorePort {
         progress.nextStep,
         progress.at,
       );
+  }
+
+  path(key: StudyKey): StoredPath | null {
+    const row = this.db
+      .prepare(
+        `SELECT p.origin, p.items, p.docs, p.generated_at
+         FROM study_paths p JOIN study_goals g ON g.id = p.goal_id
+         WHERE g.person = ? AND g.topic = ?`,
+      )
+      .get(key.person, key.topic);
+    if (!row) return null;
+    return {
+      origin: studyPathOriginSchema.parse(row['origin']),
+      items: pathItemsSchema.parse(JSON.parse(String(row['items']))),
+      docs: pathDocsSchema.parse(JSON.parse(String(row['docs']))),
+      generatedAt: String(row['generated_at']),
+    };
+  }
+
+  savePath(key: StudyKey, path: StoredPath): void {
+    const goal = this.goalId(key);
+    if (goal === null) throw new Error('study path without a goal');
+    // Read back through the same schemas: what cannot be read is never written (I1).
+    const items = pathItemsSchema.parse(path.items);
+    const docs = pathDocsSchema.parse(path.docs);
+    this.db
+      .prepare(
+        `INSERT INTO study_paths (goal_id, origin, items, docs, generated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (goal_id) DO UPDATE SET origin = excluded.origin,
+           items = excluded.items, docs = excluded.docs, generated_at = excluded.generated_at`,
+      )
+      .run(
+        goal,
+        studyPathOriginSchema.parse(path.origin),
+        JSON.stringify(items),
+        JSON.stringify(docs),
+        path.generatedAt,
+      );
+  }
+
+  pathEdits(key: StudyKey): StudyPathStoredEdit[] {
+    const rows = this.db
+      .prepare(
+        `SELECT e.edit FROM study_path_edits e JOIN study_goals g ON g.id = e.goal_id
+         WHERE g.person = ? AND g.topic = ? ORDER BY e.seq`,
+      )
+      .all(key.person, key.topic);
+    return rows.map((row) =>
+      studyPathStoredEditSchema.parse(JSON.parse(String(row['edit']))),
+    );
+  }
+
+  addPathEdit(key: StudyKey, edit: StudyPathStoredEdit): void {
+    const goal = this.goalId(key);
+    if (goal === null) throw new Error('study path edit without a goal');
+    // What cannot be read back is never written (R2-2).
+    const valid = studyPathStoredEditSchema.parse(edit);
+    this.db
+      .prepare(
+        `INSERT INTO study_path_edits (goal_id, seq, edit)
+         VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM study_path_edits WHERE goal_id = ?), ?)`,
+      )
+      .run(goal, goal, JSON.stringify(valid));
   }
 
   private goalId(key: StudyKey): number | null {

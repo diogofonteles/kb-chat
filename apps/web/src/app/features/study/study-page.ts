@@ -30,14 +30,16 @@ import { CollectionHeading } from '@features/chat/collection-heading.js';
 import { DocumentPanel } from '@features/document/document-panel.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import { map, type Observable } from 'rxjs';
+import { StudyPathPanel } from './study-path.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
 
 /** Why this is the next activity (KBC-200 FR-3). */
 const REASONS: Record<StudyNext['reason'], () => string> = {
-  first: () =>
-    $localize`:@@study.reasonFirst:É o primeiro assunto do mapa do acervo.`,
+  first: () => $localize`:@@study.reasonFirst:É o primeiro assunto a estudar.`,
   continue: () =>
     $localize`:@@study.reasonContinue:É o assunto seguinte ao que você estudou por último.`,
+  unlocked: () =>
+    $localize`:@@study.reasonUnlocked:Você já estudou ou já sabe o que ele pede antes.`,
   done: () =>
     $localize`:@@study.reasonDone:Você já passou por todos os assuntos; reveja o último.`,
 };
@@ -58,7 +60,15 @@ const EMPTY_ANSWERS: StudyAnswers = {
  */
 @Component({
   selector: 'app-study-page',
-  imports: [RouterLink, StudyLesson, DocumentPanel, UiBanner, UiButton, UiIcon],
+  imports: [
+    RouterLink,
+    StudyLesson,
+    StudyPathPanel,
+    DocumentPanel,
+    UiBanner,
+    UiButton,
+    UiIcon,
+  ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -210,11 +220,22 @@ export class StudyPage {
     this.focusAfterRender('#lesson-title');
   }
 
+  /** The path changed on the server: read the state again. */
+  protected refresh(): void {
+    this.written.set(null);
+    this.loaded.reload();
+  }
+
   /** Back from a lesson: to the subject list, focus on its heading (WCAG 2.4.3). */
   protected backToSubjects(): void {
     this.lesson.set(null);
     this.opened.set(null);
-    this.focusAfterRender('#subjects-title', '#next-title', '#study-title');
+    this.focusAfterRender(
+      '#path-title',
+      '#subjects-title',
+      '#next-title',
+      '#study-title',
+    );
   }
 
   /** "Esconder/Mostrar o modo de estudo" (D2): masters only. */

@@ -472,6 +472,9 @@ async function registerStudy(
     vault,
     // The collection with its sub-collections, by the ids a source carries (ADR 0028).
     entryOf: (topic, id) => catalog.scopeView(topic)?.entries.get(id),
+    entriesOf: (topic) => [
+      ...(catalog.scopeView(topic)?.entries.values() ?? []),
+    ],
     titleOf: (topic) => catalog.get(topic)?.topic.title ?? topic,
     now: () => new Date().toISOString(),
   });
