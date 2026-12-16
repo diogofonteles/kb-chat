@@ -2027,3 +2027,149 @@ describe('mastery and progress (KBC-205)', () => {
     expect(kinds).toContainEqual(['lipidios', 'card', true]);
   });
 });
+
+describe('the plan by time and device (KBC-206)', () => {
+  const item = (node: string, name: string, goals: number[] = [1]) => ({
+    node,
+    name,
+    depth: 'essential' as const,
+    requires: [],
+    goals,
+  });
+
+  /** Tuesday 15 Dec 2026, 07:00 in Recife; a path of three subjects. */
+  function planned(examDate = '') {
+    const at = '2026-12-15T10:00:00.000Z';
+    const context = setup(ENTRIES, () => at);
+    const { store, key } = context;
+    const goal = store.goal(key);
+    if (goal)
+      store.saveGoal(
+        key,
+        { answers: { ...goal.answers, examDate }, card: goal.card },
+        at,
+      );
+    store.savePath(key, {
+      origin: 'map',
+      docs: [HANDOUT],
+      generatedAt: at,
+      items: [
+        item('glicolise', 'Glicólise'),
+        item('ciclo-de-krebs', 'Ciclo de Krebs'),
+        item('lipidios', 'Lipídios', [2]),
+      ],
+    });
+    return context;
+  }
+
+  const dueCards = (store: ReturnType<typeof setup>['store'], n: number) =>
+    store.cards.add(
+      { person: 'p-1', topic: TOPIC },
+      Array.from({ length: n }, (_, i) => ({
+        card: {
+          node: 'glicolise',
+          subject: 'Glicólise',
+          kind: 'short' as const,
+          origin: 'lesson' as const,
+          originKey: `lesson:glicolise:t:${i}`,
+          front: `Pergunta ${i}`,
+          back: 'B',
+          source: null,
+          docs: [],
+        },
+        schedule: firstSchedule(new Date('2026-12-14T10:00:00.000Z')),
+      })),
+    );
+
+  it('AC-1: 10 min on the phone with 12 cards due: the review first, with its time', async () => {
+    const { service, key, store } = planned();
+    dueCards(store, 12);
+    const plan = await service.plans.plan(
+      key,
+      { minutes: 10, device: 'phone' },
+      studentView,
+    );
+    expect(plan.activity).toMatchObject({
+      kind: 'cards',
+      cards: 12,
+      minutes: 6,
+      reason: 'reviews_due',
+    });
+  });
+
+  it('AC-2: 60 min on the computer, no reviews, exam in 5 days: a full lesson of the exam’s subject', async () => {
+    const { service, key, store } = planned('2026-12-20');
+    store.closeLesson(key, 'glicolise', '2026-12-14T10:00:00.000Z');
+    service.plans.saveAvailability(key, { blocks: [], weights: { '2': 3 } });
+    const plan = await service.plans.plan(
+      key,
+      { minutes: 60, device: 'desktop' },
+      studentView,
+    );
+    expect(plan.activity).toMatchObject({
+      kind: 'lesson',
+      node: 'ciclo-de-krebs',
+      reason: 'exam_close',
+    });
+  });
+
+  it('AC-3: a week with no study is replanned: postponed, cut and whether the exam is covered', async () => {
+    const { service, key } = planned('2026-12-17');
+    service.plans.saveAvailability(key, {
+      blocks: [{ days: [1, 2, 3, 4, 5], minutes: 15, device: 'phone' }],
+      weights: {},
+    });
+    const { week } = await service.plans.plan(
+      key,
+      { device: 'phone' },
+      studentView,
+    );
+    expect(week).toMatchObject({
+      available: 75,
+      planned: ['Glicólise', 'Ciclo de Krebs', 'Lipídios'],
+      done: [],
+      postponed: ['Glicólise', 'Ciclo de Krebs'],
+      cut: ['Lipídios'],
+      examCovered: false,
+      examDate: '2026-12-17',
+    });
+  });
+
+  it('AC-4: lessons that took 25 min against 15 estimated raise the estimate', async () => {
+    const { service, key } = planned();
+    for (let n = 0; n < 10; n += 1)
+      service.plans.addTiming(key, { kind: 'lesson', minutes: 25 });
+    const plan = await service.plans.plan(
+      key,
+      { minutes: 60, device: 'desktop' },
+      studentView,
+    );
+    expect(plan.estimates.lesson).toBe(25);
+    expect(plan.activity?.minutes).toBe(25);
+  });
+
+  it('AC-5: 5 min on the phone, nothing due: a quick question, never a long answer', async () => {
+    const { service, key } = planned();
+    const plan = await service.plans.plan(
+      key,
+      { minutes: 5, device: 'phone' },
+      studentView,
+    );
+    expect(plan.activity).toMatchObject({ kind: 'quick', node: 'glicolise' });
+  });
+
+  it('negatives: another person has no plan; a weight for a line not on the card is refused', async () => {
+    const { service } = planned();
+    const other = { person: 'p-2', topic: TOPIC };
+    await expect(
+      service.plans.plan(other, { device: 'desktop' }, studentView),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(() =>
+      service.plans.addTiming(other, { kind: 'lesson', minutes: 5 }),
+    ).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
+    const { service: mine, key } = planned();
+    expect(() =>
+      mine.plans.saveAvailability(key, { blocks: [], weights: { '9': 2 } }),
+    ).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
+  });
+});

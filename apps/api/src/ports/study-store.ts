@@ -1,5 +1,6 @@
 import type { StudyCardsPort } from './study-cards.js';
 import type { StudyEvidencePort } from './study-evidence.js';
+import type { StudyPlanPort } from './study-plan.js';
 import type { StudyTutorPort } from './study-tutor.js';
 import type {
   AnswerSource,
@@ -72,6 +73,8 @@ export interface StudyStorePort {
   readonly tutor: StudyTutorPort;
   /** KBC-205: evidence, states set by hand and the diagnostic. */
   readonly evidence: StudyEvidencePort;
+  /** KBC-206: the week's availability and how long activities took. */
+  readonly plan: StudyPlanPort;
   goal(key: StudyKey): StudyGoal | null;
   saveGoal(
     key: StudyKey,

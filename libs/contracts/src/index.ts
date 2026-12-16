@@ -47,3 +47,4 @@ export * from './study-activities.js';
 export * from './study-review.js';
 export * from './study-tutor.js';
 export * from './study-progress.js';
+export * from './study-plan.js';
