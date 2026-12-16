@@ -21,8 +21,10 @@ import {
 /** Spaced review's routes (KBC-203): the queue, the cards, a grade, the tutor's reading. */
 export function registerReview(typed: Typed, wiring: Wiring): void {
   registerQueue(typed, wiring);
-  registerCards(typed, wiring);
-  registerCardEdits(typed, wiring);
+  registerList(typed, wiring);
+  registerCreate(typed, wiring);
+  registerPatch(typed, wiring);
+  registerDelete(typed, wiring);
   registerGrade(typed, wiring);
   registerCheck(typed, wiring);
 }
@@ -49,7 +51,7 @@ function registerQueue(typed: Typed, wiring: Wiring): void {
   );
 }
 
-function registerCards(typed: Typed, wiring: Wiring): void {
+function registerList(typed: Typed, wiring: Wiring): void {
   const { service } = wiring;
   typed.get(
     '/api/v1/topics/:topic/study/cards',
@@ -68,6 +70,10 @@ function registerCards(typed: Typed, wiring: Wiring): void {
       };
     },
   );
+}
+
+function registerCreate(typed: Typed, wiring: Wiring): void {
+  const { service } = wiring;
   typed.post(
     '/api/v1/topics/:topic/study/cards',
     {
@@ -87,7 +93,7 @@ function registerCards(typed: Typed, wiring: Wiring): void {
   );
 }
 
-function registerCardEdits(typed: Typed, wiring: Wiring): void {
+function registerPatch(typed: Typed, wiring: Wiring): void {
   const { service } = wiring;
   typed.patch(
     '/api/v1/topics/:topic/study/cards/:id',
@@ -109,6 +115,10 @@ function registerCardEdits(typed: Typed, wiring: Wiring): void {
       );
     },
   );
+}
+
+function registerDelete(typed: Typed, wiring: Wiring): void {
+  const { service } = wiring;
   typed.delete(
     '/api/v1/topics/:topic/study/cards/:id',
     {

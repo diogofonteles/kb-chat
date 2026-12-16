@@ -97,10 +97,7 @@ export class StudyService {
       store: deps.store,
       now: deps.now,
       visible: (topic, doc, view) => this.visible(topic, doc, view),
-      subjects: async (topic, view) => {
-        const subjects = await this.visibleSubjects(topic, view);
-        return subjects && new Set(subjects.map((one) => one.node));
-      },
+      subjects: (topic, view) => this.visibleNodes(topic, view),
     });
     this.practice = new StudyPractice({
       corrected: (key, node, correction) =>
@@ -119,6 +116,15 @@ export class StudyService {
   /** The person's goal in the collection, or null. */
   goal(key: StudyKey): StudyGoal | null {
     return this.deps.store.goal(key);
+  }
+
+  /** The ids of the subjects the person sees today (KBC-203: their cards are shown). */
+  private async visibleNodes(
+    topic: string,
+    view: LevelView,
+  ): Promise<ReadonlySet<string> | null> {
+    const subjects = await this.visibleSubjects(topic, view);
+    return subjects && new Set(subjects.map((one) => one.node));
   }
 
   /** The subjects whose lesson the person has (KBC-201: what unlocks the path). */
