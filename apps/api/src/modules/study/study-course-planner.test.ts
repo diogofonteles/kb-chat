@@ -58,29 +58,49 @@ describe('the plan across goals (KBC-207)', () => {
   it('AC-4: two exams on the same day with time for one say which is not covered and by how much', () => {
     const week = courseWeek(
       input([
-        goal('bioquimica', {
-          weight: 3,
-          left: 4,
+        goal('anatomia', {
+          left: 6,
           deadlines: [{ kind: 'exam', date: '2026-12-18', title: '' }],
         }),
-        goal('anatomia', {
-          weight: 1,
-          left: 4,
+        goal('bioquimica', {
+          left: 6,
           deadlines: [{ kind: 'exam', date: '2026-12-18', title: '' }],
         }),
       ]),
     );
-    // Wed and Thu before Friday's exams: 120 min; 90 for bioquímica (4 × 15 = 60, covered),
-    // 30 for anatomia (60 needed: 30 short). Nothing is dropped from the list.
-    const [bio, anatomy] = week.goals;
-    expect(bio?.deadlines[0]).toMatchObject({
+    // Wed and Thu before Friday's exams: 120 min; each needs 6 × 15 = 90. Equal weights: the
+    // first by name is covered, the other is 60 short. Nothing is dropped from the list.
+    const [anatomy, bio] = week.goals;
+    expect(anatomy?.deadlines[0]).toMatchObject({
       covered: true,
       missingMinutes: 0,
     });
-    expect(anatomy?.deadlines[0]).toMatchObject({
+    expect(bio?.deadlines[0]).toMatchObject({
       covered: false,
-      missingMinutes: 30,
+      missingMinutes: 60,
     });
+  });
+
+  it('BR-4: on the same day the heavier goal is covered first; a goal covered early needs nothing at its later deadline', () => {
+    const week = courseWeek(
+      input([
+        goal('anatomia', {
+          left: 6,
+          deadlines: [{ kind: 'exam', date: '2026-12-18', title: '' }],
+        }),
+        goal('bioquimica', {
+          left: 6,
+          weight: 3,
+          deadlines: [
+            { kind: 'exam', date: '2026-12-18', title: '' },
+            { kind: 'delivery', date: '2026-12-30', title: '' },
+          ],
+        }),
+      ]),
+    );
+    const [anatomy, bio] = week.goals;
+    expect(bio?.deadlines.map((one) => one.covered)).toEqual([true, true]);
+    expect(anatomy?.deadlines[0]).toMatchObject({ missingMinutes: 60 });
   });
 
   it('E6: an exam within 7 days goes first; otherwise the least time per weight', () => {

@@ -140,8 +140,8 @@ test('AC-3: two exams in the same week and weights 2:1 split the time, and both 
   for (const one of disciplines) {
     await editor.getByRole('button', { name: 'Adicionar disciplina' }).click();
     const opened = editor.locator('details.discipline').last();
-    await opened.getByLabel('Nome').fill(one.name);
-    await opened.getByLabel('Nome').blur();
+    await opened.getByLabel('Nome', { exact: true }).fill(one.name);
+    await opened.getByLabel('Nome', { exact: true }).blur();
     await opened.getByLabel('Acervo onde você estuda').selectOption(one.topic);
     await opened.getByLabel('Peso no plano').selectOption(one.weight);
     await opened

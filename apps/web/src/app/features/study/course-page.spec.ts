@@ -208,7 +208,7 @@ describe('CoursePage (KBC-207)', () => {
     );
     expect(screen.getByText('Acesso removido')).toBeTruthy();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Revisar esta disciplina' }),
+      screen.getByRole('button', { name: /Revisar esta disciplina/u }),
     );
     await fixture.whenStable();
     // The editor opens on that discipline, to link it to a collection.
@@ -237,5 +237,30 @@ describe('CoursePage (KBC-207)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Salvar grade' }));
     await fixture.whenStable();
     expect(screen.getByRole('alert').textContent).toContain('já passou');
+  });
+
+  it('R1-02: an exam saved before and now past does not block saving the grid', async () => {
+    const save = vi.fn(() => of(GRID));
+    const past: StudyCourse = {
+      ...GRID,
+      course: GRID.course && {
+        ...GRID.course,
+        disciplines: [
+          discipline({
+            key: 'bioquimica',
+            name: 'Bioquímica',
+            deadlines: [{ kind: 'exam', date: '2020-01-10', title: 'P1' }],
+          }),
+        ],
+      },
+    };
+    const { fixture } = await open(past, { save });
+    fireEvent.click(screen.getByRole('button', { name: 'Editar a grade' }));
+    await fixture.whenStable();
+    expect(
+      screen.getByLabelText('Data do prazo de Bioquímica').getAttribute('min'),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar grade' }));
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });

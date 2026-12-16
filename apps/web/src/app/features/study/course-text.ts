@@ -18,6 +18,22 @@ export const WEIGHT_LABELS: readonly string[] = [
   $localize`:@@course.weight.3:Peso 3 (mais tempo)`,
 ];
 
+/** Labels that name their discipline: the same control repeats for each one (WCAG 2.4.6). */
+export const COURSE_LABELS = {
+  kind: (name: string) =>
+    $localize`:@@course.edit.deadlineKind:Tipo do prazo de ${name}:name:`,
+  date: (name: string) =>
+    $localize`:@@course.edit.deadlineDate:Data do prazo de ${name}:name:`,
+  title: (name: string) =>
+    $localize`:@@course.edit.deadlineTitle:Nome do prazo de ${name}:name: (opcional)`,
+  removeDeadline: (name: string) =>
+    $localize`:@@course.edit.removeDeadlineOf:Remover o prazo de ${name}:name:`,
+  removeDiscipline: (name: string) =>
+    $localize`:@@course.edit.removeDisciplineOf:Tirar da grade: ${name}:name:`,
+  review: (name: string) =>
+    $localize`:@@course.grid.reviewOf:Revisar esta disciplina: ${name}:name:`,
+};
+
 /** A key for a discipline typed by hand: its name without accents, unique in the grid. */
 export function keyFor(name: string, taken: ReadonlySet<string>): string {
   const base =

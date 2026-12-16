@@ -18,7 +18,11 @@ import { UiBanner, UiButton, UiPill } from '@ui/index.js';
 import { CourseEditor } from './course-editor.js';
 import { CourseImport, type CourseProposed } from './course-import.js';
 import { CoursePlan } from './course-plan.js';
-import { DEADLINE_LABELS, STATUS_LABELS } from './course-text.js';
+import {
+  COURSE_LABELS,
+  DEADLINE_LABELS,
+  STATUS_LABELS,
+} from './course-text.js';
 
 type Mode = 'view' | 'import' | 'edit';
 
@@ -58,6 +62,7 @@ export class CoursePage {
   protected readonly focus = signal<string | null>(null);
   protected readonly statusLabels = STATUS_LABELS;
   protected readonly deadlineLabels = DEADLINE_LABELS;
+  protected readonly labels = COURSE_LABELS;
 
   /** The grid by semester, in order. */
   protected readonly semesters = computed(() => {

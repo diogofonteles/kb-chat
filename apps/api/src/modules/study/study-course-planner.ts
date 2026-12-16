@@ -95,46 +95,74 @@ export function courseWeek(input: CourseInput): {
   const weights = input.goals
     .filter(active)
     .reduce((sum, goal) => sum + goal.weight, 0);
+  const coverage = coverageOf(input, today);
   return {
     available,
-    goals: input.goals.map((goal) => {
-      const share = active(goal) && weights > 0 ? goal.weight / weights : 0;
-      return goalPlan(goal, { blocks: input.blocks, today, share, available });
-    }),
+    goals: input.goals.map((goal) => ({
+      key: goal.key,
+      name: goal.name,
+      topic: goal.topic,
+      weight: goal.weight,
+      access: goal.access,
+      minutes: Math.round(
+        active(goal) && weights > 0 ? (available * goal.weight) / weights : 0,
+      ),
+      deadlines: ahead(goal, today).map(
+        (deadline) => coverage.get(deadline) ?? unmeasured(deadline),
+      ),
+    })),
   };
 }
 
-function goalPlan(
-  goal: CourseGoal,
-  at: Share & { readonly available: number },
-): GoalPlan {
-  return {
-    key: goal.key,
-    name: goal.name,
-    topic: goal.topic,
-    weight: goal.weight,
-    access: goal.access,
-    minutes: Math.round(at.available * at.share),
-    deadlines: ahead(goal, at.today).map((one) => coverageOf(one, goal, at)),
-  };
+type Covered = GoalPlan['deadlines'][number];
+
+/** A deadline of a discipline with no collection the person sees: only its date. */
+const unmeasured = (deadline: StudyDeadline): Covered => ({
+  ...deadline,
+  covered: null,
+  missingMinutes: 0,
+});
+
+/** Every deadline of a goal the plan measures, by date, the heavier goal first on a day. */
+function deadlinesInOrder(goals: readonly CourseGoal[], today: number) {
+  return goals
+    .filter((goal) => goal.topic !== null && goal.access === 'ok')
+    .flatMap((goal) =>
+      ahead(goal, today).map((deadline) => ({ goal, deadline })),
+    )
+    .sort(
+      (a, b) =>
+        a.deadline.date.localeCompare(b.deadline.date) ||
+        b.goal.weight - a.goal.weight ||
+        a.goal.name.localeCompare(b.goal.name, 'pt-BR'),
+    );
 }
 
-interface Share {
-  readonly blocks: readonly StudyBlock[];
-  readonly today: number;
-  readonly share: number;
-}
-
-/** A deadline is covered when the goal's share of the blocks until it holds what is left. */
+/**
+ * BR-4, AC-4: the deadlines in date order (the heavier goal first on the same day) take the
+ * blocks' minutes until their day; a goal's later deadlines need only what is still left.
+ * What does not fit is said with how much is missing, never dropped.
+ */
 function coverageOf(
-  deadline: StudyDeadline,
-  goal: CourseGoal,
-  at: Share,
-): GoalPlan['deadlines'][number] {
-  if (goal.topic === null || goal.access !== 'ok')
-    return { ...deadline, covered: null, missingMinutes: 0 };
-  const until = minutesBetween(at.blocks, at.today, dayOf(deadline.date));
-  const need = goal.left * goal.lesson;
-  const missing = Math.max(0, Math.ceil(need - until * at.share));
-  return { ...deadline, covered: missing === 0, missingMinutes: missing };
+  input: CourseInput,
+  today: number,
+): Map<StudyDeadline, Covered> {
+  const queue = deadlinesInOrder(input.goals, today);
+  const given = new Map<CourseGoal, number>();
+  let used = 0;
+  const out = new Map<StudyDeadline, Covered>();
+  for (const { goal, deadline } of queue) {
+    const until = minutesBetween(input.blocks, today, dayOf(deadline.date));
+    const need = Math.max(0, goal.left * goal.lesson - (given.get(goal) ?? 0));
+    const taken = Math.max(0, Math.min(need, until - used));
+    used += taken;
+    given.set(goal, (given.get(goal) ?? 0) + taken);
+    const missing = Math.ceil(need - taken);
+    out.set(deadline, {
+      ...deadline,
+      covered: missing === 0,
+      missingMinutes: missing,
+    });
+  }
+  return out;
 }

@@ -30,6 +30,7 @@ import {
   WEIGHT_LABELS,
   keyFor,
   todayOnDevice,
+  COURSE_LABELS,
 } from './course-text.js';
 import { DAY_LABELS, DEVICE_LABELS } from './study-plan-text.js';
 
@@ -69,6 +70,7 @@ export class CourseEditor {
   protected readonly statuses = STUDY_DISCIPLINE_STATUSES;
   protected readonly statusLabels = STATUS_LABELS;
   protected readonly deadlineLabels = DEADLINE_LABELS;
+  protected readonly labels = COURSE_LABELS;
   protected readonly weights = WEIGHT_LABELS;
   protected readonly days = DAY_LABELS;
   protected readonly deviceLabels = DEVICE_LABELS;

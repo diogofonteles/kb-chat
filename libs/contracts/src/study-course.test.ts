@@ -41,6 +41,7 @@ describe('study course (KBC-207)', () => {
       [discipline('a'), discipline('a')],
       [discipline('a', { requires: ['b'] })],
       [discipline('a', { requires: ['a'] })],
+      [discipline('a', { topic: 'bio' }), discipline('b', { topic: 'bio' })],
     ])
       expect(
         studyCourseInputSchema.safeParse({ semester: 1, disciplines }).success,
@@ -52,6 +53,8 @@ describe('study course (KBC-207)', () => {
       { weight: 0 },
       { weight: 4 },
       { deadlines: [{ kind: 'exam', date: '20/12/2026' }] },
+      { deadlines: [{ kind: 'exam', date: '2026-13-01' }] },
+      { deadlines: [{ kind: 'exam', date: '2026-02-31' }] },
       { key: 'Bio Química' },
       { name: '  ' },
     ])

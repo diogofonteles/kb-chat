@@ -13,12 +13,13 @@ import { extractText, getDocumentProxy } from 'unpdf';
 import { AppError } from '../../app-error.js';
 import { appDayOf } from '../../app-calendar.js';
 import type { LevelView } from '../../ports/level-view.js';
-import type { LlmPort } from '../../ports/llm.js';
+import type { LlmChunk, LlmPort, LlmUsage } from '../../ports/llm.js';
 import type { StudyKey, StudyStorePort } from '../../ports/study-store.js';
 import { tokensOf, type SpendService } from '../spend/index.js';
 import {
   COURSE_MAX_OUTPUT,
   COURSE_SYSTEM,
+  COURSE_TEXT_MAX,
   courseQuestion,
   disciplinesOf,
 } from './course-prompts.js';
@@ -149,7 +150,11 @@ export class StudyCourseBook {
   ): void {
     const was = before?.disciplines.find((old) => old.key === one.key);
     const kept = was !== undefined && was.topic === one.topic;
-    if (one.topic !== null && !kept && !viewer.sees(one.topic))
+    const offered =
+      one.topic !== null &&
+      viewer.sees(one.topic) &&
+      !this.host.hidden(one.topic);
+    if (one.topic !== null && !kept && !offered)
       throw new AppError('NOT_FOUND', 'Collection not found');
     const today = appDayOf(new Date(this.host.now()));
     for (const deadline of one.deadlines) {
@@ -169,17 +174,16 @@ export class StudyCourseBook {
   ): Promise<StudyCourseReading> {
     if (!ai.llm.configured())
       throw new AppError('LLM_NOT_CONFIGURED', 'No AI provider configured');
-    const { pages, text } = await textOf(pdf);
-    if (pages > COURSE_PDF_MAX_PAGES)
-      throw new AppError('PAYLOAD_TOO_LARGE', 'Too many pages');
-    if (text.replace(/\s+/gu, '').length < COURSE_TEXT_MIN)
+    const { pages, text: whole } = await textOf(pdf);
+    if (whole.replace(/\s+/gu, '').length < COURSE_TEXT_MIN)
       throw new AppError('STUDY_COURSE_UNREADABLE', 'No text to read');
+    // Only what the model is sent is kept; readings left behind go after their time.
+    const text = whole.slice(0, COURSE_TEXT_MAX);
+    const now = Date.now();
+    for (const [someone, old] of this.readings)
+      if (old.expires < now) this.readings.delete(someone);
     const id = randomUUID();
-    this.readings.set(person, {
-      id,
-      text,
-      expires: Date.now() + READING_TTL_MS,
-    });
+    this.readings.set(person, { id, text, expires: now + READING_TTL_MS });
     const estimateUsd = await ai.spend.estimate(
       `${COURSE_SYSTEM}\n${courseQuestion(text)}`,
       COURSE_MAX_OUTPUT,
@@ -198,11 +202,18 @@ export class StudyCourseBook {
       throw new AppError('NOT_FOUND', 'No such reading');
     if (!ai.llm.configured())
       throw new AppError('LLM_NOT_CONFIGURED', 'No AI provider configured');
-    const answer = await this.ask(reading.text, ai);
+    // Taken before the AI: a second call with the same reading never pays twice (R1-08).
+    this.readings.delete(person);
+    let answer: string;
+    try {
+      answer = await this.ask(reading.text, ai);
+    } catch (error) {
+      if (!this.readings.has(person)) this.readings.set(person, reading);
+      throw error;
+    }
     const disciplines = disciplinesOf(answer, at.semester);
     if (disciplines.length === 0)
       throw new AppError('STUDY_COURSE_UNREADABLE', 'Not a curriculum');
-    this.readings.delete(person);
     return { disciplines };
   }
 
@@ -214,27 +225,40 @@ export class StudyCourseBook {
     ];
     const prompt = messages.map((one) => one.content).join('\n');
     await ai.spend.guard(await ai.spend.estimate(prompt, COURSE_MAX_OUTPUT));
-    let answer = '';
-    let usage = null;
-    for await (const chunk of ai.llm.stream(messages, {
-      maxTokens: COURSE_MAX_OUTPUT,
-      signal: ai.signal,
-    }))
-      if (chunk.type === 'token') answer += chunk.text;
-      else usage = chunk.usage;
-    const counted = usage ?? {
+    const read = { answer: '', usage: null as LlmUsage | null, done: false };
+    try {
+      await drain(
+        ai.llm.stream(messages, {
+          maxTokens: COURSE_MAX_OUTPUT,
+          signal: ai.signal,
+        }),
+        read,
+      );
+      read.done = true;
+    } finally {
+      // A call cut short (the person left, the provider failed) still counts (R1-03).
+      await this.record(prompt, read, ai);
+    }
+    return read.answer;
+  }
+
+  private async record(
+    prompt: string,
+    read: { answer: string; usage: LlmUsage | null; done: boolean },
+    ai: CourseAi,
+  ): Promise<void> {
+    const counted = read.usage ?? {
       inputTokens: tokensOf(prompt),
-      outputTokens: tokensOf(answer),
+      outputTokens: tokensOf(read.answer),
       usd: null,
     };
     await ai.spend.record({
       inputTokens: counted.inputTokens,
       outputTokens: counted.outputTokens,
       usd: await ai.spend.costOf(counted),
-      interrupted: ai.signal.aborted,
-      ...(usage?.model ? { model: usage.model } : {}),
+      interrupted: !read.done,
+      ...(read.usage?.model ? { model: read.usage.model } : {}),
     });
-    return answer;
   }
 
   /** FR-4: the activity for now across every goal, and the week split by weight. */
@@ -252,7 +276,11 @@ export class StudyCourseBook {
       activities.set(one.key, activity);
     }
     const input = { now: this.host.now(), blocks: course.blocks, goals };
-    const chosen = chooseGoal(input);
+    // Only a goal with something that fits the time and device now may be chosen (R1-06).
+    const chosen = chooseGoal({
+      ...input,
+      goals: goals.filter((goal) => activities.get(goal.key)),
+    });
     const activity = chosen ? activities.get(chosen.key) : null;
     const { available, goals: week } = courseWeek(input);
     return { activity: this.named(chosen, activity), available, goals: week };
@@ -271,7 +299,7 @@ export class StudyCourseBook {
     };
   }
 
-  /** One discipline as the plan sees it: done ones only when chosen for review (BR-2). */
+  /** One discipline as the plan sees it: a linked one, done or not, is a goal (BR-2). */
   private async goalOf(
     viewer: CourseViewer,
     one: StudyDisciplineInput,
@@ -307,13 +335,26 @@ export class StudyCourseBook {
 async function textOf(
   pdf: Uint8Array,
 ): Promise<{ pages: number; text: string }> {
-  try {
-    const document = await getDocumentProxy(pdf);
-    const { totalPages, text } = await extractText(document, {
-      mergePages: true,
-    });
-    return { pages: totalPages, text };
-  } catch {
+  const opened = await getDocumentProxy(pdf).catch(() => {
     throw new AppError('STUDY_COURSE_UNREADABLE', 'Not a readable PDF');
-  }
+  });
+  // The pages are counted before any text is read: a huge file never reaches the parser.
+  if (opened.numPages > COURSE_PDF_MAX_PAGES)
+    throw new AppError('PAYLOAD_TOO_LARGE', 'Too many pages');
+  const { totalPages, text } = await extractText(opened, {
+    mergePages: true,
+  }).catch(() => {
+    throw new AppError('STUDY_COURSE_UNREADABLE', 'Not a readable PDF');
+  });
+  return { pages: totalPages, text };
+}
+
+/** The model's answer and its usage, as far as the stream went. */
+async function drain(
+  stream: AsyncIterable<LlmChunk>,
+  read: { answer: string; usage: LlmUsage | null },
+): Promise<void> {
+  for await (const chunk of stream)
+    if (chunk.type === 'token') read.answer += chunk.text;
+    else read.usage = chunk.usage;
 }

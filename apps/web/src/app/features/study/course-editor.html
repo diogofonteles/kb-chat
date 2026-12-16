@@ -1,5 +1,6 @@
 <form
   class="panel"
+  novalidate
   aria-labelledby="course-editor-title"
   (submit)="$event.preventDefault(); save()"
 >
@@ -126,8 +127,7 @@
           @for (deadline of one.deadlines; track $index; let at = $index) {
             <div class="row">
               <select
-                i18n-aria-label="@@course.edit.deadlineKind"
-                aria-label="Tipo"
+                [attr.aria-label]="labels.kind(one.name)"
                 (change)="
                   setDeadline(index, { deadline: at, field: 'kind' }, $event)
                 "
@@ -144,10 +144,11 @@
               </select>
               <input
                 type="date"
-                i18n-aria-label="@@course.edit.deadlineDate"
-                aria-label="Data"
+                [attr.aria-label]="labels.date(one.name)"
                 required
-                [min]="today"
+                [attr.min]="
+                  deadline.date && deadline.date < today ? null : today
+                "
                 [value]="deadline.date"
                 (change)="
                   setDeadline(index, { deadline: at, field: 'date' }, $event)
@@ -156,8 +157,7 @@
               <input
                 type="text"
                 maxlength="120"
-                i18n-aria-label="@@course.edit.deadlineTitle"
-                aria-label="Nome (opcional)"
+                [attr.aria-label]="labels.title(one.name)"
                 i18n-placeholder="@@course.edit.deadlinePlaceholder"
                 placeholder="P1, trabalho final…"
                 [value]="deadline.title"
@@ -170,6 +170,7 @@
                 size="sm"
                 type="button"
                 (click)="removeDeadline(index, at)"
+                [attr.aria-label]="labels.removeDeadline(one.name)"
                 i18n="@@course.edit.removeDeadline"
               >
                 Remover
@@ -191,6 +192,7 @@
           size="sm"
           type="button"
           (click)="removeDiscipline(index)"
+          [attr.aria-label]="labels.removeDiscipline(one.name)"
           i18n="@@course.edit.removeDiscipline"
         >
           Tirar da grade

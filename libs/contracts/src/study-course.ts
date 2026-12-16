@@ -21,7 +21,16 @@ export const STUDY_DEADLINE_KINDS = ['exam', 'delivery'] as const;
 export const STUDY_COURSE_MAX_DISCIPLINES = 80;
 export const STUDY_COURSE_MAX_SEMESTER = 20;
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u, 'not a date (AAAA-MM-DD)');
+/** A day of the calendar (AAAA-MM-DD): 2026-02-31 or 2026-13-01 are refused. */
+const day = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/u, 'not a date (AAAA-MM-DD)')
+  .refine((date) => {
+    const time = Date.parse(`${date}T00:00:00.000Z`);
+    return (
+      !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === date
+    );
+  }, 'not a day of the calendar');
 
 /** BR-3: an exam or a delivery of a discipline. */
 export const studyDeadlineSchema = z.object({
@@ -61,10 +70,18 @@ export const studyCourseInputSchema = z
   })
   .superRefine((course, ctx) => {
     const keys = new Set<string>();
+    const topics = new Set<string>();
     for (const one of course.disciplines) {
       if (keys.has(one.key))
         ctx.addIssue({ code: 'custom', message: `repeated key ${one.key}` });
       keys.add(one.key);
+      // One goal per person and collection (D1): one discipline per collection.
+      if (one.topic !== null && topics.has(one.topic))
+        ctx.addIssue({
+          code: 'custom',
+          message: `${one.topic} is linked to two disciplines`,
+        });
+      if (one.topic !== null) topics.add(one.topic);
     }
     for (const one of course.disciplines) {
       const unknown = one.requires.filter(

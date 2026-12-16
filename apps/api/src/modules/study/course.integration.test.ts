@@ -25,6 +25,33 @@ const COURSE = '/api/v1/study/course';
 const PDFS = join(import.meta.dirname, '../../../test/fixtures/course');
 const pdf = (name: string) => readFileSync(join(PDFS, name));
 const DAY = 24 * 60 * 60 * 1000;
+
+/** A PDF of `pages` pages, each with one line of text (the page limit's test). */
+function pagesPdf(pages: number): Buffer {
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>'];
+  const kids = Array.from({ length: pages }, (_, n) => `${3 + n * 2} 0 R`);
+  objects.push(`<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pages} >>`);
+  const font = 3 + pages * 2;
+  for (let n = 0; n < pages; n += 1) {
+    const content = `BT /F1 12 Tf 50 700 Td (Pagina ${n + 1}) Tj ET`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${4 + n * 2} 0 R /Resources << /Font << /F1 ${font} 0 R >> >> >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    );
+  }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let out = '%PDF-1.4\n';
+  const offsets = objects.map((object, n) => {
+    const at = out.length;
+    out += `${n + 1} 0 obj\n${object}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) out += `${String(at).padStart(10, '0')} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
 const inDays = (days: number) =>
   new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
 
@@ -373,6 +400,65 @@ describe('the course grid (KBC-207)', () => {
       },
     ]);
     expect(again.statusCode).toBe(200);
+  });
+
+  it('E1: more than 40 pages or more than 5 MB is refused before any AI', async () => {
+    const { app, llm, owner } = await start();
+    const many = await upload(app, owner, pagesPdf(41));
+    expect(many.statusCode).toBe(413);
+    expect(many.json()).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
+    const big = await upload(
+      app,
+      owner,
+      Buffer.concat([pdf('matriz.pdf'), Buffer.alloc(5 * 1024 * 1024)]),
+    );
+    expect(big.statusCode).toBe(413);
+    expect(llm.calls).toBe(0);
+  });
+
+  it('R1-01, R1-07: a day that is not in the calendar, a hidden collection and one collection on two disciplines are refused', async () => {
+    const { app, owner } = await start();
+    const impossible = await send(app, owner, [
+      'PUT',
+      '',
+      {
+        semester: 1,
+        disciplines: [
+          discipline('a', {
+            deadlines: [{ kind: 'exam', date: '2026-13-01' }],
+          }),
+        ],
+      },
+    ]);
+    expect(impossible.statusCode).toBe(400);
+    const twice = await send(app, owner, [
+      'PUT',
+      '',
+      {
+        semester: 1,
+        disciplines: [
+          discipline('a', { topic: 'hermetismo' }),
+          discipline('b', { topic: 'hermetismo' }),
+        ],
+      },
+    ]);
+    expect(twice.statusCode).toBe(400);
+    await app.inject({
+      method: 'PUT',
+      url: '/api/v1/topics/alquimia/study/hidden',
+      headers: owner,
+      payload: { hidden: true },
+    });
+    const listed = studyCourseSchema.parse(
+      (await send(app, owner, ['GET', ''])).json(),
+    );
+    expect(listed.topics.map((one) => one.slug)).not.toContain('alquimia');
+    const hidden = await send(app, owner, [
+      'PUT',
+      '',
+      { semester: 1, disciplines: [discipline('a', { topic: 'alquimia' })] },
+    ]);
+    expect(hidden.statusCode).toBe(404);
   });
 
   it('a person without research does not reach the grid', async () => {

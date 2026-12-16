@@ -114,6 +114,7 @@
                     size="sm"
                     type="button"
                     (click)="edit(one.key)"
+                    [attr.aria-label]="labels.review(one.name)"
                     i18n="@@course.grid.review"
                   >
                     Revisar esta disciplina
