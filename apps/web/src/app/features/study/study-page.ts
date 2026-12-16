@@ -17,13 +17,18 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   STUDY_CARD_MAX,
   STUDY_CARD_MIN,
+  STUDY_TIMING_MAX,
+  STUDY_TIMING_MIN,
   studyStateSchema,
   type StudyAnswers,
   type StudyNext,
+  type StudyPlanKind,
+  type StudyPlanned,
   type StudyState,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
 import { StudyApi, studyUrl } from '@core/api/study-api.js';
+import { StudyPlanApi } from '@core/api/study-plan-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
 import { ChatStore } from '@features/chat/chat-store.js';
 import { CollectionHeading } from '@features/chat/collection-heading.js';
@@ -35,6 +40,7 @@ import { StudyInterleavedList } from './study-interleaved.js';
 import { StudyCards } from './study-cards.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
 import { StudyReview } from './study-review.js';
+import { StudyPlanPanel } from './study-plan.js';
 import { StudyProgressPanel } from './study-progress.js';
 import { StudyTutor } from './study-tutor.js';
 
@@ -64,6 +70,15 @@ const EMPTY_ANSWERS: StudyAnswers = {
  * questions and an editable goal card (FR-2); with one, where the person stopped (FR-6), the
  * one next activity and the map's subjects (FR-3), and a lesson with its sources (FR-4).
  */
+/** A planned activity under way (KBC-206 BR-6). */
+interface PlanStarted {
+  readonly kind: StudyPlanKind;
+  readonly node: string | null;
+  readonly at: number;
+}
+
+const minutesSince = (at: number): number => (Date.now() - at) / 60_000;
+
 @Component({
   selector: 'app-study-page',
   imports: [
@@ -79,6 +94,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
     StudyCards,
     StudyTutor,
     StudyProgressPanel,
+    StudyPlanPanel,
   ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',
@@ -86,6 +102,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
 })
 export class StudyPage {
   private readonly api = inject(StudyApi);
+  private readonly planApi = inject(StudyPlanApi);
   private readonly chat = inject(ChatStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly session = inject(SessionStore);
@@ -254,13 +271,16 @@ export class StudyPage {
 
   /** "Revisar agora" or "Cartões" (KBC-203). */
   protected openView(view: 'review' | 'cards'): void {
+    this.started.set(null);
+    this.cutOf.set(null);
     this.opened.set(null);
     this.view.set(view);
     this.focusAfterRender(view === 'review' ? '#review-title' : '#cards-title');
   }
 
-  /** Back from the review: the count is read again (BR-5). */
-  protected closeView(): void {
+  /** Back from the review: the count is read again (BR-5); `answered` cards were graded. */
+  protected closeView(answered = 0): void {
+    this.measuredCards(answered);
     this.view.set(null);
     this.opened.set(null);
     this.refresh();
@@ -275,6 +295,9 @@ export class StudyPage {
 
   /** Back from a lesson: to the subject list, focus on its heading (WCAG 2.4.3). */
   protected backToSubjects(): void {
+    // A planned lesson left without closing it measures nothing (BR-6).
+    this.started.set(null);
+    this.cutOf.set(null);
     this.lesson.set(null);
     this.opened.set(null);
     this.focusAfterRender(
@@ -322,8 +345,69 @@ export class StudyPage {
 
   /** A lesson was closed: the state is read again, with where the person stopped (FR-6). */
   protected lessonClosed(): void {
+    const started = this.started();
+    this.started.set(null);
+    if (
+      started &&
+      started.kind !== 'cards' &&
+      started.node === this.lesson()?.node
+    )
+      this.sendTiming(started.kind, minutesSince(started.at));
     this.written.set(null);
     this.loaded.reload();
+  }
+
+  /**
+   * KBC-206: the planned activity, started from the plan; its time is measured until that
+   * very activity ends (BR-6), and the lesson shows only what its kind promised (BR-4).
+   */
+  private readonly started = signal<PlanStarted | null>(null);
+  /** The cut the lesson shows; it stays after the lesson is closed (R2-04). */
+  private readonly cutOf = signal<{ node: string; kind: StudyPlanKind } | null>(
+    null,
+  );
+  protected readonly planKind = computed(() => {
+    const cut = this.cutOf();
+    return cut && cut.node === this.lesson()?.node ? cut.kind : null;
+  });
+
+  /** "Ver a aula inteira": the time from now on is a full lesson's (R2-02). */
+  protected widened(): void {
+    this.started.update((one) => one && { ...one, kind: 'lesson' });
+    this.cutOf.set(null);
+  }
+
+  protected startPlanned(activity: StudyPlanned): void {
+    if (activity.kind === 'cards') this.openView('review');
+    else if (activity.node && activity.name)
+      this.study(activity.node, activity.name);
+    else return;
+    this.started.set({
+      kind: activity.kind,
+      node: activity.node,
+      at: Date.now(),
+    });
+    if (activity.node)
+      this.cutOf.set({ node: activity.node, kind: activity.kind });
+  }
+
+  /** Cards are measured per card: the planner multiplies by how many are due. */
+  private measuredCards(answered: number): void {
+    const started = this.started();
+    this.started.set(null);
+    if (started?.kind !== 'cards' || answered < 1) return;
+    this.sendTiming('cards', minutesSince(started.at) / answered);
+  }
+
+  /** BR-6: one measured activity; outside the contract's bounds it is not sent. */
+  private sendTiming(kind: StudyPlanKind, minutes: number): void {
+    // R2-03: 3 s is a card's floor; any other activity takes at least 15 s.
+    const floor = kind === 'cards' ? STUDY_TIMING_MIN : 0.25;
+    if (minutes < floor || minutes > STUDY_TIMING_MAX) return;
+    this.planApi
+      .timing(this.slug(), { kind, minutes: Math.round(minutes * 100) / 100 })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({ error: () => undefined });
   }
 
   private run<T>(call: Observable<T>, done: (value: T) => void): void {

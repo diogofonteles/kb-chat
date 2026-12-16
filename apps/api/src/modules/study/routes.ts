@@ -19,6 +19,7 @@ import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
 import { registerPath } from './path-routes.js';
 import { registerPractice } from './practice-routes.js';
 import { registerReview } from './review-routes.js';
+import { registerPlan } from './plan-routes.js';
 import { registerProgress } from './progress-routes.js';
 import { registerTutor } from './tutor-routes.js';
 import {
@@ -92,6 +93,7 @@ export const studyRoutes =
     registerReview(typed, wiring);
     registerTutor(typed, wiring);
     registerProgress(typed, wiring);
+    registerPlan(typed, wiring);
     await Promise.resolve();
   };
 

@@ -4,6 +4,7 @@ import {
   withInterceptors,
   type HttpInterceptorFn,
 } from '@angular/common/http';
+import { StudyPlanApi } from '@core/api/study-plan-api.js';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -27,16 +28,38 @@ import { StudyPage } from './study-page.js';
 
 const URL = '/api/v1/topics/bioquimica/study';
 
-/** The progress panel (KBC-205) reads its own endpoint: answered here with an empty one. */
-const progressAnswered: HttpInterceptorFn = (request, next) =>
-  request.url.endsWith('/study/progress')
-    ? of(
-        new HttpResponse({
-          status: 200,
-          body: { goals: [], subjects: [], diagnostic: null },
-        }),
-      )
+/** The progress (KBC-205) and plan (KBC-206) panels read their own endpoints: answered empty. */
+const PANELS: Readonly<Record<string, unknown>> = {
+  progress: { goals: [], subjects: [], diagnostic: null },
+  plan: {
+    activity: null,
+    week: {
+      available: 0,
+      planned: [],
+      done: [],
+      postponed: [],
+      cut: [],
+      examCovered: null,
+      examDate: null,
+    },
+    availability: { blocks: [], weights: {} },
+    estimates: {
+      cards: 0.5,
+      quick: 3,
+      short_lesson: 12,
+      exercise: 8,
+      lesson: 15,
+      interleaved: 20,
+      case: 15,
+    },
+  },
+};
+const progressAnswered: HttpInterceptorFn = (request, next) => {
+  const panel = /\/study\/(progress|plan)(\?|$)/u.exec(request.url)?.[1];
+  return panel
+    ? of(new HttpResponse({ status: 200, body: PANELS[panel] }))
     : next(request);
+};
 const ANSWERS = {
   purpose: 'passar na prova',
   deadline: '',
@@ -111,7 +134,12 @@ async function open(
   {
     role = 'member',
     slugs,
-  }: { role?: string; slugs?: BehaviorSubject<string> } = {},
+    planApi = {},
+  }: {
+    role?: string;
+    slugs?: BehaviorSubject<string>;
+    planApi?: Partial<Record<keyof StudyPlanApi, unknown>>;
+  } = {},
 ) {
   const slug = slugs ?? new BehaviorSubject('bioquimica');
   const rendered = await render(StudyPage, {
@@ -134,6 +162,7 @@ async function open(
       provideHttpClientTesting(),
       provideRouter([]),
       { provide: StudyApi, useValue: api },
+      { provide: StudyPlanApi, useValue: planApi },
       {
         provide: ActivatedRoute,
         useValue: {
@@ -454,6 +483,110 @@ describe('StudyPage (KBC-200)', () => {
     expect(saveGoal).toHaveBeenCalledWith('bioquimica', {
       answers: { ...ANSWERS, examDate: '2026-12-25' },
       card: CARD,
+    });
+  });
+
+  describe('KBC-206 BR-6: the planned activity is measured until that very activity ends', () => {
+    type Page = Record<string, (...args: unknown[]) => void>;
+    const planned = (kind: string, node: string | null = 'glicolise') => ({
+      kind,
+      node,
+      name: node ? 'Glicólise' : null,
+      minutes: 12,
+      reason: 'next_on_path',
+      cards: kind === 'cards' ? 4 : null,
+    });
+
+    async function measuring() {
+      const timing = vi.fn(() => of(null));
+      const rendered = await open(withGoal(), {}, { planApi: { timing } });
+      const page = rendered.fixture.componentInstance as unknown as Page;
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      const after = (minutes: number) =>
+        clock.mockReturnValue(1_000_000 + minutes * 60_000);
+      return { page, timing, after };
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('a planned lesson closed sends its kind and minutes', async () => {
+      const { page, timing, after } = await measuring();
+      page['startPlanned']?.(planned('short_lesson'));
+      after(20);
+      page['lessonClosed']?.();
+      expect(timing).toHaveBeenCalledWith('bioquimica', {
+        kind: 'short_lesson',
+        minutes: 20,
+      });
+    });
+
+    it('a planned lesson left without closing sends nothing, even when another closes later', async () => {
+      const { page, timing, after } = await measuring();
+      page['startPlanned']?.(planned('lesson'));
+      page['backToSubjects']?.();
+      page['study']?.('glicolise', 'Glicólise');
+      after(30);
+      page['lessonClosed']?.();
+      expect(timing).not.toHaveBeenCalled();
+    });
+
+    it('cards are measured per card graded; a review not started from the plan sends nothing', async () => {
+      const { page, timing, after } = await measuring();
+      page['startPlanned']?.(planned('cards', null));
+      after(2);
+      page['closeView']?.(4);
+      expect(timing).toHaveBeenCalledWith('bioquimica', {
+        kind: 'cards',
+        minutes: 0.5,
+      });
+      timing.mockClear();
+      page['openView']?.('review');
+      after(10);
+      page['closeView']?.(3);
+      expect(timing).not.toHaveBeenCalled();
+    });
+
+    it('R2-02, R2-04: "Ver a aula inteira" measures a full lesson; a closed lesson keeps its cut', async () => {
+      const { page, timing, after } = await measuring();
+      const kind = () =>
+        (page as unknown as { planKind: () => unknown }).planKind();
+      page['startPlanned']?.(planned('quick'));
+      after(2);
+      page['lessonClosed']?.();
+      expect(timing).toHaveBeenCalledWith('bioquimica', {
+        kind: 'quick',
+        minutes: 2,
+      });
+      expect(kind()).toBe('quick');
+      timing.mockClear();
+      page['backToSubjects']?.();
+      expect(kind()).toBeNull();
+      page['startPlanned']?.(planned('quick'));
+      page['widened']?.();
+      expect(kind()).toBeNull();
+      // Started at minute 2, closed at minute 20.
+      after(20);
+      page['lessonClosed']?.();
+      expect(timing).toHaveBeenCalledWith('bioquimica', {
+        kind: 'lesson',
+        minutes: 18,
+      });
+    });
+
+    it('R2-03: a lesson under 15 s is not sent', async () => {
+      const { page, timing, after } = await measuring();
+      page['startPlanned']?.(planned('quick'));
+      after(0.1);
+      page['lessonClosed']?.();
+      expect(timing).not.toHaveBeenCalled();
+    });
+
+    it('a planned review closed with no card graded sends nothing', async () => {
+      const { page, timing, after } = await measuring();
+      page['startPlanned']?.(planned('cards', null));
+      after(1);
+      page['closeView']?.(0);
+      expect(timing).not.toHaveBeenCalled();
     });
   });
 });

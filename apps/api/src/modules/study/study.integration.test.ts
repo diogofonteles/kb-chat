@@ -652,3 +652,99 @@ describe('progress routes (KBC-205)', () => {
     ).toBe(400);
   });
 });
+
+describe('plan routes (KBC-206)', () => {
+  const inject = (
+    server: FastifyInstance,
+    headers: Record<string, string>,
+    [method, path, payload]: ['GET' | 'POST' | 'PUT', string, object?],
+  ) =>
+    server.inject({
+      method,
+      url: `${STUDY}${path}`,
+      headers,
+      ...(payload && { payload }),
+    });
+  const WEEK = {
+    blocks: [{ days: [1, 2, 3, 4, 5], minutes: 30, device: 'phone' }],
+    weights: { '1': 2 },
+  };
+
+  it('the week is kept, the plan reads it, a timing counts, and another person reaches nothing', async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/path']);
+    const saved = await inject(app, HOST, ['PUT', '/availability', WEEK]);
+    expect(saved.statusCode).toBe(204);
+    const timed = await inject(app, HOST, [
+      'POST',
+      '/timings',
+      { kind: 'quick', minutes: 2 },
+    ]);
+    expect(timed.statusCode).toBe(204);
+    const plan = await inject(app, HOST, [
+      'GET',
+      '/plan?minutes=15&device=phone',
+    ]);
+    expect(plan.statusCode).toBe(200);
+    expect(plan.json().availability).toEqual(WEEK);
+    expect(plan.json().activity).toMatchObject({ reason: 'next_on_path' });
+    expect(['quick', 'short_lesson']).toContain(plan.json().activity.kind);
+    expect(plan.json().week.available).toBe(150);
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    expect((await inject(app, bia, ['GET', '/plan'])).statusCode).toBe(404);
+    expect(
+      (await inject(app, bia, ['PUT', '/availability', WEEK])).statusCode,
+    ).toBe(404);
+  });
+
+  it('with study mode hidden, a member reaches no plan, week or timing', async () => {
+    const { app, member } = await start();
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    await call(app, 'PUT', ['/hidden', { hidden: true }]);
+    expect((await inject(app, bia, ['GET', '/plan'])).statusCode).toBe(403);
+    expect(
+      (await inject(app, bia, ['PUT', '/availability', WEEK])).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await inject(app, bia, [
+          'POST',
+          '/timings',
+          { kind: 'quick', minutes: 2 },
+        ])
+      ).statusCode,
+    ).toBe(403);
+  });
+
+  it('a time, device, block or timing out of range is refused', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    for (const query of ['minutes=7', 'minutes=abc', 'device=tv'])
+      expect(
+        (await inject(app, HOST, ['GET', `/plan?${query}`])).statusCode,
+      ).toBe(400);
+    expect(
+      (
+        await inject(app, HOST, [
+          'PUT',
+          '/availability',
+          {
+            blocks: [{ days: [9], minutes: 30, device: 'phone' }],
+            weights: {},
+          },
+        ])
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await inject(app, HOST, [
+          'POST',
+          '/timings',
+          { kind: 'lesson', minutes: 0 },
+        ])
+      ).statusCode,
+    ).toBe(400);
+  });
+});

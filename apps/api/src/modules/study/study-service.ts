@@ -26,6 +26,7 @@ import type { MapSection, MapSubject, StudyMap } from './study-map.js';
 import { StudyPaths } from './study-paths.js';
 import { StudyPractice, hideKey, type PracticeHost } from './study-practice.js';
 import { StudyMasteryBook } from './study-mastery-book.js';
+import { StudyPlanBook, type PlanHost } from './study-plan-book.js';
 import { StudyTutor, type TutorHost } from './study-tutor.js';
 import { StudyReviews } from './study-reviews.js';
 import { parseActivities, splitKey } from './study-activities.js';
@@ -88,6 +89,8 @@ export class StudyService {
   /** The tutor beside a lesson (KBC-204). */
   readonly tutor: StudyTutor;
   readonly mastery: StudyMasteryBook;
+  /** The plan by time and device (KBC-206). */
+  readonly plans: StudyPlanBook;
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.paths = new StudyPaths({
@@ -113,6 +116,18 @@ export class StudyService {
       path: (key, view) => this.visiblePath(key, view),
       known: (key, node) => this.passed(key, node),
     });
+    this.plans = new StudyPlanBook(this.planHost());
+  }
+
+  private planHost(): PlanHost {
+    return {
+      store: this.deps.store,
+      now: this.deps.now,
+      path: (key, view) => this.visiblePath(key, view),
+      subjects: async (key, view) =>
+        (await this.visibleSubjects(key.topic, view)) ?? [],
+      due: async (key, view) => (await this.reviews.summary(key, view)).due,
+    };
   }
 
   /** KBC-205: the path with only the subjects the person sees today. */

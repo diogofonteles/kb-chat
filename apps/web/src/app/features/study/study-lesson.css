@@ -128,3 +128,14 @@ h3 {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* KBC-206: the lesson opened from the plan shows only what its kind promised. */
+.plan-cut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
