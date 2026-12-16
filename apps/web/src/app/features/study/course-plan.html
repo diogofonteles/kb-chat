@@ -1,0 +1,139 @@
+<section class="panel" aria-labelledby="course-plan-title">
+  <h2 id="course-plan-title" i18n="@@course.plan.title">Estudar agora</h2>
+  <div
+    class="choices"
+    role="radiogroup"
+    i18n-aria-label="@@study.plan.timeGroup"
+    aria-label="Tempo de agora"
+  >
+    @for (choice of sessions; track $index) {
+      <label class="chip" [class.on]="minutes() === choice">
+        <input
+          type="radio"
+          name="course-minutes"
+          [checked]="minutes() === choice"
+          (change)="minutes.set(choice)"
+        />
+        {{ minutesLabel(choice) }}
+      </label>
+    }
+  </div>
+  <div
+    class="choices"
+    role="radiogroup"
+    i18n-aria-label="@@study.plan.deviceGroup"
+    aria-label="Onde você está"
+  >
+    @for (one of devices; track one) {
+      <label class="chip" [class.on]="device() === one">
+        <input
+          type="radio"
+          name="course-device"
+          [checked]="device() === one"
+          (change)="device.set(one)"
+        />
+        {{ deviceLabels[one] }}
+      </label>
+    }
+  </div>
+
+  @if (plan.error() && !plan.hasValue()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@study.plan.loadFailed"
+      title="Não consegui montar o plano."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        size="sm"
+        type="button"
+        (click)="plan.reload()"
+        i18n="@@study.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  } @else if (!plan.hasValue()) {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+    </div>
+  } @else if (plan.value(); as current) {
+    <div class="activity" aria-live="polite">
+      @if (current.activity; as activity) {
+        <p class="kind">
+          {{ kindLabels[activity.kind] }}
+          @if (activity.name) {
+            · {{ activity.name }}
+          }
+        </p>
+        <p class="muted">
+          {{ activity.discipline }} · {{ activity.topicTitle }}
+        </p>
+        <p class="estimate" i18n="@@study.plan.estimate">
+          Cerca de {{ activity.minutes }} min
+        </p>
+        <p class="reason">{{ reasons[activity.reason] }}</p>
+        <a
+          uiButton="primary"
+          [routerLink]="['/acervos', activity.topic, 'estudar']"
+          i18n="@@study.plan.start"
+          >Começar</a
+        >
+      } @else {
+        <p class="reason" i18n="@@course.plan.nothing">
+          Nada pendente agora: ligue uma disciplina a um acervo para o plano ter
+          o que propor.
+        </p>
+      }
+    </div>
+
+    <div class="week" role="group" aria-labelledby="course-week-title">
+      <h3 id="course-week-title" i18n="@@course.plan.week">Sua semana</h3>
+      <p class="muted" i18n="@@study.plan.available">
+        {{ current.available }} min disponíveis nesta semana.
+      </p>
+      <ul class="goals">
+        @for (goal of current.goals; track goal.key) {
+          <li>
+            <p>
+              <strong>{{ goal.name }}</strong>
+              @if (goal.access === 'removed') {
+                ·
+                <span class="uncovered" i18n="@@course.removed"
+                  >acesso removido</span
+                >
+              } @else if (goal.topic) {
+                · <span i18n="@@course.plan.share">{{ goal.minutes }} min</span>
+              }
+            </p>
+            @for (deadline of goal.deadlines; track $index) {
+              <p
+                [class.covered]="deadline.covered === true"
+                [class.uncovered]="deadline.covered === false"
+              >
+                {{ deadlineLabels[deadline.kind] }}
+                @if (deadline.title) {
+                  {{ deadline.title }}
+                }
+                · {{ deadline.date | date: 'dd/MM/yyyy' }}:
+                @if (deadline.covered === true) {
+                  <span i18n="@@course.plan.covered">coberta</span>
+                } @else if (deadline.covered === false) {
+                  <span i18n="@@course.plan.uncovered"
+                    >não coberta, faltam {{ deadline.missingMinutes }} min</span
+                  >
+                } @else {
+                  <span i18n="@@course.plan.onlyDate"
+                    >só o prazo (sem acervo)</span
+                  >
+                }
+              </p>
+            }
+          </li>
+        }
+      </ul>
+    </div>
+  }
+</section>

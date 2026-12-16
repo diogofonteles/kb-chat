@@ -1,0 +1,147 @@
+<section class="course" aria-labelledby="course-title">
+  <a class="back" routerLink="/" i18n="@@study.backHome">← Voltar</a>
+  <h1 id="course-title" class="heading" tabindex="-1" i18n="@@course.title">
+    Meu curso
+  </h1>
+
+  @if (loaded.error() && !state()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@course.loadFailed"
+      title="Não consegui abrir a sua grade."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        size="sm"
+        type="button"
+        (click)="loaded.reload()"
+        i18n="@@study.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  } @else if (!state()) {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+    </div>
+  } @else if (state(); as current) {
+    @if (mode() === 'edit' && draft(); as start) {
+      <app-course-editor
+        [course]="start"
+        [topics]="current.topics"
+        [focus]="focus()"
+        (saved)="saved($event)"
+        (cancelled)="mode.set('view')"
+      />
+    } @else if (mode() === 'import' || !current.course) {
+      @if (!current.course) {
+        <p class="lead" i18n="@@course.lead">
+          Traga a grade da sua faculdade: as disciplinas que você já fez, as que
+          cursa agora e as próximas, com as datas das provas. O plano reparte o
+          seu tempo entre elas e os outros estudos.
+        </p>
+      }
+      <app-course-import
+        (proposed)="review($event)"
+        (typeInstead)="typeGrid($event)"
+      />
+      @if (current.course) {
+        <button
+          uiButton="ghost"
+          type="button"
+          (click)="mode.set('view')"
+          i18n="@@course.edit.cancel"
+        >
+          Cancelar
+        </button>
+      }
+    } @else if (current.course; as course) {
+      <app-course-plan [revision]="course.updatedAt" />
+
+      <section class="panel" aria-labelledby="grid-title">
+        <h2 id="grid-title" i18n="@@course.grid.title">A grade</h2>
+        <p class="muted" i18n="@@course.grid.semester">
+          Você está no {{ course.semester }}º semestre.
+        </p>
+        @for (group of semesters(); track group.semester) {
+          <h3 class="semester" i18n="@@course.grid.semesterTitle">
+            {{ group.semester }}º semestre
+          </h3>
+          <ul class="disciplines">
+            @for (one of group.disciplines; track one.key) {
+              <li class="discipline-row">
+                <div class="row">
+                  <span class="name">{{ one.name }}</span>
+                  <ui-pill [tone]="tone(one)">{{
+                    statusLabels[one.status]
+                  }}</ui-pill>
+                  @if (one.topic) {
+                    @if (one.access === 'removed') {
+                      <ui-pill tone="warn" i18n="@@course.removedPill"
+                        >Acesso removido</ui-pill
+                      >
+                    } @else {
+                      <a
+                        [routerLink]="['/acervos', one.topic, 'estudar']"
+                        i18n="@@course.grid.studyIn"
+                        >Estudar em {{ one.topicTitle }}</a
+                      >
+                    }
+                  }
+                </div>
+                @if (one.requires.length) {
+                  <p class="muted">
+                    <span i18n="@@course.grid.base">Base:</span>&ngsp;
+                    @for (need of one.requires; track need; let last = $last) {
+                      {{ nameOf(need) }}{{ last ? '' : ', ' }}
+                    }
+                  </p>
+                }
+                @for (deadline of one.deadlines; track $index) {
+                  <p class="muted">
+                    {{ deadlineLabels[deadline.kind] }}
+                    @if (deadline.title) {
+                      {{ deadline.title }}
+                    }
+                    · {{ deadline.date | date: 'dd/MM/yyyy' }}
+                  </p>
+                }
+                @if (one.status === 'done' && !one.topic) {
+                  <button
+                    uiButton="ghost"
+                    size="sm"
+                    type="button"
+                    (click)="edit(one.key)"
+                    i18n="@@course.grid.review"
+                  >
+                    Revisar esta disciplina
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        }
+        <div class="row">
+          <button
+            uiButton="primary"
+            type="button"
+            (click)="edit()"
+            i18n="@@course.grid.edit"
+          >
+            Editar a grade
+          </button>
+          <button
+            uiButton="ghost"
+            type="button"
+            (click)="startImport()"
+            i18n="@@course.grid.import"
+          >
+            Importar de novo
+          </button>
+        </div>
+      </section>
+    }
+  }
+</section>

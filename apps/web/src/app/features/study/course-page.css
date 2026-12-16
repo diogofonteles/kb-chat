@@ -1,0 +1,254 @@
+:host {
+  display: block;
+  min-height: 0;
+}
+
+:host(app-course-page) {
+  overflow-y: auto;
+}
+
+.course {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-8);
+}
+
+.back {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  color: var(--color-accent-strong);
+  font-weight: 600;
+}
+
+.heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+}
+
+.heading:focus,
+h2:focus {
+  outline: none;
+}
+
+.lead {
+  margin: 0;
+}
+
+.panel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.panel > button,
+.panel > a {
+  justify-self: start;
+}
+
+h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+h3,
+.kind {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.semester {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+p {
+  margin: 0;
+}
+
+.muted,
+.reason,
+.estimate {
+  font-size: var(--text-sm);
+}
+
+.muted,
+.reason {
+  color: var(--color-text-muted);
+}
+
+.covered {
+  color: var(--color-accent-text);
+}
+
+.uncovered {
+  color: var(--color-warn);
+}
+
+.choices,
+.days,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+
+/* The radio covers its pill: the click, the touch and the keyboard all land on it. */
+.chip input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.chip.on {
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.chip:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.activity,
+.week {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md);
+}
+
+.activity > a {
+  justify-self: start;
+}
+
+.goals,
+.disciplines {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goals li,
+.discipline-row {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.discipline-row > button {
+  justify-self: start;
+}
+
+.name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.field input[type='number'] {
+  width: 6rem;
+}
+
+.field input[type='text'],
+.field select {
+  max-width: 100%;
+}
+
+input,
+select {
+  min-height: var(--target);
+  font: inherit;
+}
+
+.discipline,
+.week-blocks,
+.requires,
+.deadlines,
+.block {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.discipline summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-height: var(--target);
+  cursor: pointer;
+}
+
+.fields,
+.week-blocks,
+.deadlines,
+.block {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.fields {
+  margin-top: var(--space-2);
+}
+
+.fields > button,
+.deadlines > button,
+.week-blocks > button {
+  justify-self: start;
+}
+
+.requires {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--target);
+  font-size: var(--text-sm);
+}
+
+.skeleton {
+  min-height: 5rem;
+  border-radius: var(--radius-md);
+  background: var(--overlay-hover);
+}
