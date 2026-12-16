@@ -42,3 +42,4 @@ export * from './recording-links.js';
 export * from './media-links.js';
 export * from './web-search.js';
 export * from './study.js';
+export * from './study-path.js';

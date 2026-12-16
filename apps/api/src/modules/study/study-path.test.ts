@@ -1,0 +1,211 @@
+import type { StudyPathItem } from '@kb-chat/contracts';
+import { describe, expect, it } from 'vitest';
+import {
+  PathCycleError,
+  applyEdits,
+  checkEdit,
+  inStudyOrder,
+  nextInPath,
+  parsePath,
+  pathEntries,
+  slugOf,
+} from './study-path.js';
+
+const item = (
+  node: string,
+  requires: string[] = [],
+  over: Partial<StudyPathItem> = {},
+): StudyPathItem => ({
+  node,
+  name: node[0]?.toUpperCase() + node.slice(1),
+  depth: 'essential',
+  requires,
+  goals: [1],
+  ...over,
+});
+
+const GENERATED = [
+  item('enzimas'),
+  item('bioenergetica'),
+  item('glicolise', ['enzimas', 'bioenergetica']),
+  item('lipidios', [], { depth: 'optional', goals: [] }),
+];
+
+describe('study path rules (KBC-201)', () => {
+  it('AC-5: a need that closes a cycle is refused with the explanation', () => {
+    const edit = {
+      kind: 'requires' as const,
+      node: 'enzimas',
+      requires: ['glicolise'],
+    };
+    expect(() => checkEdit(GENERATED, edit)).toThrow(PathCycleError);
+    try {
+      checkEdit(GENERATED, edit);
+    } catch (err) {
+      expect((err as PathCycleError).explanation).toBe(
+        'Glicolise já precisa de Enzimas: Enzimas não pode precisar de Glicolise.',
+      );
+    }
+    expect(() =>
+      checkEdit(GENERATED, {
+        kind: 'requires',
+        node: 'enzimas',
+        requires: ['enzimas'],
+      }),
+    ).toThrow('Enzimas não pode precisar de si mesmo.');
+    expect(() =>
+      checkEdit(GENERATED, {
+        kind: 'requires',
+        node: 'lipidios',
+        requires: ['glicolise'],
+      }),
+    ).not.toThrow();
+  });
+
+  it('AC-6: a removed subject stays out of a new generation, and its needers no longer wait for it', () => {
+    const edits = [{ kind: 'remove' as const, node: 'bioenergetica' }];
+    const regenerated = [...GENERATED, item('ciclo', ['glicolise'])];
+    const path = applyEdits(regenerated, edits);
+    expect(path.items.map((one) => one.node)).toEqual([
+      'enzimas',
+      'glicolise',
+      'lipidios',
+      'ciclo',
+    ]);
+    expect(
+      path.items.find((one) => one.node === 'glicolise')?.requires,
+    ).toEqual(['enzimas']);
+    expect(path.removed.has('bioenergetica')).toBe(true);
+  });
+
+  it('BR-5: the person’s edits win, and an edit of a subject no longer there is skipped', () => {
+    const path = applyEdits(GENERATED, [
+      { kind: 'depth', node: 'lipidios', depth: 'deep' },
+      { kind: 'known', node: 'enzimas', value: true },
+      { kind: 'move', node: 'lipidios', to: 0 },
+      { kind: 'depth', node: 'gone', depth: 'deep' },
+      { kind: 'known', node: 'enzimas', value: false },
+      { kind: 'known', node: 'bioenergetica', value: true },
+    ]);
+    expect(path.items[0]).toMatchObject({ node: 'lipidios', depth: 'deep' });
+    expect([...path.known]).toEqual(['bioenergetica']);
+  });
+
+  it('merging takes the needs and goals along; who needed it needs the other', () => {
+    const path = applyEdits(
+      [...GENERATED, item('ciclo', ['bioenergetica'], { goals: [3] })],
+      [{ kind: 'merge', node: 'bioenergetica', into: 'enzimas' }],
+    );
+    expect(path.items.map((one) => one.node)).not.toContain('bioenergetica');
+    expect(path.items.find((one) => one.node === 'ciclo')?.requires).toEqual([
+      'enzimas',
+    ]);
+    expect(
+      path.items.find((one) => one.node === 'glicolise')?.requires,
+    ).toEqual(['enzimas']);
+  });
+
+  it('BR-4: the order puts each subject after what it needs, otherwise keeping the given order', () => {
+    const order = inStudyOrder([
+      item('glicolise', ['enzimas']),
+      item('lipidios'),
+      item('enzimas'),
+    ]);
+    expect(order.map((one) => one.node)).toEqual([
+      'lipidios',
+      'enzimas',
+      'glicolise',
+    ]);
+  });
+
+  it('FR-4: the next activity is the first subject whose needs are studied or known', () => {
+    const path = applyEdits(GENERATED, [
+      { kind: 'known', node: 'enzimas', value: true },
+    ]);
+    const first = pathEntries(path, new Set());
+    expect(nextInPath(first)).toEqual({
+      node: 'bioenergetica',
+      name: 'Bioenergetica',
+      reason: 'unlocked',
+    });
+    const later = pathEntries(path, new Set(['bioenergetica']));
+    expect(later.find((one) => one.node === 'glicolise')?.unlocked).toBe(true);
+    expect(nextInPath(later)?.node).toBe('glicolise');
+    expect(
+      nextInPath(pathEntries(applyEdits(GENERATED, []), new Set())),
+    ).toEqual({
+      node: 'enzimas',
+      name: 'Enzimas',
+      reason: 'first',
+    });
+  });
+
+  it('FR-1, BR-3: reads the AI’s lines, matches the map’s names and makes a subject that serves no goal optional', () => {
+    const answer = [
+      'Percurso sugerido:',
+      '- Enzimas | essencial | precisa: | metas: 1',
+      '- **Bioenergética** | intermediária | metas: 2',
+      '- Glicólise | essencial | precisa: Enzimas; Bioenergética; Desconhecido | metas: 1, 3, 9',
+      '- Lipídios | aprofundamento | precisa: | metas:',
+      '- Glicólise | essencial | metas: 1',
+      'texto solto sem barra',
+    ].join('\n');
+    const items = parsePath(
+      answer,
+      [
+        { node: 'glicolise', name: 'Glicólise' },
+        { node: 'enzimas', name: 'Enzimas' },
+      ],
+      3,
+    );
+    expect(items).toEqual([
+      {
+        node: 'enzimas',
+        name: 'Enzimas',
+        depth: 'essential',
+        requires: [],
+        goals: [1],
+      },
+      {
+        node: 'bioenergetica',
+        name: 'Bioenergética',
+        depth: 'intermediate',
+        requires: [],
+        goals: [2],
+      },
+      {
+        node: 'glicolise',
+        name: 'Glicólise',
+        depth: 'essential',
+        requires: ['enzimas', 'bioenergetica'],
+        goals: [1, 3],
+      },
+      {
+        node: 'lipidios',
+        name: 'Lipídios',
+        depth: 'optional',
+        requires: [],
+        goals: [],
+      },
+    ]);
+  });
+
+  it('a generated cycle loses the need that closes it', () => {
+    const items = parsePath(
+      [
+        '- A | essencial | precisa: B | metas: 1',
+        '- B | essencial | precisa: A | metas: 1',
+      ].join('\n'),
+      [],
+      3,
+    );
+    expect(items.map((one) => [one.node, one.requires])).toEqual([
+      ['a', ['b']],
+      ['b', []],
+    ]);
+  });
+
+  it('a new subject’s id is its folded name', () => {
+    expect(slugOf('Ciclo de Krebs (TCA)')).toBe('ciclo-de-krebs-tca');
+  });
+});

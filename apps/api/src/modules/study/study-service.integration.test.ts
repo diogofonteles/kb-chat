@@ -131,6 +131,7 @@ function setup(entries: ReadonlyMap<string, CatalogEntry> = ENTRIES) {
     map: new StudyMap(vault),
     vault,
     entryOf: (_topic, id) => entries.get(id),
+    entriesOf: () => [...entries.values()],
     titleOf: () => 'Bioquímica',
     now: () => '2026-12-15T12:00:00.000Z',
   });
@@ -421,6 +422,7 @@ describe('StudyService (KBC-200)', () => {
       map: new StudyMap({ ...vault, readMapFile: () => Promise.resolve(null) }),
       vault,
       entryOf: () => undefined,
+      entriesOf: () => [],
       titleOf: () => 'X',
       now: () => 'now',
     });

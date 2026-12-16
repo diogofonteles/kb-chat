@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { answerSourceSchema } from './research.js';
+import { studyPathSchema } from './study-path.js';
 
 /**
  * Study mode (KBC-200, ADR 0043): one person's goal for one collection, the subjects of the
@@ -59,7 +60,13 @@ export const studySubjectSchema = z.object({
 });
 export type StudySubject = z.infer<typeof studySubjectSchema>;
 
-export const STUDY_NEXT_REASONS = ['first', 'continue', 'done'] as const;
+/** first/continue/done: the map's order (KBC-200); unlocked: the path's order (KBC-201 FR-4). */
+export const STUDY_NEXT_REASONS = [
+  'first',
+  'continue',
+  'done',
+  'unlocked',
+] as const;
 export const studyNextSchema = z.object({
   node: z.string(),
   name: z.string(),
@@ -84,6 +91,8 @@ export const studyStateSchema = z.object({
   mapMissing: z.boolean(),
   /** A master hid study mode from the collection (D2): only masters may use it. */
   hidden: z.boolean().default(false),
+  /** The study path (KBC-201), once made; absent from a state written before it. */
+  path: studyPathSchema.nullable().default(null),
 });
 export type StudyState = z.infer<typeof studyStateSchema>;
 

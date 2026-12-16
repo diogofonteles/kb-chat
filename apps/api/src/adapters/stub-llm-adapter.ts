@@ -8,6 +8,7 @@ import {
   COMMENT_START,
   DRAFT_START,
   LESSON_START,
+  PATH_START,
 } from '../modules/study/study-prompts.js';
 import type {
   AgentChunk,
@@ -229,7 +230,7 @@ function pageAnchor(output: string, question: string): string | null {
  */
 function studySubject(question: string): string | null {
   const first = question.split('\n', 1)[0] ?? '';
-  for (const start of [LESSON_START, DRAFT_START, COMMENT_START])
+  for (const start of [LESSON_START, DRAFT_START, COMMENT_START, PATH_START])
     if (first.startsWith(start)) return first.slice(start.length).trim();
   return null;
 }
@@ -252,8 +253,34 @@ function studyText(question: string, cited: string): string | null {
   ].join('\n\n');
 }
 
+/**
+ * A study path (KBC-201) as the stub writes it: the syllabus's units, else the map's subjects,
+ * else two subjects of its own; each needs the one before; "curiosidade" makes all optional.
+ */
+function pathText(question: string): string {
+  const units = [...question.matchAll(/Unidade \d+: ([^.]+)\./gu)].map(
+    (unit) => unit[1] ?? '',
+  );
+  const mapLine = question
+    .split('\n')
+    .find((line) => line.startsWith('Assuntos do mapa do acervo: '));
+  const subjects = units.length
+    ? units
+    : mapLine
+      ? mapLine.slice('Assuntos do mapa do acervo: '.length).split('; ')
+      : ['Fundamentos', 'Aplicações'];
+  const depth = /curiosidade/iu.test(question) ? 'opcional' : 'essencial';
+  return subjects
+    .map(
+      (name, at) =>
+        `- ${name} | ${depth} | precisa: ${subjects[at - 1] ?? ''} | metas: ${(at % 3) + 1}`,
+    )
+    .join('\n');
+}
+
 function finalText(messages: AgentHistory): string {
   const asked = messages[lastUserIndex(messages)]?.content ?? '';
+  if (asked.startsWith(PATH_START)) return pathText(asked);
   const question = studySubject(asked) ?? asked;
   const found = FOUND.exec(question);
   if (found)

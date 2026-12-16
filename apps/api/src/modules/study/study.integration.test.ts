@@ -277,3 +277,87 @@ describe('study routes (KBC-200)', () => {
     expect(JSON.stringify(theirs.json())).not.toContain('hermetismo');
   });
 });
+
+describe('study path routes (KBC-201)', () => {
+  it('AC-2, AC-3, AC-5, AC-6: made from the map, edited, a cycle refused, the edit kept on a new run', async () => {
+    const { app } = await start();
+    expect((await call(app, 'POST', ['/path'])).statusCode).toBe(404);
+    await call(app, 'PUT', ['/goal', GOAL]);
+    const run = await call(app, 'POST', ['/path']);
+    expect(run.statusCode).toBe(200);
+    expect(events(run.body).at(-1)?.type).toBe('done');
+    const state = studyStateSchema.parse((await call(app, 'GET', [''])).json());
+    expect(state.path?.origin).toBe('map');
+    const [first, second, third] = state.path?.items ?? [];
+    expect(second?.requires).toEqual([first?.node]);
+    expect(state.next).toMatchObject({ node: first?.node, reason: 'first' });
+
+    const cycle = await call(app, 'POST', [
+      '/path/edits',
+      {
+        edit: { kind: 'requires', node: first?.node, requires: [third?.node] },
+      },
+    ]);
+    expect(cycle.statusCode).toBe(422);
+    expect(cycle.json()).toMatchObject({
+      error: {
+        code: 'STUDY_PATH_CYCLE',
+        details: {
+          explanation: expect.stringContaining('não pode precisar de'),
+        },
+      },
+    });
+
+    const removed = await call(app, 'POST', [
+      '/path/edits',
+      { edit: { kind: 'remove', node: second?.node } },
+    ]);
+    expect(removed.statusCode).toBe(200);
+    await call(app, 'POST', ['/path']);
+    const again = studyStateSchema.parse((await call(app, 'GET', [''])).json());
+    expect(again.path?.items.map((item) => item.node)).not.toContain(
+      second?.node,
+    );
+  });
+
+  it('FR-3: an edit with no path is a 404, and a bad edit a 400', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    const none = await call(app, 'POST', [
+      '/path/edits',
+      { edit: { kind: 'remove', node: 'cabala' } },
+    ]);
+    expect(none.statusCode).toBe(404);
+    const bad = await call(app, 'POST', [
+      '/path/edits',
+      { edit: { kind: 'explode', node: 'cabala' } },
+    ]);
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('BR-2: another person sees no path of mine; without research the routes are refused', async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/path']);
+    const bia = await member(['hermetismo'], ['research']);
+    const hers = studyStateSchema.parse(
+      (await as([app, bia], 'GET', [''])).json(),
+    );
+    expect(hers.path).toBeNull();
+    const plain = await member(['hermetismo'], []);
+    for (const path of ['/path', '/path/edits', '/path/changes'])
+      expect((await as([app, plain], 'POST', [path, {}])).statusCode).toBe(403);
+  });
+
+  it('D2: with study mode hidden, a member may not make or edit a path', async () => {
+    const { app, member } = await start();
+    const bia = await member(['hermetismo'], ['research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    await call(app, 'PUT', ['/hidden', { hidden: true }]);
+    expect((await as([app, bia], 'POST', ['/path'])).statusCode).toBe(403);
+    expect(
+      (await as([app, bia], 'POST', ['/path/changes', { action: 'ignore' }]))
+        .statusCode,
+    ).toBe(403);
+  });
+});

@@ -1,21 +1,19 @@
 import {
-  apiErrorCodeSchema,
   STUDY_CARD_MIN,
   type AnswerSource,
   pageSpanOf,
   type PageSpan,
-  type ResearchEvent,
-  type SavedResearchTurn,
   type StudyAnswers,
+  type StudyGoal,
   type StudyGoalInput,
   type StudyLesson,
   type StudyNext,
+  type StudyPath,
   type StudyState,
   type StudySubject,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type { LevelView } from '../../ports/level-view.js';
-import type { ResearchRunnerPort } from '../../ports/research-runner.js';
 import type {
   StoredLesson,
   StudyKey,
@@ -23,8 +21,9 @@ import type {
 } from '../../ports/study-store.js';
 import type { VaultReaderPort } from '../../ports/vault-reader.js';
 import { splitFrontmatter, type CatalogEntry } from '../catalog/index.js';
-import { pendingTurn, recordTurn } from '../research/index.js';
 import type { MapSection, MapSubject, StudyMap } from './study-map.js';
+import { StudyPaths } from './study-paths.js';
+import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
 import {
   cardLines,
   commentQuestion,
@@ -50,33 +49,14 @@ function clamped(body: string): string {
   return paragraph > 0 ? cut.slice(0, paragraph) : cut;
 }
 
-/** A turn that failed becomes the error it ended with (nothing is kept from it). */
-function succeeded(done: SavedResearchTurn): SavedResearchTurn {
-  if (done.status !== 'failed') return done;
-  const code = apiErrorCodeSchema.safeParse(done.error);
-  throw new AppError(
-    code.success ? code.data : 'PROVIDER_UNAVAILABLE',
-    `The study turn failed: ${done.error ?? 'unknown'}`,
-  );
-}
-
-/** What a lesson or a draft runs as: the person's research turn (decision of KBC-200). */
-export interface StudyTurn {
-  readonly runner: ResearchRunnerPort;
-  readonly view: LevelView;
-  readonly signal: AbortSignal;
-  /** Each event as it comes (a lesson streams, NFR-1). */
-  readonly onEvent?: (event: ResearchEvent) => void;
-  /** Where a failed turn is logged. */
-  readonly log?: { warn: (detail: object, message: string) => void };
-}
-
 export interface StudyServiceDeps {
   readonly store: StudyStorePort;
   readonly map: StudyMap;
   readonly vault: VaultReaderPort;
   /** A document of a collection, from the catalog. */
   readonly entryOf: (topic: string, id: string) => CatalogEntry | undefined;
+  /** The collection's documents, for the path's syllabus and its changes (KBC-201). */
+  readonly entriesOf: (topic: string) => readonly CatalogEntry[];
   readonly titleOf: (topic: string) => string;
   readonly now: () => string;
 }
@@ -93,7 +73,30 @@ export type LessonPlan =
 
 /** Study mode (KBC-200): goals, the map's subjects, lessons and where the person stopped. */
 export class StudyService {
-  constructor(private readonly deps: StudyServiceDeps) {}
+  /** The study path (KBC-201). */
+  readonly paths: StudyPaths;
+
+  constructor(private readonly deps: StudyServiceDeps) {
+    this.paths = new StudyPaths({
+      store: deps.store,
+      now: deps.now,
+      titleOf: deps.titleOf,
+      entriesOf: deps.entriesOf,
+      readDocument: (topic, id) => deps.vault.readDocument(topic, id),
+      visibleSubjects: (topic, view) => this.visibleSubjects(topic, view),
+      visible: (topic, doc, view) => this.visible(topic, doc, view),
+    });
+  }
+
+  /** The person's goal in the collection, or null. */
+  goal(key: StudyKey): StudyGoal | null {
+    return this.deps.store.goal(key);
+  }
+
+  /** The subjects whose lesson the person has (KBC-201: what unlocks the path). */
+  studied(key: StudyKey): ReadonlySet<string> {
+    return this.deps.store.lessonNodes(key);
+  }
 
   async state(key: StudyKey, view: LevelView): Promise<StudyState> {
     const subjects = await this.visibleSubjects(key.topic, view);
@@ -104,12 +107,15 @@ export class StudyService {
       ...subject,
       studied: studied.has(subject.node),
     }));
+    const path = goal ? await this.paths.view(key, view, studied) : null;
     const nameOf = (node: string) =>
-      list.find((subject) => subject.node === node)?.name ?? node;
+      [...list, ...(path?.items ?? [])].find((one) => one.node === node)
+        ?.name ?? node;
     return {
       goal,
       subjects: list,
-      next: goal ? nextActivity(list, progress?.node ?? null) : null,
+      path,
+      next: goal ? this.nextOf(path, list, progress?.node ?? null) : null,
       resume: progress
         ? {
             node: progress.node,
@@ -171,7 +177,7 @@ export class StudyService {
     view: LevelView,
   ): Promise<LessonPlan> {
     const goal = this.requireGoal(key);
-    const subject = await this.subject(key.topic, node, view);
+    const subject = await this.subject(key, node, view);
     const stored = this.deps.store.lesson(key, node);
     if (stored && this.seesAll(key.topic, stored, view))
       return { kind: 'stored', lesson: lessonOf(stored, 'ready') };
@@ -223,7 +229,7 @@ export class StudyService {
   ): Promise<{ comment: string; nextStep: string }> {
     const { node, summary } = closing;
     this.requireGoal(key);
-    const subject = await this.subject(key.topic, node, turn.view);
+    const subject = await this.subject(key, node, turn.view);
     if (!this.deps.store.lesson(key, node))
       throw new AppError('NOT_FOUND', 'No lesson to close');
     const done = succeeded(
@@ -247,12 +253,27 @@ export class StudyService {
     return { comment, nextStep };
   }
 
-  /** "Estudar <next>" after a subject, or "Rever <it>" when nothing else is left. */
+  /** The next activity: the path's first unlocked subject when there is a path (FR-4). */
+  private nextOf(
+    path: StudyPath | null,
+    list: readonly StudySubject[],
+    last: string | null,
+  ): StudyNext | null {
+    return path ? this.paths.next(path) : nextActivity(list, last);
+  }
+
+  /** "Estudar <next>" after a subject (on the path, when there is one), or "Rever <it>". */
   private async nextStepAfter(
     key: StudyKey,
     subject: MapSubject,
     view: LevelView,
   ): Promise<string> {
+    const onPath = this.paths.nextStepAfter(
+      key,
+      subject,
+      this.deps.store.lessonNodes(key),
+    );
+    if (onPath !== null) return onPath;
     const subjects = (await this.visibleSubjects(key.topic, view)) ?? [];
     const studied = this.deps.store.lessonNodes(key);
     const next = nextActivity(
@@ -270,16 +291,28 @@ export class StudyService {
     return goal;
   }
 
+  /** A map subject the person may see, or a subject of their path (KBC-201) not on the map. */
   private async subject(
-    topic: string,
+    key: StudyKey,
     node: string,
     view: LevelView,
   ): Promise<MapSubject> {
-    const subject = (await this.visibleSubjects(topic, view))?.find(
-      (s) => s.node === node,
-    );
+    const subject =
+      (await this.visibleSubjects(key.topic, view))?.find(
+        (s) => s.node === node,
+      ) ?? this.pathSubject(key, node);
     if (!subject) throw new AppError('NOT_FOUND', 'No such subject');
     return subject;
+  }
+
+  /** A subject the path brought (a syllabus's topic, the AI's): no dossier, so no sources. */
+  private pathSubject(key: StudyKey, node: string): MapSubject | undefined {
+    const item = this.deps.store
+      .path(key)
+      ?.items.find((one) => one.node === node);
+    return item
+      ? { node, name: item.name, description: '', depth: 0 }
+      : undefined;
   }
 
   /**
@@ -446,54 +479,4 @@ function lessonOf(
     createdAt: stored.createdAt,
   };
 }
-
-/** One research turn as the person's AI runs it, assembled as the history keeps it. */
-async function runTurn(
-  topic: string,
-  question: string,
-  turn: StudyTurn,
-): Promise<SavedResearchTurn> {
-  const events: ResearchEvent[] = [];
-  const emit = (event: ResearchEvent) => {
-    events.push(event);
-    turn.onEvent?.(event);
-  };
-  await streamTurn({ topic, question, turn }, emit);
-  const pending = pendingTurn({
-    id: 'study',
-    question,
-    profile: 'fast',
-    at: new Date().toISOString(),
-  });
-  return recordTurn(pending, events);
-}
-
-/** The turn's events, from `start` to `done` or `error`; a failure becomes `error`. */
-async function streamTurn(
-  call: {
-    readonly topic: string;
-    readonly question: string;
-    readonly turn: StudyTurn;
-  },
-  emit: (event: ResearchEvent) => void,
-): Promise<void> {
-  const { runner, view, signal } = call.turn;
-  await runner.resolveModel?.().catch(() => undefined);
-  emit({ type: 'start', model: runner.model, billing: runner.billing });
-  try {
-    const input = { topic: call.topic, question: call.question, history: [] };
-    for await (const event of runner.run({
-      ...input,
-      profile: 'fast',
-      view,
-      signal,
-    }))
-      emit(event);
-  } catch (err) {
-    call.turn.log?.warn({ err }, 'study turn failed');
-    emit({
-      type: 'error',
-      code: err instanceof AppError ? err.code : 'INTERNAL',
-    });
-  }
-}
+export type { StudyTurn } from './study-turn.js';

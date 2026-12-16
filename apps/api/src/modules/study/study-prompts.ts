@@ -16,6 +16,7 @@ import {
 export const LESSON_START = 'Aula de estudo sobre:';
 export const DRAFT_START = 'Cartão de metas de estudo para:';
 export const COMMENT_START = 'Comentário do tutor sobre a síntese de:';
+export const PATH_START = 'Percurso de estudo para:';
 
 /** A source of the subject's dossier the person may see, where the dossier places it. */
 export interface LessonSource {
@@ -155,4 +156,52 @@ export function withUncitedTutor(body: string): string {
         : paragraph,
     )
     .join('\n\n');
+}
+
+/** How much of a syllabus goes into the path's question (a syllabus is a page or two). */
+const MAX_SYLLABUS_CHARS = 6000;
+
+/** BR-1's order: the syllabus's text, else the map's subjects, else the sources. */
+function pathSource(input: {
+  readonly syllabus: { readonly title: string; readonly text: string } | null;
+  readonly subjects: readonly string[];
+}): string[] {
+  if (input.syllabus)
+    return [
+      `Ementa enviada ao acervo, “${input.syllabus.title}”. Siga os tópicos dela, na ordem dela:`,
+      input.syllabus.text.slice(0, MAX_SYLLABUS_CHARS),
+    ];
+  if (input.subjects.length)
+    return [
+      `Assuntos do mapa do acervo: ${input.subjects.slice(0, 60).join('; ')}`,
+    ];
+  return [
+    'O acervo não tem ementa nem mapa: procure nas fontes os assuntos que o objetivo pede.',
+  ];
+}
+
+/**
+ * The path's question (KBC-201 FR-1): the goal, its card and, by BR-1's order, the syllabus's
+ * text, the map's subjects or nothing (the AI searches the sources). One line per subject back.
+ */
+export function pathQuestion(input: {
+  readonly topicTitle: string;
+  readonly purpose: string;
+  readonly card: readonly string[];
+  readonly syllabus: { readonly title: string; readonly text: string } | null;
+  readonly subjects: readonly string[];
+}): string {
+  const source = pathSource(input);
+  return [
+    `${PATH_START} ${input.topicTitle}`,
+    `Objetivo do estudante: ${input.purpose}`,
+    'Metas do cartão:',
+    ...input.card.map((line, at) => `${at + 1}. ${line}`),
+    '',
+    ...source,
+    '',
+    'Responda só com uma linha por assunto, na ordem de estudo, neste formato:',
+    '- <assunto> | <essencial, intermediária, aprofundamento ou opcional> | precisa: <assunto>; <assunto> | metas: <números das metas>',
+    'A profundidade vem da finalidade do objetivo. Um assunto que não serve a nenhuma meta fica sem metas. "precisa" lista só assuntos desta mesma lista.',
+  ].join('\n');
 }

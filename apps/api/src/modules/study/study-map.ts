@@ -265,7 +265,7 @@ function childrenOf(
   return children;
 }
 
-function fold(text: string): string {
+export function fold(text: string): string {
   return text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
