@@ -60,6 +60,13 @@ const COLUMNS = `c.id, c.node, c.subject, c.kind, c.origin, c.front, c.back, c.s
   c.schedule, c.suspended`;
 const OF_PERSON = `JOIN study_goals g ON g.id = c.goal_id WHERE g.person = ? AND g.topic = ?`;
 
+/** A card, unless its lesson or error already gave one, or gave one that was deleted (AC-5). */
+const INSERT_CARD = `INSERT INTO study_cards (goal_id, node, subject, kind, origin, origin_key, front,
+    back, source, due, schedule)
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  WHERE NOT EXISTS (SELECT 1 FROM study_cards_gone WHERE goal_id = ? AND origin_key = ?)
+  ON CONFLICT (goal_id, origin_key) DO NOTHING RETURNING id`;
+
 export class SqliteStudyCards implements StudyCardsPort {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -69,17 +76,17 @@ export class SqliteStudyCards implements StudyCardsPort {
   ): StoredCard[] {
     const goal = this.goalId(key);
     if (goal === null) throw new Error('study cards without a goal');
-    const insert = this.db.prepare(
-      `INSERT INTO study_cards (goal_id, node, subject, kind, origin, origin_key, front, back,
-         source, due, schedule)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-       WHERE NOT EXISTS (
-         SELECT 1 FROM study_cards_gone WHERE goal_id = ? AND origin_key = ?
-       )
-       ON CONFLICT (goal_id, origin_key) DO NOTHING RETURNING id`,
-    );
-    const ids = cards.flatMap(({ card, schedule }) => {
-      const row = insert.get(
+    const ids = cards.flatMap((one) => this.insert(goal, one) ?? []);
+    return ids.flatMap((id) => this.card(key, id) ?? []);
+  }
+
+  private insert(
+    goal: number,
+    { card, schedule }: { readonly card: NewCard; readonly schedule: Schedule },
+  ): number | null {
+    const row = this.db
+      .prepare(INSERT_CARD)
+      .get(
         goal,
         card.node,
         card.subject,
@@ -94,9 +101,7 @@ export class SqliteStudyCards implements StudyCardsPort {
         goal,
         card.originKey,
       );
-      return row ? [Number(row['id'])] : [];
-    });
-    return ids.flatMap((id) => this.card(key, id) ?? []);
+    return row ? Number(row['id']) : null;
   }
 
   all(key: StudyKey): StoredCard[] {
