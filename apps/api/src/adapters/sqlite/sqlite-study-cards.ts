@@ -35,6 +35,12 @@ export const STUDY_CARDS_MIGRATION = {
       UNIQUE (goal_id, origin_key)
     ) STRICT;
     CREATE INDEX study_cards_due ON study_cards (goal_id, suspended, due);
+    -- AC-5: what a deleted card came from, so the same lesson or error never makes it again.
+    CREATE TABLE study_cards_gone (
+      goal_id INTEGER NOT NULL REFERENCES study_goals (id) ON DELETE CASCADE,
+      origin_key TEXT NOT NULL,
+      PRIMARY KEY (goal_id, origin_key)
+    ) STRICT;
   `,
 };
 
@@ -66,7 +72,10 @@ export class SqliteStudyCards implements StudyCardsPort {
     const insert = this.db.prepare(
       `INSERT INTO study_cards (goal_id, node, subject, kind, origin, origin_key, front, back,
          source, due, schedule)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM study_cards_gone WHERE goal_id = ? AND origin_key = ?
+       )
        ON CONFLICT (goal_id, origin_key) DO NOTHING RETURNING id`,
     );
     const ids = cards.flatMap(({ card, schedule }) => {
@@ -82,6 +91,8 @@ export class SqliteStudyCards implements StudyCardsPort {
         card.source && JSON.stringify(card.source),
         schedule.due,
         JSON.stringify(schedule),
+        goal,
+        card.originKey,
       );
       return row ? [Number(row['id'])] : [];
     });
@@ -140,8 +151,26 @@ export class SqliteStudyCards implements StudyCardsPort {
   }
 
   remove(key: StudyKey, id: number): boolean {
-    if (!this.card(key, id)) return false;
-    this.db.prepare('DELETE FROM study_cards WHERE id = ?').run(id);
+    const row = this.db
+      .prepare(
+        `SELECT c.goal_id, c.origin_key FROM study_cards c ${OF_PERSON} AND c.id = ?`,
+      )
+      .get(key.person, key.topic, id);
+    if (!row) return false;
+    this.db.exec('BEGIN');
+    try {
+      if (row['origin_key'] !== null)
+        this.db
+          .prepare(
+            'INSERT OR IGNORE INTO study_cards_gone (goal_id, origin_key) VALUES (?, ?)',
+          )
+          .run(Number(row['goal_id']), String(row['origin_key']));
+      this.db.prepare('DELETE FROM study_cards WHERE id = ?').run(id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
     return true;
   }
 

@@ -803,6 +803,7 @@ describe('spaced review (KBC-203)', () => {
   it('AC-5, FR-3: a card deleted never comes back; one suspended leaves the queue', async () => {
     const { service, key } = await closed();
     const [first, second] = service.reviews.all(key);
+    const count = service.reviews.all(key).length;
     service.reviews.remove(key, first?.id ?? 0);
     service.reviews.patch(key, second?.id ?? 0, { suspended: true });
     const queue = service.reviews
@@ -816,7 +817,9 @@ describe('spaced review (KBC-203)', () => {
       { node: 'glicolise', summary: 'Outra vez.' },
       turnOf(fakeRunner('Boa [1@p.12].').runner),
     );
-    expect(service.reviews.all(key).map((c) => c.id)).not.toContain(first?.id);
+    const after = service.reviews.all(key);
+    expect(after).toHaveLength(count - 1);
+    expect(after.map((c) => c.front)).not.toContain(first?.front);
   });
 
   it('BR-3: an open answer gets the tutor’s reading and a suggested grade; a closed card no AI', async () => {
