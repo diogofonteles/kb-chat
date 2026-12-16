@@ -1,9 +1,15 @@
 <div class="layout" [class.with-panel]="opened() || (tutor() && !phone())">
   <section class="study" aria-labelledby="study-title">
-    <a class="back" routerLink="/" i18n="@@study.backHome">← Voltar</a>
-    <a class="course-link" routerLink="/estudar" i18n="@@study.myCourse"
-      >Meu curso: grade e provas</a
+    <nav
+      class="top"
+      aria-label="Navegação do estudo"
+      i18n-aria-label="@@study.topNav"
     >
+      <a class="back" routerLink="/" i18n="@@study.backHome">← Voltar</a>
+      <a class="course-link" routerLink="/estudar" i18n="@@study.myCourse"
+        >Meu curso: grade e provas</a
+      >
+    </nav>
     <h1 id="study-title" class="heading" tabindex="-1">
       <ng-container i18n="@@study.title">Estudar</ng-container>
       <span class="collection">{{ title() }}</span>
