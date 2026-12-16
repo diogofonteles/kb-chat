@@ -15,6 +15,12 @@ import type { StudyService, StudyTurn } from './study-service.js';
 
 /** What study mode's routes share (KBC-200, KBC-201). */
 
+/** Study mode is research's: who may research a collection may study it. */
+export const STUDY_ACCESS = {
+  topicParam: 'topic',
+  feature: 'research',
+} as const satisfies RouteAccess;
+
 export const topicParams = z.object({ topic: topicSlugSchema });
 
 export const keyOf = (request: FastifyRequest, topic: string) => ({

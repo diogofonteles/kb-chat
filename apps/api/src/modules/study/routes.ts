@@ -18,6 +18,7 @@ import { levelViewOf } from '../access-levels/index.js';
 import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
 import { registerPath } from './path-routes.js';
 import { registerPractice } from './practice-routes.js';
+import { registerReview } from './review-routes.js';
 import {
   abortOnDisconnect,
   keyOf,
@@ -25,6 +26,7 @@ import {
   topicParams,
   type Typed,
   type Wiring,
+  STUDY_ACCESS,
 } from './study-http.js';
 import { isNodeId } from './study-map.js';
 import type { StudyService } from './study-service.js';
@@ -36,9 +38,6 @@ export interface StudyRouteOptions {
   /** AI calls per minute per client (RESEARCH_RATE_LIMIT). */
   readonly ratePerMinute: number;
 }
-
-/** Study mode lives in "Pesquisa com IA" (KBC-200 D2: no permission of its own). */
-const STUDY_ACCESS: RouteAccess = { topicParam: 'topic', feature: 'research' };
 
 /** A master hides study mode from a collection (D2). */
 const MASTER_ACCESS: RouteAccess = { ...STUDY_ACCESS, master: true };
@@ -57,6 +56,7 @@ export const STUDY_AI_ROUTES = [
   '/api/v1/topics/:topic/study/lessons/:node/more',
   '/api/v1/topics/:topic/study/interleaved',
   '/api/v1/topics/:topic/study/interleaved/answers',
+  '/api/v1/topics/:topic/study/cards/:id/check',
 ] as const;
 
 /** Study mode (KBC-200, ADR 0043): a goal, the map's subjects, lessons and where one stopped. */
@@ -83,6 +83,7 @@ export const studyRoutes =
     registerHidden(typed, wiring);
     registerPath(typed, wiring);
     registerPractice(typed, wiring);
+    registerReview(typed, wiring);
     await Promise.resolve();
   };
 

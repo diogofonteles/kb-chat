@@ -142,6 +142,8 @@ export const BODIES: Readonly<Record<string, readonly object[]>> = {
  */
 export const WRITE_BODIES: Readonly<Record<string, (ids: BodyIds) => object>> =
   {
+    // A card patch must change something (KBC-203).
+    'PATCH /api/v1/topics/:topic/study/cards/:id': () => ({ suspended: true }),
     'POST /api/v1/topics/:topic/document-levels': (ids) => ({
       ids: [{ topic: 'hermetismo', id: ids.document }],
       level: 'qs',
@@ -272,6 +274,8 @@ const paramValues = (
   if (route.includes('/documents/:id')) return candidates.documents;
   if (route.includes('/media/:id')) return candidates.media;
   if (route.includes('/conversations/:id')) return candidates.conversations;
+  // A review card's id is a number (KBC-203): one nobody has, so the handler answers.
+  if (route.includes('/study/cards/:id')) return ['999999'];
   return [UNKNOWN_MEDIA];
 };
 

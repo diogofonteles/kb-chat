@@ -1,0 +1,156 @@
+import {
+  studyCardCheckRequestSchema,
+  studyCardCheckSchema,
+  studyCardInputSchema,
+  studyCardPatchSchema,
+  studyCardsSchema,
+  studyGradeRequestSchema,
+  studyReviewCardSchema,
+  studyReviewSchema,
+} from '@kb-chat/contracts';
+import { z } from 'zod';
+import { levelViewOf } from '../access-levels/index.js';
+import {
+  STUDY_ACCESS,
+  keyOf,
+  topicParams,
+  type Typed,
+  type Wiring,
+} from './study-http.js';
+
+/** Spaced review's routes (KBC-203): the queue, the cards, a grade, the tutor's reading. */
+export function registerReview(typed: Typed, wiring: Wiring): void {
+  registerQueue(typed, wiring);
+  registerCards(typed, wiring);
+  registerCardEdits(typed, wiring);
+  registerGrade(typed, wiring);
+  registerCheck(typed, wiring);
+}
+
+const cardParams = topicParams.extend({
+  id: z.coerce.number().int().positive(),
+});
+
+function registerQueue(typed: Typed, { service }: Wiring): void {
+  typed.get(
+    '/api/v1/topics/:topic/study/review',
+    {
+      config: { access: STUDY_ACCESS },
+      schema: { params: topicParams, response: { 200: studyReviewSchema } },
+    },
+    (request) => {
+      const { topic } = request.params;
+      return service.reviews.queue(
+        keyOf(request, topic),
+        levelViewOf(request, topic),
+      );
+    },
+  );
+}
+
+function registerCards(typed: Typed, wiring: Wiring): void {
+  const { service } = wiring;
+  typed.get(
+    '/api/v1/topics/:topic/study/cards',
+    {
+      config: { access: STUDY_ACCESS },
+      schema: { params: topicParams, response: { 200: studyCardsSchema } },
+    },
+    (request) => ({
+      cards: service.reviews.all(keyOf(request, request.params.topic)),
+    }),
+  );
+  typed.post(
+    '/api/v1/topics/:topic/study/cards',
+    {
+      config: { access: STUDY_ACCESS },
+      schema: {
+        params: topicParams,
+        body: studyCardInputSchema,
+        response: { 201: studyReviewCardSchema },
+      },
+    },
+    async (request, reply) => {
+      const { topic } = request.params;
+      wiring.refuseWhenHidden(request, topic);
+      const card = service.reviews.create(keyOf(request, topic), request.body);
+      return reply.code(201).send(card);
+    },
+  );
+}
+
+function registerCardEdits(typed: Typed, wiring: Wiring): void {
+  const { service } = wiring;
+  typed.patch(
+    '/api/v1/topics/:topic/study/cards/:id',
+    {
+      config: { access: STUDY_ACCESS },
+      schema: {
+        params: cardParams,
+        body: studyCardPatchSchema,
+        response: { 200: studyReviewCardSchema },
+      },
+    },
+    (request) => {
+      const { topic, id } = request.params;
+      wiring.refuseWhenHidden(request, topic);
+      return service.reviews.patch(keyOf(request, topic), id, request.body);
+    },
+  );
+  typed.delete(
+    '/api/v1/topics/:topic/study/cards/:id',
+    { config: { access: STUDY_ACCESS }, schema: { params: cardParams } },
+    async (request, reply) => {
+      const { topic, id } = request.params;
+      wiring.refuseWhenHidden(request, topic);
+      service.reviews.remove(keyOf(request, topic), id);
+      return reply.code(204).send();
+    },
+  );
+}
+
+function registerGrade(typed: Typed, wiring: Wiring): void {
+  typed.post(
+    '/api/v1/topics/:topic/study/cards/:id/review',
+    {
+      config: { access: STUDY_ACCESS },
+      schema: {
+        params: cardParams,
+        body: studyGradeRequestSchema,
+        response: { 200: studyReviewCardSchema },
+      },
+    },
+    (request) => {
+      const { topic, id } = request.params;
+      wiring.refuseWhenHidden(request, topic);
+      return wiring.service.reviews.grade(
+        keyOf(request, topic),
+        id,
+        request.body.grade,
+      );
+    },
+  );
+}
+
+function registerCheck(typed: Typed, wiring: Wiring): void {
+  typed.post(
+    '/api/v1/topics/:topic/study/cards/:id/check',
+    {
+      config: wiring.aiConfig,
+      schema: {
+        params: cardParams,
+        body: studyCardCheckRequestSchema,
+        response: { 200: studyCardCheckSchema },
+      },
+    },
+    (request, reply) => {
+      const { topic, id } = request.params;
+      const turn = wiring.turnOf(request, reply, topic);
+      return wiring.service.reviews.check(
+        keyOf(request, topic),
+        { id, answer: request.body.answer },
+        turn,
+      );
+    },
+  );
+}

@@ -44,3 +44,4 @@ export * from './web-search.js';
 export * from './study.js';
 export * from './study-path.js';
 export * from './study-activities.js';
+export * from './study-review.js';

@@ -24,6 +24,7 @@ import { splitFrontmatter, type CatalogEntry } from '../catalog/index.js';
 import type { MapSection, MapSubject, StudyMap } from './study-map.js';
 import { StudyPaths } from './study-paths.js';
 import { StudyPractice, hideKey } from './study-practice.js';
+import { StudyReviews } from './study-reviews.js';
 import { parseActivities, splitKey } from './study-activities.js';
 import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
 import {
@@ -79,6 +80,8 @@ export class StudyService {
   readonly paths: StudyPaths;
   /** Exercises, corrections and interleaving (KBC-202). */
   readonly practice: StudyPractice;
+  /** Spaced review (KBC-203). */
+  readonly reviews: StudyReviews;
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.paths = new StudyPaths({
@@ -90,7 +93,14 @@ export class StudyService {
       visibleSubjects: (topic, view) => this.visibleSubjects(topic, view),
       visible: (topic, doc, view) => this.visible(topic, doc, view),
     });
+    this.reviews = new StudyReviews({
+      store: deps.store,
+      now: deps.now,
+      visible: (topic, doc, view) => this.visible(topic, doc, view),
+    });
     this.practice = new StudyPractice({
+      corrected: (key, node, correction) =>
+        this.reviews.fromError(key, { node, correction }),
       store: deps.store,
       now: deps.now,
       titleOf: deps.titleOf,
@@ -148,6 +158,7 @@ export class StudyService {
     return {
       hidden: this.deps.store.hidden(key.topic),
       interleaved: await this.practice.interleaved(key, view),
+      review: this.reviews.summary(key, view),
     };
   }
 
@@ -176,6 +187,7 @@ export class StudyService {
     view: LevelView,
   ): Promise<StudyState> {
     this.deps.store.saveGoal(key, goal, this.deps.now());
+    this.reviews.examChanged(key);
     return this.state(key, view);
   }
 
@@ -333,6 +345,8 @@ export class StudyService {
     const nextStep = await this.nextStepAfter(key, subject, turn.view);
     const at = this.deps.now();
     this.deps.store.closeLesson(key, node, at);
+    const lesson = this.deps.store.lesson(key, node);
+    if (lesson) this.reviews.fromLesson(key, lesson);
     this.deps.store.saveProgress(key, { node, summary, comment, nextStep, at });
     return { comment, nextStep };
   }
