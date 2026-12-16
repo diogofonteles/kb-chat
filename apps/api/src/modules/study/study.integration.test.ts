@@ -536,6 +536,19 @@ describe('review routes (KBC-203)', () => {
       expect(acting.statusCode).toBe(409);
       expect(acting.json().error.code).toBe('STUDY_SYNC_OTHER_PERSON');
     }
+    // R3-01: Bia without "research", or without the collection, changes nothing for that tab.
+    for (const access of [
+      { topics: ['hermetismo'], features: [] },
+      { topics: [], features: ['search', 'research'] },
+    ] as const) {
+      await auth.people.update(
+        bia?.id ?? '',
+        { topics: [...access.topics], features: [...access.features] },
+        'owner@example.com',
+      );
+      const refused = await sent('self', TEST_OWNER_EMAIL);
+      expect(refused.json().error.code).toBe('VIEW_CHANGED');
+    }
   });
 
   it("KBC-208: a sync of another person's card or a bad body is refused", async () => {

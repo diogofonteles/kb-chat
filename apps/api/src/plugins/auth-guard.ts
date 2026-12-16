@@ -42,12 +42,14 @@ const authGuard: FastifyPluginAsync<ViewerSources> = async (app, sources) => {
     if (!resolved) throw new AppError('UNAUTHENTICATED', 'Sign in first');
     request.viewer = resolved.viewer;
     request.session = resolved.session;
+    // A write from a tab showing another view is refused as that first: judged by the access
+    // of the person viewed, it would read as a refusal for good (KBC-208 R3-01).
+    assertSameView(request, resolved.viewer);
     const denial = denialOf(access, resolved.viewer, {
       params: request.params,
       parentOf: parentOfRequest(request),
     });
     if (denial) throw denial;
-    assertSameView(request, resolved.viewer);
   });
   registerActingAudit(app, sources);
 };
