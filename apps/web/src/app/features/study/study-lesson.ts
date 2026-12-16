@@ -31,8 +31,8 @@ import {
   toResearchErrorCode,
 } from '@features/research/research-errors.js';
 import { SpendStore } from '@core/spend/spend-store.js';
-import { SettingsStore } from '@features/settings/settings-store.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
+import { studyPayer } from './study-payer.js';
 
 /** A source of the lesson opened beside it, at the page it was cited (KBC-199). */
 export interface LessonOpening {
@@ -62,7 +62,6 @@ interface Segment {
 export class StudyLesson {
   private readonly api = inject(StudyApi);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly settings = inject(SettingsStore);
   private readonly spend = inject(SpendStore);
 
   readonly topic = input.required<string>();
@@ -106,23 +105,7 @@ export class StudyLesson {
   protected readonly announcement = signal('');
 
   /** Who pays for the lesson and how much is left today (BR-4), before "Gerar aula". */
-  protected readonly payer = computed(() => {
-    const status = this.settings.aiStatus.hasValue()
-      ? this.settings.aiStatus.value()
-      : null;
-    if (status?.source === 'app' && status.remainingToday !== null)
-      return $localize`:@@study.payApp:Usa a IA da aplicação, gratuita: conta como 1 das ${status.remainingToday}:left: pesquisas que restam hoje.`;
-    if (status?.source === 'app')
-      return $localize`:@@study.payAppFree:Usa a IA da aplicação, sem custo para você.`;
-    if (status?.source === 'own' && status.free)
-      return $localize`:@@study.payOwnFree:Usa a sua IA, num modelo gratuito.`;
-    if (!this.spend.configured())
-      return $localize`:@@study.payNone:Nenhuma IA está configurada. Escolha uma em ⚙ Configurações.`;
-    const today = this.spend.label();
-    return today
-      ? $localize`:@@study.payOwn:Usa a sua IA, como uma pesquisa rápida. Gasto com IA hoje: ${today}:spent: (o teto do dia).`
-      : $localize`:@@study.payOwnPlain:Usa a sua IA, como uma pesquisa rápida, dentro do teto do dia.`;
-  });
+  protected readonly payer = studyPayer();
 
   protected readonly summary = signal('');
   protected readonly closing = signal(false);

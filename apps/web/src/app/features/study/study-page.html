@@ -236,7 +236,14 @@
           </ul>
         </section>
 
-        @if (current.subjects.length) {
+        <app-study-path
+          [topic]="slug()"
+          [path]="current.path"
+          (changed)="refresh()"
+          (study)="study($event.node, $event.name)"
+        />
+
+        @if (!current.path && current.subjects.length) {
           <section class="subjects" aria-labelledby="subjects-title">
             <h2 id="subjects-title" tabindex="-1" i18n="@@study.subjects">
               Assuntos

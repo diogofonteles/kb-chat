@@ -4,11 +4,14 @@ import {
   researchEventSchema,
   studyCloseSchema,
   studyDraftSchema,
+  studyPathSchema,
   studyStateSchema,
   type ResearchEvent,
   type StudyAnswers,
   type StudyClose,
   type StudyGoalInput,
+  type StudyPath,
+  type StudyPathEdit,
   type StudyState,
 } from '@kb-chat/contracts';
 import { map, type Observable } from 'rxjs';
@@ -58,6 +61,33 @@ export class StudyApi {
       { observe: 'events', reportProgress: true, responseType: 'text' },
     );
     return parseEvents(events, researchEventSchema);
+  }
+
+  /** "Montar percurso" (KBC-201 FR-1): the person's AI makes the path, streamed. */
+  buildPath(topic: string): Observable<ResearchEvent> {
+    const events = this.http.post(
+      `${studyUrl(topic)}/path`,
+      {},
+      { observe: 'events', reportProgress: true, responseType: 'text' },
+    );
+    return parseEvents(events, researchEventSchema);
+  }
+
+  /** An edit of the path (FR-3); a cycle is refused with its explanation (BR-4). */
+  editPath(topic: string, edit: StudyPathEdit): Observable<StudyPath> {
+    return this.http
+      .post(`${studyUrl(topic)}/path/edits`, { edit })
+      .pipe(map((body) => studyPathSchema.parse(body)));
+  }
+
+  /** The collection's changes taken into the path, or set aside (FR-5). */
+  settlePath(
+    topic: string,
+    action: 'accept' | 'ignore',
+  ): Observable<StudyPath> {
+    return this.http
+      .post(`${studyUrl(topic)}/path/changes`, { action })
+      .pipe(map((body) => studyPathSchema.parse(body)));
   }
 
   close(topic: string, node: string, summary: string): Observable<StudyClose> {

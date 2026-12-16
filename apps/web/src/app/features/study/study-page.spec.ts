@@ -61,6 +61,7 @@ const withGoal = (over: Partial<StudyState> = {}): StudyState => ({
   resume: null,
   mapMissing: false,
   hidden: false,
+  path: null,
   ...over,
 });
 
@@ -71,6 +72,7 @@ const NO_GOAL: StudyState = {
   resume: null,
   mapMissing: false,
   hidden: false,
+  path: null,
 };
 
 async function open(
@@ -229,7 +231,7 @@ describe('StudyPage (KBC-200)', () => {
     fireEvent.click(screen.getByRole('button', { name: '← Assuntos' }));
     await fixture.whenStable();
     expect(document.activeElement).toBe(
-      screen.getByRole('heading', { name: 'Assuntos' }),
+      screen.getByRole('heading', { name: 'Percurso' }),
     );
   });
 
@@ -306,5 +308,36 @@ describe('StudyPage (KBC-200)', () => {
       screen.getByRole('button', { name: 'Mostrar o modo de estudo' }),
     );
     expect(setHidden).toHaveBeenCalledWith('bioquimica', false);
+  });
+
+  it('KBC-201: with a path, the path takes the subjects’ place and the next is the first unlocked', async () => {
+    await open(
+      withGoal({
+        next: { node: 'glicolise', name: 'Glicólise', reason: 'unlocked' },
+        path: {
+          origin: 'syllabus',
+          generatedAt: '2026-12-15T00:00:00.000Z',
+          changes: null,
+          items: [
+            {
+              node: 'glicolise',
+              name: 'Glicólise',
+              depth: 'essential',
+              requires: [],
+              goals: [1],
+              known: false,
+              studied: false,
+              unlocked: true,
+            },
+          ],
+        },
+      }),
+    );
+    expect(screen.getByRole('heading', { name: 'Percurso' })).toBeTruthy();
+    expect(screen.getByText('Baseado na ementa enviada')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Assuntos' })).toBeNull();
+    expect(
+      screen.getByText('Os pré-requisitos já foram estudados.'),
+    ).toBeTruthy();
   });
 });
