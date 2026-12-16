@@ -178,13 +178,15 @@ export interface WeekInput {
   readonly closedAt: ReadonlyMap<string, string>;
   readonly examDate: string | null;
   readonly estimates: StudyEstimates;
+  /** When the week's blocks were first saved: no time before it was ever planned. */
+  readonly since: string | null;
 }
 
 /**
  * FR-3, BR-5: this week (Monday to Sunday, the app's calendar). Planned: the subjects not
- * studied before Monday that the week's blocks held, in the path's order. What was planned and
- * not done is postponed while it still fits before the exam, cut once it does not; nothing
- * piles up as a debt. Covered: what is left fits the blocks until the exam.
+ * studied before Monday that the week's blocks held, in the path's order. What the days already
+ * behind asked for and was not done is postponed while it still fits before the exam, cut once
+ * it does not; nothing piles up as a debt. Covered: what is left fits the blocks until the exam.
  */
 export function weekOf(input: WeekInput): StudyWeek {
   const monday = mondayOf(input.now);
@@ -198,7 +200,9 @@ export function weekOf(input: WeekInput): StudyWeek {
   const open = input.subjects.filter((one) => !before(one.node));
   const planned = open.slice(0, Math.floor(available / lesson));
   const doneNow = (node: string) => input.closedAt.has(node);
-  const missed = planned.filter((one) => !doneNow(one.node));
+  const missed = owedBy(input, { monday, lesson }).filter(
+    (one) => !doneNow(one.node),
+  );
   const left = input.subjects.filter((one) => !doneNow(one.node));
   const until = untilExam(input);
   const { postponed, cut } = splitMissed(missed, left, { until, lesson });
@@ -211,6 +215,32 @@ export function weekOf(input: WeekInput): StudyWeek {
     examCovered: until === null ? null : left.length * lesson <= until,
     examDate: until === null ? null : input.examDate,
   };
+}
+
+/**
+ * BR-5: what the blocks already behind asked for, from last Monday (or the day after the week
+ * was first saved, if later) to today: the first subjects, in the path's order, that were still
+ * open when that time began. A week just saved owes nothing.
+ */
+function owedBy(
+  input: WeekInput,
+  at: { readonly monday: number; readonly lesson: number },
+): readonly PlanSubject[] {
+  if (input.since === null) return [];
+  const today = startOfAppDay(new Date(input.now)).getTime();
+  // The day after the save: the day the week was set up is never owed.
+  const saved = startOfAppDay(new Date(input.since)).getTime() + DAY;
+  const from = Math.max(at.monday - 7 * DAY, saved);
+  if (from >= today) return [];
+  const owed = Math.floor(
+    minutesBetween(input.blocks, from, today) / at.lesson,
+  );
+  return input.subjects
+    .filter((one) => {
+      const closed = input.closedAt.get(one.node);
+      return closed === undefined || Date.parse(closed) >= from;
+    })
+    .slice(0, owed);
 }
 
 /** The subjects whose lesson was closed since Monday. */

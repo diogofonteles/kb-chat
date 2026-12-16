@@ -4,7 +4,11 @@ import {
   type StudyAvailability,
   type StudyPlanKind,
 } from '@kb-chat/contracts';
-import type { StoredTiming, StudyPlanPort } from '../../ports/study-plan.js';
+import type {
+  StoredAvailability,
+  StoredTiming,
+  StudyPlanPort,
+} from '../../ports/study-plan.js';
 import type { StudyKey } from '../../ports/study-store.js';
 
 /** KBC-206: the week's availability and the measured activities (migration 8). */
@@ -14,7 +18,8 @@ export const STUDY_PLAN_MIGRATION = {
   sql: `
     CREATE TABLE study_availability (
       goal_id INTEGER PRIMARY KEY REFERENCES study_goals (id) ON DELETE CASCADE,
-      availability TEXT NOT NULL
+      availability TEXT NOT NULL,
+      since TEXT NOT NULL
     ) STRICT;
     CREATE TABLE study_timings (
       id INTEGER PRIMARY KEY,
@@ -33,24 +38,34 @@ const OF_PERSON =
 export class SqliteStudyPlan implements StudyPlanPort {
   constructor(private readonly db: DatabaseSync) {}
 
-  availability(key: StudyKey): StudyAvailability | null {
+  availability(key: StudyKey): StoredAvailability | null {
     const row = this.db
-      .prepare(`SELECT t.availability FROM study_availability t ${OF_PERSON}`)
+      .prepare(
+        `SELECT t.availability, t.since FROM study_availability t ${OF_PERSON}`,
+      )
       .get(key.person, key.topic);
     return row
-      ? studyAvailabilitySchema.parse(JSON.parse(String(row['availability'])))
+      ? {
+          availability: studyAvailabilitySchema.parse(
+            JSON.parse(String(row['availability'])),
+          ),
+          since: String(row['since']),
+        }
       : null;
   }
 
-  saveAvailability(key: StudyKey, availability: StudyAvailability): boolean {
+  saveAvailability(
+    key: StudyKey,
+    week: { readonly availability: StudyAvailability; readonly at: string },
+  ): boolean {
     const goal = this.goalId(key);
     if (goal === null) return false;
     this.db
       .prepare(
-        `INSERT INTO study_availability (goal_id, availability) VALUES (?, ?)
+        `INSERT INTO study_availability (goal_id, availability, since) VALUES (?, ?, ?)
          ON CONFLICT (goal_id) DO UPDATE SET availability = excluded.availability`,
       )
-      .run(goal, JSON.stringify(availability));
+      .run(goal, JSON.stringify(week.availability), week.at);
     return true;
   }
 

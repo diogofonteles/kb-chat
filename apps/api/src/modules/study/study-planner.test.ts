@@ -161,6 +161,8 @@ describe('the plan by time and device (KBC-206)', () => {
 
 describe('the week replanned (KBC-206 FR-3)', () => {
   // Mon to Fri 30 min on the phone; Saturday 2 h on the computer: 270 min a week.
+  /** The week was saved long before every case below, unless one says otherwise. */
+  const SINCE = '2026-11-01T12:00:00.000Z';
   const blocks = [
     { days: [1, 2, 3, 4, 5], minutes: 30, device: 'phone' as const },
     { days: [6], minutes: 120, device: 'desktop' as const },
@@ -178,6 +180,7 @@ describe('the week replanned (KBC-206 FR-3)', () => {
       closedAt: new Map(),
       examDate: '2026-12-25',
       estimates: { ...DEFAULT_ESTIMATES, lesson: 30 },
+      since: SINCE,
     });
     expect(week.available).toBe(270);
     // 270 / 30: nine subjects planned this week, none done.
@@ -201,6 +204,7 @@ describe('the week replanned (KBC-206 FR-3)', () => {
       ]),
       examDate: null,
       estimates: DEFAULT_ESTIMATES,
+      since: SINCE,
     });
     expect(week.planned).toEqual(['B', 'C']);
     expect(week.done).toEqual(['B']);
@@ -217,9 +221,49 @@ describe('the week replanned (KBC-206 FR-3)', () => {
       closedAt: new Map(),
       examDate: '2027-01-20',
       estimates: DEFAULT_ESTIMATES,
+      since: SINCE,
     });
     expect(week.examCovered).toBe(true);
     expect(week.cut).toEqual([]);
+  });
+
+  it('BR-5: a week saved today owes nothing yet: nothing is postponed or cut', () => {
+    const week = weekOf({
+      now: '2026-12-16T13:00:00.000Z',
+      blocks,
+      subjects: path,
+      closedAt: new Map(),
+      examDate: '2026-12-21',
+      estimates: DEFAULT_ESTIMATES,
+      since: '2026-12-16T12:00:00.000Z',
+    });
+    expect(week.planned.length).toBeGreaterThan(0);
+    expect(week.postponed).toEqual([]);
+    expect(week.cut).toEqual([]);
+    const none = weekOf({
+      now: '2026-12-16T13:00:00.000Z',
+      blocks,
+      subjects: path,
+      closedAt: new Map(),
+      examDate: null,
+      estimates: DEFAULT_ESTIMATES,
+      since: null,
+    });
+    expect(none.postponed).toEqual([]);
+  });
+
+  it('BR-5: the days behind since the save are owed, not the whole week', () => {
+    // Saved on Sunday 13; Monday 14 and Tuesday 15 passed with nothing done (2 × 30 min).
+    const week = weekOf({
+      now: '2026-12-16T13:00:00.000Z',
+      blocks,
+      subjects: path,
+      closedAt: new Map(),
+      examDate: null,
+      estimates: { ...DEFAULT_ESTIMATES, lesson: 30 },
+      since: '2026-12-13T15:00:00.000Z',
+    });
+    expect(week.postponed).toEqual(['A', 'B']);
   });
 
   it('NFR: plans 300 subjects and 2,000 timings in under 100 ms', () => {
@@ -240,6 +284,7 @@ describe('the week replanned (KBC-206 FR-3)', () => {
       closedAt: new Map(),
       examDate: '2027-06-30',
       estimates,
+      since: SINCE,
     });
     expect(performance.now() - started).toBeLessThan(100);
   });

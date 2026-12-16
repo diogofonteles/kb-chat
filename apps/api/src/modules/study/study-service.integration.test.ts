@@ -2038,9 +2038,13 @@ describe('the plan by time and device (KBC-206)', () => {
   });
 
   /** Tuesday 15 Dec 2026, 07:00 in Recife; a path of three subjects. */
+  /** The clock the plan reads; a test moves it to replan a later day. */
+  const clock = { now: '2026-12-15T10:00:00.000Z' };
+
   function planned(examDate = '') {
     const at = '2026-12-15T10:00:00.000Z';
-    const context = setup(ENTRIES, () => at);
+    clock.now = at;
+    const context = setup(ENTRIES, () => clock.now);
     const { store, key } = context;
     const goal = store.goal(key);
     if (goal)
@@ -2114,11 +2118,23 @@ describe('the plan by time and device (KBC-206)', () => {
   });
 
   it('AC-3: a week with no study is replanned: postponed, cut and whether the exam is covered', async () => {
-    const { service, key } = planned('2026-12-17');
+    const { service, key } = planned('2026-12-23');
+    // Saved on Tuesday 8 Dec; the days behind (from Monday 14) had no study.
+    clock.now = '2026-12-08T10:00:00.000Z';
     service.plans.saveAvailability(key, {
       blocks: [{ days: [1, 2, 3, 4, 5], minutes: 15, device: 'phone' }],
       weights: {},
     });
+    const fresh = await service.plans.plan(
+      key,
+      { device: 'phone' },
+      studentView,
+    );
+    // A week just saved owes nothing.
+    expect(fresh.week.postponed).toEqual([]);
+    // Monday 21 Dec: last week's five 15-min days asked for all three; the exam on Wednesday
+    // 23 leaves Monday and Tuesday, two lessons of 15 min: the third is cut.
+    clock.now = '2026-12-21T10:00:00.000Z';
     const { week } = await service.plans.plan(
       key,
       { device: 'phone' },
@@ -2131,7 +2147,7 @@ describe('the plan by time and device (KBC-206)', () => {
       postponed: ['Glicólise', 'Ciclo de Krebs'],
       cut: ['Lipídios'],
       examCovered: false,
-      examDate: '2026-12-17',
+      examDate: '2026-12-23',
     });
   });
 

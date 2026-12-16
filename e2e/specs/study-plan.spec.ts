@@ -16,11 +16,13 @@ import {
  * answer (AC-5); the week's blocks say what fits before the exam (AC-3). No model, nothing paid.
  */
 
-const shot = (page: Page, name: string) =>
-  page.screenshot({
+/** The plan section itself: on the phone the page scrolls inside its own container. */
+const shot = async (page: Page, plan: Locator, name: string) => {
+  await plan.scrollIntoViewIfNeeded();
+  await plan.screenshot({
     path: `../work/KBC-206/evidence/${name}-${page.viewportSize()?.width ?? 0}.png`,
-    fullPage: true,
   });
+};
 
 const planOf = (study: Locator) =>
   study.getByRole('region', { name: 'Quanto tempo você tem agora?' });
@@ -58,7 +60,7 @@ test('AC-1: ten minutes on the phone with cards due is the review, with its time
   );
   await expect(plan.locator('.estimate')).toHaveText(/Cerca de \d+ min/u);
   await expect(plan.getByText(/Há cartões vencidos/u)).toBeVisible();
-  await shot(page, 'plan-review');
+  await shot(page, plan, 'plan-review');
   await plan.getByRole('button', { name: 'Começar' }).click();
   await expect(page.locator('app-study-review')).toBeVisible();
 });
@@ -107,7 +109,7 @@ test('AC-2, AC-3, AC-5: an exam in five days puts its next subject first; five m
   await expect(
     plan.getByText(/A prova de .+ (continua coberta|não está coberta)/u),
   ).toBeVisible();
-  await shot(page, 'plan-exam');
+  await shot(page, plan, 'plan-exam');
 
   await plan.getByRole('button', { name: 'Começar' }).click();
   await expect(page.locator('app-study-lesson')).toBeVisible();

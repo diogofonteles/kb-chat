@@ -45,7 +45,7 @@ export class StudyPlanBook {
   ): Promise<StudyPlan> {
     const goal = this.host.store.goal(key);
     if (!goal) throw new AppError('NOT_FOUND', 'No study goal');
-    const { availability, estimates, closedAt } = this.stored(key);
+    const { availability, since, estimates, closedAt } = this.stored(key);
     const common = {
       now: this.host.now(),
       subjects: await this.subjectsOf(key, view, closedAt),
@@ -59,14 +59,21 @@ export class StudyPlanBook {
       due: await this.host.due(key, view),
       weights: availability.weights,
     });
-    const week = weekOf({ ...common, blocks: availability.blocks, closedAt });
+    const week = weekOf({
+      ...common,
+      blocks: availability.blocks,
+      closedAt,
+      since,
+    });
     return { activity, week, availability, estimates };
   }
 
   private stored(key: StudyKey) {
     const { plan } = this.host.store;
+    const saved = plan.availability(key);
     return {
-      availability: plan.availability(key) ?? NO_AVAILABILITY,
+      availability: saved?.availability ?? NO_AVAILABILITY,
+      since: saved?.since ?? null,
       estimates: estimatesOf(plan.timings(key)),
       closedAt: plan.closedAt(key),
     };
@@ -81,7 +88,8 @@ export class StudyPlanBook {
       )
     )
       throw new AppError('NOT_FOUND', 'No such goal line');
-    if (!this.host.store.plan.saveAvailability(key, availability))
+    const at = this.host.now();
+    if (!this.host.store.plan.saveAvailability(key, { availability, at }))
       throw new AppError('NOT_FOUND', 'No study goal');
   }
 

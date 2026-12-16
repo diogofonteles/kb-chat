@@ -26,10 +26,23 @@ describe('SqliteStudyPlan (KBC-206)', () => {
   it('keeps the week per person, and nothing without a goal', () => {
     const { plan } = withGoal();
     expect(plan.availability(KEY)).toBeNull();
-    expect(plan.saveAvailability(KEY, WEEK)).toBe(true);
-    expect(plan.saveAvailability(KEY, { ...WEEK, weights: {} })).toBe(true);
-    expect(plan.availability(KEY)).toEqual({ ...WEEK, weights: {} });
-    expect(plan.saveAvailability(OTHER, WEEK)).toBe(false);
+    const first = '2026-12-14T12:00:00.000Z';
+    expect(plan.saveAvailability(KEY, { availability: WEEK, at: first })).toBe(
+      true,
+    );
+    const later = {
+      availability: { ...WEEK, weights: {} },
+      at: '2026-12-16T12:00:00.000Z',
+    };
+    expect(plan.saveAvailability(KEY, later)).toBe(true);
+    // The week changes; when it was first saved does not (BR-5).
+    expect(plan.availability(KEY)).toEqual({
+      availability: { ...WEEK, weights: {} },
+      since: first,
+    });
+    expect(
+      plan.saveAvailability(OTHER, { availability: WEEK, at: first }),
+    ).toBe(false);
     expect(plan.availability(OTHER)).toBeNull();
   });
 
