@@ -388,9 +388,12 @@ export class SqliteStudyStore implements StudyStorePort {
   addActivities(
     key: StudyKey,
     node: string,
-    activities: readonly StoredActivity[],
-    max: number,
+    adding: {
+      readonly activities: readonly StoredActivity[];
+      readonly max: number;
+    },
   ): boolean {
+    const { activities, max } = adding;
     // Read and written with nothing in between: two requests at once never share an id.
     const lesson = this.lesson(key, node);
     const goal = this.goalId(key);

@@ -675,18 +675,19 @@ describe('practice (KBC-202)', () => {
 
   it('BR-5: a lesson holds at most 40 activities; one asked for past that is refused', async () => {
     const { service, key, store, kept } = await lesson();
-    store.addActivities(
-      key,
-      'glicolise',
-      Array.from({ length: 40 - kept.activities.length }, (_, at) => ({
-        id: kept.activities.length + at,
-        kind: 'explanation' as const,
-        body: `Mais ${at}`,
-        key: '',
-        added: true,
-      })),
-      40,
-    );
+    store.addActivities(key, 'glicolise', {
+      max: 40,
+      activities: Array.from(
+        { length: 40 - kept.activities.length },
+        (_, at) => ({
+          id: kept.activities.length + at,
+          kind: 'explanation' as const,
+          body: `Mais ${at}`,
+          key: '',
+          added: true,
+        }),
+      ),
+    });
     const runner = fakeRunner('## Explicação\nOutra.');
     await expect(
       service.practice.more(
@@ -724,8 +725,12 @@ describe('practice (KBC-202)', () => {
       { id: 0, kind: 'explanation' as const, body, key: '', added: true },
     ];
     const max = kept.activities.length + 1;
-    expect(store.addActivities(key, 'glicolise', one('a'), max)).toBe(true);
-    expect(store.addActivities(key, 'glicolise', one('b'), max)).toBe(false);
+    expect(
+      store.addActivities(key, 'glicolise', { activities: one('a'), max }),
+    ).toBe(true);
+    expect(
+      store.addActivities(key, 'glicolise', { activities: one('b'), max }),
+    ).toBe(false);
     const ids = store.lesson(key, 'glicolise')?.activities.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids?.length);
     expect(ids?.at(-1)).toBe(kept.activities.length);

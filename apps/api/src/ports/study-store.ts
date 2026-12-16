@@ -94,13 +94,15 @@ export interface StudyStorePort {
   closedNodes(key: StudyKey): ReadonlySet<string>;
   /**
    * KBC-202: activities added to a kept lesson ("mais um exemplo", BR-5), numbered after the
-   * lesson's last; false, with nothing written, when they would take it past `max`.
+   * lesson's last; false, with nothing written, when they would take it past `adding.max`.
    */
   addActivities(
     key: StudyKey,
     node: string,
-    activities: readonly StoredActivity[],
-    max: number,
+    adding: {
+      readonly activities: readonly StoredActivity[];
+      readonly max: number;
+    },
   ): boolean;
   /** The last correction of each activity of a lesson (or of the interleaved list). */
   corrections(key: StudyKey, node: string): StudyCorrection[];
