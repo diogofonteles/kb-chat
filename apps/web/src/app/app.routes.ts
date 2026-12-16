@@ -5,6 +5,7 @@ import { ADD_CONTENT_ROUTES } from './features/add-content/add-content-routes.js
 import { LEVELS_ROUTES } from './features/collections/levels-routes.js';
 import { MEDIA_ROUTES } from './features/media/media-routes.js';
 import { SETTINGS_ROUTES } from './features/settings/settings-routes.js';
+import { STUDY_ROUTES } from './features/study/study-routes.js';
 
 export const routes: Routes = [
   {
@@ -20,6 +21,7 @@ export const routes: Routes = [
       ...MEDIA_ROUTES,
       ...ADD_CONTENT_ROUTES,
       ...LEVELS_ROUTES,
+      ...STUDY_ROUTES,
       ...SETTINGS_ROUTES,
       {
         // The v2 component catalog (KBC-124 FR-3): development builds only.

@@ -4,6 +4,11 @@ import {
   CONDENSE_PROMPT_START,
   PLAN_SWEEP_TOOL,
 } from '../modules/research/index.js';
+import {
+  COMMENT_START,
+  DRAFT_START,
+  LESSON_START,
+} from '../modules/study/study-prompts.js';
 import type {
   AgentChunk,
   AgentLlmPort,
@@ -153,7 +158,7 @@ function defaultReply(messages: AgentHistory): StubReply {
   const call = callsInTurn(messages);
   const question = messages[lastUserIndex(messages)]?.content ?? '';
   if (call === 0) return search(STUB_NONSENSE_QUERY, 'exact');
-  if (call === 1) return search(question, 'all');
+  if (call === 1) return search(studySubject(question) ?? question, 'all');
   const first = firstReference(messages);
   if (call === 2 && first)
     return {
@@ -161,7 +166,10 @@ function defaultReply(messages: AgentHistory): StubReply {
       toolCalls: [
         {
           name: 'read_document',
-          arguments: { document: first.n, around: question },
+          arguments: {
+            document: first.n,
+            around: studySubject(question) ?? question,
+          },
         },
       ],
     };
@@ -215,8 +223,38 @@ function pageAnchor(output: string, question: string): string | null {
   return null;
 }
 
+/**
+ * KBC-200: a study question (lesson, goal card, tutor's comment) names its subject on the
+ * first line; the stub searches and reads with that, not with the whole prompt.
+ */
+function studySubject(question: string): string | null {
+  const first = question.split('\n', 1)[0] ?? '';
+  for (const start of [LESSON_START, DRAFT_START, COMMENT_START])
+    if (first.startsWith(start)) return first.slice(start.length).trim();
+  return null;
+}
+
+/** What the stub writes for a study question (KBC-200), around the citation it found. */
+function studyText(question: string, cited: string): string | null {
+  const subject = studySubject(question);
+  if (subject === null) return null;
+  if (question.startsWith(DRAFT_START))
+    return [
+      `Vou conseguir explicar ${subject} com as minhas palavras ${cited}`,
+      `Vou conseguir dizer em que página do material está cada assunto`,
+      `Vou conseguir resolver as questões do material sem consultar`,
+    ].join('\n');
+  if (question.startsWith(COMMENT_START))
+    return `A síntese acerta o essencial ${cited}. Reveja os números do material. Depois siga para o próximo assunto.`;
+  return [
+    `${subject}: segundo o material, o assunto é tratado assim ${cited}.`,
+    '> **Explicação do tutor:** pense nisso como uma linha de produção, em que cada etapa prepara a seguinte.',
+  ].join('\n\n');
+}
+
 function finalText(messages: AgentHistory): string {
-  const question = messages[lastUserIndex(messages)]?.content ?? '';
+  const asked = messages[lastUserIndex(messages)]?.content ?? '';
+  const question = studySubject(asked) ?? asked;
   const found = FOUND.exec(question);
   if (found)
     return `Segundo o acervo, “${found[2]}” trata do assunto [${found[1]}].`;
@@ -226,7 +264,10 @@ function finalText(messages: AgentHistory): string {
     trackAnchor(lastToolOutput(messages), question) ??
     pageAnchor(lastToolOutput(messages), question);
   const cite = anchor ? `${read.n}@${anchor}` : `${read.n}`;
-  return `Segundo o acervo, “${read.title}” trata do assunto [${cite}].`;
+  return (
+    studyText(asked, `[${cite}]`) ??
+    `Segundo o acervo, “${read.title}” trata do assunto [${cite}].`
+  );
 }
 
 /**

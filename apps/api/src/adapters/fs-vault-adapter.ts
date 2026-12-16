@@ -15,7 +15,8 @@ const ORIGINALS_SEGMENT = '_originals';
 const ORIGINAL_NAME = /^[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
 const MAX_NESTING = 2;
 /** Written by tools/kb-map on the Mac (ADR 0039); the API only reads it. */
-const MAP_STATUS = join('map', 'status.json');
+const MAP_DIR = 'map';
+const MAP_STATUS = join(MAP_DIR, 'status.json');
 
 const topicYamlSchema = z.looseObject({
   title: z.string().optional(),
@@ -127,6 +128,20 @@ export class FsVaultAdapter implements VaultReaderPort {
         this.warn(
           `${topic}/${MAP_STATUS} cannot be read (${code ?? String(err)})`,
         );
+      return null;
+    }
+  }
+
+  async readMapFile(topic: string, path: string): Promise<string | null> {
+    if (!path.endsWith('.json') || path.includes('\0')) return null;
+    const mapDir = join(this.root, topic, MAP_DIR);
+    try {
+      const realMap = await realpath(mapDir);
+      const realFile = await realpath(join(mapDir, path));
+      const inside = relative(realMap, realFile);
+      if (inside.startsWith('..') || inside.startsWith(sep)) return null;
+      return await readFile(realFile, 'utf8');
+    } catch {
       return null;
     }
   }

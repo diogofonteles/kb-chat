@@ -45,6 +45,8 @@ export interface TopicsDeps {
   readonly mainAuthorOf?: MainAuthorOf;
   /** media.db's word on track documents (KBC-101, C17); absent with media off. */
   readonly tracks?: () => TrackShelf;
+  /** A master hid study mode from the collection (KBC-200 D2). */
+  readonly studyHidden?: (slug: string) => boolean;
 }
 
 /** "Criar acervos" creates and renames (KBC-048 BR-1); renaming also needs the collection. */
@@ -103,6 +105,7 @@ function registerList(typed: Typed, deps: TopicsDeps): void {
           ? await deps.service.renamableBy(actorOf(request))
           : undefined,
         mainAuthorOf: deps.mainAuthorOf,
+        studyHidden: deps.studyHidden,
         tracks: tracksSeenBy(request, deps.tracks),
         allows: documentsVisibleTo(request),
       }),

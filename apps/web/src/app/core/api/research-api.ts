@@ -77,7 +77,7 @@ const turnPath = (turnId: string, action: 'events' | 'stop'): string =>
   `/api/v1/research/turns/${encodeURIComponent(turnId)}/${action}`;
 
 /** The SSE events of a streamed response, as they arrive. */
-function parseEvents<T>(
+export function parseEvents<T>(
   events: Observable<HttpEvent<string>>,
   schema: ZodType<T>,
 ): Observable<T> {

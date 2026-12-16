@@ -65,6 +65,8 @@ export interface TopicsView {
   readonly renamable?: (slug: string) => boolean;
   /** Each collection's main author (KBC-049); default: none. */
   readonly mainAuthorOf?: MainAuthorOf;
+  /** Study mode hidden by a master (KBC-200 D2); default: none. */
+  readonly studyHidden?: (slug: string) => boolean;
   /** The tracks the person sees as documents (KBC-101, C17); default: none, texts only. */
   readonly tracks?: TrackShelf | undefined;
   /** Which documents the person may see (KBC-103): required, never open by default. */
@@ -101,15 +103,18 @@ const NOTHING: Counts = { documentCount: 0, trackCount: 0 };
 function toTopic(
   catalog: TopicCatalog,
   counts: Counts,
-  access: Pick<Topic, 'canOpen' | 'canRename' | 'mainAuthor'>,
+  access: Pick<Topic, 'canOpen' | 'canRename' | 'mainAuthor' | 'studyHidden'>,
 ): Topic {
   const { slug, title, parent, description } = catalog.topic;
+  const { studyHidden, ...rest } = access;
   return {
     slug,
     title,
     parent: parent ?? null,
     description: description ?? '',
-    ...access,
+    ...rest,
+    // Said only when hidden (KBC-200 D2): the list stays as it was everywhere else.
+    ...(studyHidden === true && { studyHidden }),
     // A track is a document of its collection for who sees it (KBC-101, owner decision C17).
     ...(access.canOpen ? counts : NOTHING),
   };
@@ -119,7 +124,9 @@ function toTopic(
 function branchOf(
   root: TopicCatalog,
   children: readonly TopicCatalog[],
-  view: Required<Pick<TopicsView, 'visible' | 'renamable' | 'mainAuthorOf'>> &
+  view: Required<
+    Pick<TopicsView, 'visible' | 'renamable' | 'mainAuthorOf' | 'studyHidden'>
+  > &
     Pick<TopicsView, 'tracks' | 'allows'>,
 ): Topic[] {
   const canOpen = view.visible(root.topic.slug);
@@ -130,12 +137,14 @@ function branchOf(
       canOpen,
       canRename: canOpen && view.renamable(root.topic.slug),
       mainAuthor: view.mainAuthorOf(root.topic.slug),
+      studyHidden: view.studyHidden(root.topic.slug),
     }),
     ...children.map((child) =>
       toTopic(child, countsOf([child], view), {
         canOpen: true,
         canRename: view.renamable(child.topic.slug),
         mainAuthor: view.mainAuthorOf(child.topic.slug),
+        studyHidden: view.studyHidden(child.topic.slug),
       }),
     ),
   ];
@@ -150,6 +159,7 @@ const withDefaults = (
   visible: view.visible ?? (() => true),
   renamable: view.renamable ?? (() => false),
   mainAuthorOf: view.mainAuthorOf ?? (() => null),
+  studyHidden: view.studyHidden ?? (() => false),
   tracks: view.tracks,
   allows: view.allows,
 });

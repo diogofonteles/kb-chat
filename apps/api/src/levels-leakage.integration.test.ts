@@ -12,6 +12,7 @@ import {
   type StartOptions,
 } from '../test/ai-app-harness.js';
 import type { CatalogRegistry } from './modules/catalog/index.js';
+import { STUDY_AI_ROUTES } from './modules/study/index.js';
 import {
   BODIES,
   HIDDEN_FINDING,
@@ -80,10 +81,21 @@ const SCRIPT_WORDS = LOOKING.flatMap((reply) =>
     : [],
 );
 
+/** Study mode's routes that run a research turn (KBC-200): only these may echo the script. */
+const STUDY_TURNS: ReadonlySet<string> = new Set(STUDY_AI_ROUTES);
+
+const isStudyTurn = (request: ProbeRequest) =>
+  request.method === 'POST' &&
+  STUDY_TURNS.has(request.route.slice(request.route.indexOf(' ') + 1));
+
 const withScript = (request: ProbeRequest): ProbeRequest =>
-  request.route.includes('/research')
+  request.route.includes('/research') || isStudyTurn(request)
     ? { ...request, inputs: [...request.inputs, ...SCRIPT_WORDS] }
     : request;
+
+/** A write echoes the script only when it runs a study turn (the research writes never did). */
+const withStudyScript = (request: ProbeRequest): ProbeRequest =>
+  isStudyTurn(request) ? withScript(request) : request;
 
 /** The scripted model of a world: its script (completed once the world exists) and batches. */
 interface Model {
@@ -252,7 +264,8 @@ beforeAll(async () => {
   );
   const writes = routes
     .filter((one) => !isRead(one.route))
-    .flatMap((one) => requestsOf(one, candidates, WRITE_BODIES));
+    .flatMap((one) => requestsOf(one, candidates, WRITE_BODIES))
+    .map(withStudyScript);
   anaWrites = await exchange(sender(app, sentinel.ana.headers), writes, llm);
   ana.push(...anaWrites);
 }, 120_000);

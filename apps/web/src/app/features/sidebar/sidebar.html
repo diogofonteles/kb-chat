@@ -405,6 +405,25 @@
             >
           </a>
         }
+        @if (
+          chat.topicSlug() &&
+          studyOffered(chat.topicSlug()) &&
+          !mobile() &&
+          !headless()
+        ) {
+          <!-- KBC-200: study mode for the collection in use; folded, only its icon. -->
+          <a
+            class="add-content study"
+            [routerLink]="studyPath(chat.topicSlug())"
+            [attr.aria-label]="collapsed() ? studyLabel : null"
+            (click)="openAddContent()"
+          >
+            <ui-icon name="book" [size]="16" />
+            <span class="add-content-text" i18n="@@library.study"
+              >Estudar este acervo</span
+            >
+          </a>
+        }
         @if (isOpen('section:collections')) {
           <ul [id]="ns() + '-collections'" class="items tree">
             @for (node of collectionNodes(); track node.entry.topic.slug) {
@@ -889,6 +908,16 @@
             <span i18n="@@library.addContent">Adicionar conteúdo</span>
           </button>
         }
+        @if (entry.topic.canOpen && studyOffered(entry.topic.slug)) {
+          <button
+            uiMenuItem
+            type="button"
+            (click)="rowMenu.close(); studyIn(entry.topic)"
+          >
+            <ui-icon name="book" [size]="18" />
+            <span i18n="@@library.study">Estudar este acervo</span>
+          </button>
+        }
         @if (entry.topic.canRename && canCreateCollections()) {
           <button
             uiMenuItem
@@ -933,6 +962,16 @@
         >
           <ui-icon name="upload" [size]="20" />
           <span i18n="@@library.addContent">Adicionar conteúdo</span>
+        </a>
+      }
+      @if (chat.topicSlug() && studyOffered(chat.topicSlug())) {
+        <a
+          class="action"
+          [routerLink]="studyPath(chat.topicSlug())"
+          (click)="openAddContent()"
+        >
+          <ui-icon name="book" [size]="20" />
+          <span i18n="@@library.study">Estudar este acervo</span>
         </a>
       }
       @if (canCreateCollections()) {
