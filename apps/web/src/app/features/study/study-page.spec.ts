@@ -10,9 +10,9 @@ import {
   convertToParamMap,
   provideRouter,
 } from '@angular/router';
-import type { StudyState } from '@kb-chat/contracts';
+import type { ResearchEvent, StudyState } from '@kb-chat/contracts';
 import { fireEvent, render, screen } from '@testing-library/angular';
-import { BehaviorSubject, map, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, map, of, throwError } from 'rxjs';
 import { StudyApi } from '@core/api/study-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
 import { SpendStore } from '@core/spend/spend-store.js';
@@ -49,6 +49,13 @@ const SUBJECTS = [
   },
 ];
 
+const NO_LIST: StudyState['interleaved'] = {
+  offered: false,
+  activities: [],
+  sources: [],
+  corrections: [],
+};
+
 const withGoal = (over: Partial<StudyState> = {}): StudyState => ({
   goal: {
     answers: ANSWERS,
@@ -62,6 +69,7 @@ const withGoal = (over: Partial<StudyState> = {}): StudyState => ({
   mapMissing: false,
   hidden: false,
   path: null,
+  interleaved: NO_LIST,
   ...over,
 });
 
@@ -73,6 +81,7 @@ const NO_GOAL: StudyState = {
   mapMissing: false,
   hidden: false,
   path: null,
+  interleaved: NO_LIST,
 };
 
 async function open(
@@ -338,6 +347,48 @@ describe('StudyPage (KBC-200)', () => {
     expect(screen.queryByRole('heading', { name: 'Assuntos' })).toBeNull();
     expect(
       screen.getByText('Você já estudou ou já sabe o que ele pede antes.'),
+    ).toBeTruthy();
+  });
+
+  it('KBC-202 AC-5: with one subject studied, no interleaved list is offered', async () => {
+    await open(withGoal());
+    expect(
+      screen.queryByRole('heading', { name: 'Lista intercalada' }),
+    ).toBeNull();
+  });
+
+  it('KBC-202 FR-4: once offered, the list is made, then its exercises are answered unlabelled', async () => {
+    const events = new Subject<ResearchEvent>();
+    const interleave = vi.fn(() => events);
+    const { fixture, http } = await open(
+      withGoal({ interleaved: { ...NO_LIST, offered: true } }),
+      { interleave },
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Lista intercalada' }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Montar lista intercalada' }),
+    );
+    expect(interleave).toHaveBeenCalledWith('bioquimica');
+    events.complete();
+    TestBed.tick();
+    http.expectOne(URL).flush(
+      withGoal({
+        interleaved: {
+          ...NO_LIST,
+          offered: true,
+          activities: [
+            { id: 0, kind: 'open_exercise', body: 'Quantos ATP de saldo?' },
+          ],
+        },
+      }),
+    );
+    await fixture.whenStable();
+    expect(screen.getByText('Quantos ATP de saldo?')).toBeTruthy();
+    expect(screen.getByLabelText('Sua resposta')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Montar outra lista' }),
     ).toBeTruthy();
   });
 });

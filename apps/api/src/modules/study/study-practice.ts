@@ -148,6 +148,7 @@ export class StudyPractice {
     return {
       offered,
       activities: offered ? (list?.activities ?? []).map(shown) : [],
+      sources: offered ? [...(list?.sources ?? [])] : [],
       corrections: offered
         ? this.host.store.corrections(key, INTERLEAVED_NODE)
         : [],

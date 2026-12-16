@@ -3,12 +3,15 @@ import { Injectable, inject } from '@angular/core';
 import {
   researchEventSchema,
   studyCloseSchema,
+  studyCorrectionSchema,
   studyDraftSchema,
   studyPathSchema,
   studyStateSchema,
   type ResearchEvent,
   type StudyAnswers,
   type StudyClose,
+  type StudyCorrection,
+  type StudyMoreKind,
   type StudyGoalInput,
   type StudyPath,
   type StudyPathEdit,
@@ -23,6 +26,12 @@ export const studyUrl = (topic: string): string =>
 
 export const lessonUrl = (topic: string, node: string): string =>
   `${studyUrl(topic)}/lessons/${encodeURIComponent(node)}`;
+
+/** Where the answers of a lesson's exercises, or of the interleaved list, go (KBC-202). */
+export const answersUrl = (topic: string, node: string | null): string =>
+  node === null
+    ? `${studyUrl(topic)}/interleaved/answers`
+    : `${lessonUrl(topic, node)}/answers`;
 
 /** The page of study mode for a collection. */
 export const studyPagePath = (topic: string): string =>
@@ -94,5 +103,39 @@ export class StudyApi {
     return this.http
       .post(`${lessonUrl(topic, node)}/close`, { summary })
       .pipe(map((body) => studyCloseSchema.parse(body)));
+  }
+
+  /** KBC-202 FR-2: the tutor corrects an answer (lesson node, or null for the interleaved list). */
+  answer(
+    topic: string,
+    node: string | null,
+    reply: { readonly activity: number; readonly answer: string },
+  ): Observable<StudyCorrection> {
+    return this.http
+      .post(answersUrl(topic, node), reply)
+      .pipe(map((body) => studyCorrectionSchema.parse(body)));
+  }
+
+  /** BR-5: one more activity of a lesson, streamed. */
+  more(
+    topic: string,
+    node: string,
+    kind: StudyMoreKind,
+  ): Observable<ResearchEvent> {
+    return this.stream(`${lessonUrl(topic, node)}/more`, { kind });
+  }
+
+  /** FR-4: a new interleaved list, streamed; refused before two related subjects (BR-6). */
+  interleave(topic: string): Observable<ResearchEvent> {
+    return this.stream(`${studyUrl(topic)}/interleaved`, {});
+  }
+
+  private stream(url: string, body: object): Observable<ResearchEvent> {
+    const events = this.http.post(url, body, {
+      observe: 'events',
+      reportProgress: true,
+      responseType: 'text',
+    });
+    return parseEvents(events, researchEventSchema);
   }
 }

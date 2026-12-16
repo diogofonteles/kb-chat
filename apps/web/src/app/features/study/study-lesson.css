@@ -29,7 +29,8 @@
 
 .generate,
 .close,
-.closed {
+.closed,
+.more {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-4);
@@ -38,7 +39,8 @@
 }
 
 .generate p,
-.closed p {
+.closed p,
+.more p {
   margin: 0;
 }
 
@@ -118,4 +120,10 @@ h3 {
 
 .title:focus {
   outline: none;
+}
+
+.more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }

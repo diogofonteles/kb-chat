@@ -80,6 +80,8 @@ export const studyInterleavedSchema = z.object({
   /** Two related subjects studied: the list may be asked for. */
   offered: z.boolean(),
   activities: z.array(studyActivitySchema).max(20),
+  /** What the list's exercises cite. */
+  sources: z.array(answerSourceSchema).max(50).default([]),
   corrections: z.array(studyCorrectionSchema),
 });
 export type StudyInterleaved = z.infer<typeof studyInterleavedSchema>;

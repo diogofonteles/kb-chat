@@ -1,0 +1,85 @@
+<ol class="activities">
+  @for (item of shown(); track item.activity.id) {
+    @let id = item.activity.id;
+    <li class="activity" [attr.data-kind]="item.activity.kind">
+      <h3 class="kind">{{ item.label }}</h3>
+      <div class="answer body" [innerHTML]="item.html"></div>
+
+      @if (item.exercise) {
+        @if (item.correction; as correction) {
+          <section
+            class="correction"
+            role="status"
+            [attr.data-correction]="id"
+            [attr.aria-labelledby]="'correction-' + id"
+          >
+            <h4 [id]="'correction-' + id" i18n="@@study.correctionTitle">
+              Correção do tutor
+            </h4>
+            <p class="your-answer">
+              <span i18n="@@study.yourAnswer">Sua resposta:</span>
+              {{ correction.answer }}
+            </p>
+            <p class="verdict">
+              <strong>{{ grade(correction.score) }}</strong>
+              <span class="error-kind">{{
+                errorLabel(correction.errorKind)
+              }}</span>
+            </p>
+            <div
+              class="answer comment"
+              [innerHTML]="commentHtml(correction)"
+            ></div>
+            @if (correction.sources.length) {
+              <ul class="correction-sources">
+                @for (source of correction.sources; track source.n) {
+                  <li>
+                    <button type="button" class="source" (click)="open(source)">
+                      <span class="source-title">{{ source.title }}</span>
+                      @if (pagesLabel(source); as pages) {
+                        <span class="source-pages">{{ pages }}</span>
+                      }
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+          </section>
+        }
+        <div class="reply">
+          <label [for]="'answer-' + id" i18n="@@study.answerLabel"
+            >Sua resposta</label
+          >
+          <textarea
+            [id]="'answer-' + id"
+            class="ui-input"
+            rows="3"
+            maxlength="4000"
+            [value]="draftOf(id)"
+            (input)="typed(id, $event)"
+          ></textarea>
+          @if (failure(); as failed) {
+            @if (failed.id === id) {
+              <p class="failed" role="alert">{{ failed.text }}</p>
+            }
+          }
+          <button
+            uiButton="outline"
+            size="sm"
+            type="button"
+            [disabled]="correcting() !== null || !draftOf(id).trim()"
+            (click)="correct(id)"
+          >
+            @if (correcting() === id) {
+              <span i18n="@@study.correcting">Corrigindo…</span>
+            } @else if (item.correction) {
+              <span i18n="@@study.correctAgain">Corrigir outra resposta</span>
+            } @else {
+              <span i18n="@@study.correct">Corrigir</span>
+            }
+          </button>
+        </div>
+      }
+    </li>
+  }
+</ol>

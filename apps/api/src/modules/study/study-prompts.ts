@@ -124,8 +124,8 @@ export function interleavedQuestion(input: {
   readonly subjects: readonly string[];
 }): string {
   return [
-    `${INTERLEAVED_START} ${input.topicTitle}`,
-    `Assuntos já estudados: ${input.subjects.join('; ')}`,
+    `${INTERLEAVED_START} ${input.subjects.join('; ')}`,
+    `Acervo: ${input.topicTitle}`,
     '',
     'Escreva de 4 a 6 exercícios que misturem esses assuntos, em ordem embaralhada, sem dizer de qual assunto é cada um. Cada um com o título "## Exercício aberto" ou "## Múltipla escolha".',
     'Por último, "## Gabarito": uma linha por exercício ("1: …"), com a resposta, o critério e a citação da fonte com a página, como [1@p.12].',

@@ -153,7 +153,9 @@ test('AC-1, AC-2, AC-3, AC-5, AC-7, AC-4: goal, the first subject’s cited less
   await next.getByRole('button', { name: 'Estudar agora' }).click();
   const lesson = page.locator('app-study-lesson');
   await lesson.getByRole('button', { name: 'Gerar aula' }).click();
-  const citation = lesson.getByRole('link', { name: /^Fonte 1: .*, p\. 12$/ });
+  const citation = lesson
+    .getByRole('link', { name: /^Fonte 1: .*, p\. 12$/ })
+    .first();
   await expect(citation).toBeVisible({ timeout: 30_000 });
   const tutor = lesson.locator('.answer blockquote');
   await expect(tutor).toContainText('Explicação do tutor:');

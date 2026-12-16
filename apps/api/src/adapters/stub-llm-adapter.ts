@@ -242,7 +242,13 @@ function studySubject(question: string): string | null {
     MORE_START,
     INTERLEAVED_START,
   ])
-    if (first.startsWith(start)) return first.slice(start.length).trim();
+    if (first.startsWith(start)) {
+      const rest = first.slice(start.length).trim();
+      // An interleaved list names several subjects: the stub looks up the first.
+      return start === INTERLEAVED_START
+        ? (rest.split(';')[0] ?? rest).trim()
+        : rest;
+    }
   return null;
 }
 

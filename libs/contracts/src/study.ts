@@ -102,6 +102,7 @@ export const studyStateSchema = z.object({
   interleaved: studyInterleavedSchema.default({
     offered: false,
     activities: [],
+    sources: [],
     corrections: [],
   }),
 });

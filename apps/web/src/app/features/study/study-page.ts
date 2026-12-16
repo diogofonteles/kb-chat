@@ -31,6 +31,7 @@ import { DocumentPanel } from '@features/document/document-panel.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import { map, type Observable } from 'rxjs';
 import { StudyPathPanel } from './study-path.js';
+import { StudyInterleavedList } from './study-interleaved.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
 
 /** Why this is the next activity (KBC-200 FR-3). */
@@ -68,6 +69,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
     UiBanner,
     UiButton,
     UiIcon,
+    StudyInterleavedList,
   ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',
