@@ -38,6 +38,12 @@ import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
 /** What practice needs from the rest of study mode. */
 export interface PracticeHost {
   readonly store: StudyStorePort;
+  /** A correction was kept: an error comes back as a review card (KBC-203 BR-1). */
+  readonly corrected: (
+    key: StudyKey,
+    node: string,
+    correction: StudyCorrection,
+  ) => void;
   readonly now: () => string;
   readonly titleOf: (topic: string) => string;
   /** The kept lesson of a subject the person sees, citing only what they see; else NOT_FOUND. */
@@ -104,6 +110,8 @@ export class StudyPractice {
     );
     const correction = this.correctionOf(done, activity.id, target.answer);
     this.host.store.saveCorrection(key, target.node, correction);
+    if (target.node !== INTERLEAVED_NODE)
+      this.host.corrected(key, target.node, correction);
     return correction;
   }
 

@@ -111,6 +111,7 @@ h2 {
 }
 
 .next,
+.review-today,
 .goal {
   display: grid;
   gap: var(--space-2);
@@ -217,4 +218,27 @@ h2 {
 
 h2:focus {
   outline: none;
+}
+
+.review-today h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+}
+
+.review-count {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.goal-form .hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }

@@ -1,3 +1,4 @@
+import type { StudyCardsPort } from './study-cards.js';
 import type {
   AnswerSource,
   StudyActivityKind,
@@ -63,6 +64,8 @@ export interface StoredPath {
 
 /** Study state, kept in the app's state and never in the vault (BR-1). */
 export interface StudyStorePort {
+  /** The review cards (KBC-203). */
+  readonly cards: StudyCardsPort;
   goal(key: StudyKey): StudyGoal | null;
   saveGoal(
     key: StudyKey,

@@ -126,7 +126,13 @@ function setup(options: Parameters<typeof world>[0] = {}) {
     store.saveGoal(
       key,
       {
-        answers: { purpose, deadline: '', start: '', materials: '' },
+        answers: {
+          purpose,
+          deadline: '',
+          start: '',
+          materials: '',
+          examDate: '',
+        },
         card: ['Explicar a', 'Resolver b', 'Comparar c'],
       },
       '2026-12-15T12:00:00.000Z',

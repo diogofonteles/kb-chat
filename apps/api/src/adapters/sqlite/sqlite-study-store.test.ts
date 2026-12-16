@@ -7,7 +7,13 @@ import { openStudyStore } from './sqlite-study-store.js';
 
 const AT = '2026-12-16T10:00:00.000Z';
 const KEY: StudyKey = { person: 'ana', topic: 'bioquimica' };
-const ANSWERS = { purpose: 'prova', deadline: '', start: '', materials: '' };
+const ANSWERS = {
+  purpose: 'prova',
+  deadline: '',
+  start: '',
+  materials: '',
+  examDate: '',
+};
 
 const lesson = (costUsd: number | null): StoredLesson => ({
   node: 'glicolise',

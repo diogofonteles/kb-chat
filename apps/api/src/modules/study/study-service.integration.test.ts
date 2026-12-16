@@ -10,6 +10,8 @@ import type { VaultReaderPort } from '../../ports/vault-reader.js';
 import type { CatalogEntry } from '../catalog/index.js';
 import { StudyMap } from './study-map.js';
 import { StudyService, nextActivity, type StudyTurn } from './study-service.js';
+import { StudyReviews } from './study-reviews.js';
+import { firstSchedule } from './study-schedule.js';
 import { LESSON_START } from './study-prompts.js';
 
 const TOPIC = 'bioquimica';
@@ -124,7 +126,10 @@ function fakeRunner(answer: string) {
   return { runner, questions, views };
 }
 
-function setup(entries: ReadonlyMap<string, CatalogEntry> = ENTRIES) {
+function setup(
+  entries: ReadonlyMap<string, CatalogEntry> = ENTRIES,
+  now: () => string = () => '2026-12-15T12:00:00.000Z',
+) {
   const store = memoryStudyStore();
   const service = new StudyService({
     store,
@@ -133,7 +138,7 @@ function setup(entries: ReadonlyMap<string, CatalogEntry> = ENTRIES) {
     entryOf: (_topic, id) => entries.get(id),
     entriesOf: () => [...entries.values()],
     titleOf: () => 'Bioquímica',
-    now: () => '2026-12-15T12:00:00.000Z',
+    now,
   });
   const key = { person: 'p-1', topic: TOPIC };
   store.saveGoal(
@@ -144,6 +149,7 @@ function setup(entries: ReadonlyMap<string, CatalogEntry> = ENTRIES) {
         deadline: '',
         start: '',
         materials: '',
+        examDate: '',
       },
       card: ['Vou conseguir a', 'Vou conseguir b', 'Vou conseguir c'],
     },
@@ -321,7 +327,13 @@ describe('StudyService (KBC-200)', () => {
     await expect(
       service.draft(
         key,
-        { purpose: 'prova', deadline: '', start: '', materials: '' },
+        {
+          purpose: 'prova',
+          deadline: '',
+          start: '',
+          materials: '',
+          examDate: '',
+        },
         turnOf(failing),
       ),
     ).rejects.toMatchObject({ code: 'DAILY_CAP_REACHED' });
@@ -437,6 +449,7 @@ describe('StudyService (KBC-200)', () => {
       deadline: '',
       start: '',
       materials: '',
+      examDate: '',
     };
     const good = fakeRunner(
       '1. Vou conseguir explicar a glicólise [1@p.12]\n- Vou conseguir calcular o saldo\n* Vou conseguir comparar vias',
@@ -734,5 +747,352 @@ describe('practice (KBC-202)', () => {
     const ids = store.lesson(key, 'glicolise')?.activities.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids?.length);
     expect(ids?.at(-1)).toBe(kept.activities.length);
+  });
+});
+
+describe('spaced review (KBC-203)', () => {
+  async function closed(now?: () => string) {
+    const context = setup(ENTRIES, now);
+    const { service, key } = context;
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(fakeRunner(PRACTICE).runner));
+    await service.close(
+      key,
+      { node: 'glicolise', summary: 'Glicose vira piruvato.' },
+      turnOf(fakeRunner('Boa síntese [1@p.12].').runner),
+    );
+    return context;
+  }
+
+  it('AC-1: a closed lesson gives up to 8 cards, each with its source; closing again adds none', async () => {
+    const { service, key } = await closed();
+    const cards = await service.reviews.all(key, studentView);
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.length).toBeLessThanOrEqual(8);
+    expect(cards.every((card) => card.source?.id === HANDOUT)).toBe(true);
+    expect(cards.some((card) => card.source?.pages?.from === 12)).toBe(true);
+    await service.close(
+      key,
+      { node: 'glicolise', summary: 'De novo.' },
+      turnOf(fakeRunner('Boa [1@p.12].').runner),
+    );
+    expect(await service.reviews.all(key, studentView)).toHaveLength(
+      cards.length,
+    );
+    const state = await service.state(key, studentView);
+    expect(state.review.due).toBe(cards.length);
+  });
+
+  it('BR-1: a corrected error becomes a card', async () => {
+    const { service, key } = await closed();
+    const before = (await service.reviews.all(key, studentView)).length;
+    const lesson = await service.plan(key, 'glicolise', studentView);
+    const open =
+      lesson.kind === 'stored'
+        ? lesson.lesson.activities.find((one) => one.kind === 'open_exercise')
+        : undefined;
+    await service.practice.correct(
+      key,
+      { node: 'glicolise', activity: open?.id ?? -1, answer: '4 ATP' },
+      turnOf(
+        fakeRunner(
+          'Nota: 0\nTipo de erro: lacuna conceitual\nComentário: o saldo é 2 [1@p.12].',
+        ).runner,
+      ),
+    );
+    const cards = await service.reviews.all(key, studentView);
+    expect(cards).toHaveLength(before + 1);
+    expect(cards.at(-1)).toMatchObject({ origin: 'error', kind: 'open' });
+  });
+
+  it('AC-5, FR-3: a card deleted never comes back; one suspended leaves the queue', async () => {
+    const { service, key } = await closed();
+    const [first, second] = await service.reviews.all(key, studentView);
+    const count = (await service.reviews.all(key, studentView)).length;
+    await service.reviews.remove(key, {
+      id: first?.id ?? 0,
+      view: studentView,
+    });
+    await service.reviews.patch(
+      key,
+      { id: second?.id ?? 0, view: studentView },
+      { suspended: true },
+    );
+    const queue = (await service.reviews.queue(key, studentView)).cards.map(
+      (c) => c.id,
+    );
+    expect(queue).not.toContain(first?.id);
+    expect(queue).not.toContain(second?.id);
+    await expect(
+      service.reviews.remove(key, { id: first?.id ?? 0, view: studentView }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await service.close(
+      key,
+      { node: 'glicolise', summary: 'Outra vez.' },
+      turnOf(fakeRunner('Boa [1@p.12].').runner),
+    );
+    const after = await service.reviews.all(key, studentView);
+    expect(after).toHaveLength(count - 1);
+    expect(after.map((c) => c.front)).not.toContain(first?.front);
+  });
+
+  it('BR-3: an open answer gets the tutor’s reading and a suggested grade; a closed card no AI', async () => {
+    const { service, key } = await closed();
+    const card = (await service.reviews.all(key, studentView)).find(
+      (one) => one.kind === 'open',
+    );
+    const tutor = fakeRunner(
+      'Nota: 0,8\nTipo de erro: distração\nComentário: quase [1@p.12].',
+    );
+    const check = await service.reviews.check(
+      key,
+      { id: card?.id ?? 0, answer: 'saldo de 2' },
+      turnOf(tutor.runner),
+    );
+    expect(check).toMatchObject({ score: 0.8, suggested: 'good' });
+    expect(tutor.questions[0]).toContain(card?.back ?? 'x');
+    const graded = await service.reviews.grade(
+      key,
+      { id: card?.id ?? 0, view: studentView },
+      'good',
+    );
+    expect(graded.reps).toBe(1);
+    expect(graded.due > '2026-12-15T12:00:00.000Z').toBe(true);
+  });
+
+  it('AC-3: of 40 due, 10 done today; tomorrow the other 30 come first', async () => {
+    const store = memoryStudyStore();
+    let clock = '2026-12-10T12:00:00.000Z';
+    const reviews = new StudyReviews({
+      store,
+      now: () => clock,
+      visible: () => true,
+      subjects: () => Promise.resolve(null),
+    });
+    const key = { person: 'p-1', topic: TOPIC };
+    store.saveGoal(
+      key,
+      {
+        answers: {
+          purpose: 'p',
+          deadline: '',
+          start: '',
+          materials: '',
+          examDate: '',
+        },
+        card: ['a', 'b', 'c'],
+      },
+      clock,
+    );
+    const old = Array.from({ length: 40 }, (_, at) =>
+      reviews.create(key, { kind: 'short', front: `F${at}`, back: `B${at}` }),
+    );
+    clock = '2026-12-15T12:00:00.000Z';
+    const today = (await reviews.queue(key, studentView)).cards;
+    expect(today).toHaveLength(40);
+    for (const card of today.slice(0, 10))
+      await reviews.grade(key, { id: card.id, view: studentView }, 'easy');
+    // A card made today is due today too, after the ones left over.
+    const fresh = reviews.create(key, {
+      kind: 'short',
+      front: 'Nova',
+      back: 'N',
+    });
+    clock = '2026-12-16T12:00:00.000Z';
+    const tomorrow = (await reviews.queue(key, studentView)).cards.map(
+      (c) => c.id,
+    );
+    const left = old.slice(10).map((c) => c.id);
+    expect(tomorrow.slice(0, 30)).toEqual(left);
+    expect(tomorrow.indexOf(fresh.id)).toBeGreaterThanOrEqual(30);
+  });
+
+  it('AC-4, BR-6: setting an exam date brings every later card before it', async () => {
+    const { service, key, store } = await closed();
+    const card = (await service.reviews.all(key, studentView))[0];
+    for (let i = 0; i < 3; i += 1)
+      await service.reviews.grade(
+        key,
+        { id: card?.id ?? 0, view: studentView },
+        'easy',
+      );
+    const goal = store.goal(key);
+    if (!goal) throw new Error('expected a goal');
+    await service.saveGoal(
+      key,
+      { card: goal.card, answers: { ...goal.answers, examDate: '2026-12-20' } },
+      studentView,
+    );
+    expect(
+      (await service.reviews.all(key, studentView)).every(
+        (one) => one.due <= '2026-12-19T12:00:00.000Z',
+      ),
+    ).toBe(true);
+  });
+
+  it('review R1 (KBC-202 BR-6): once the handout is above the person, its cards are gone from every path', async () => {
+    const { service, key } = await closed();
+    const [card] = await service.reviews.all(key, studentView);
+    if (!card) throw new Error('expected a card');
+    const raised = {
+      allows: (_collection: string, doc: { id: string }) =>
+        doc.id !== SECRET && doc.id !== HANDOUT,
+    } as unknown as LevelView;
+    expect(await service.reviews.all(key, raised)).toEqual([]);
+    expect((await service.reviews.queue(key, raised)).cards).toEqual([]);
+    expect((await service.state(key, raised)).review).toMatchObject({
+      due: 0,
+      total: 0,
+    });
+    const target = { id: card.id, view: raised };
+    await expect(
+      service.reviews.grade(key, target, 'good'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      service.reviews.patch(key, target, { front: 'x' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const tutor = fakeRunner('Nota: 1\nComentário: certo.');
+    await expect(
+      service.reviews.check(
+        key,
+        { id: card.id, answer: 'x' },
+        { ...turnOf(tutor.runner), view: raised },
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(tutor.questions).toEqual([]);
+    // Back at the person's level, the cards are there again, untouched.
+    expect((await service.reviews.all(key, studentView))[0]).toEqual(card);
+  });
+
+  it('review R2: a card whose subject left the map is gone; one of the person’s own stays', async () => {
+    const store = memoryStudyStore();
+    const off = new Set<string>();
+    const reviews = new StudyReviews({
+      store,
+      now: () => '2026-12-15T12:00:00.000Z',
+      visible: () => true,
+      subjects: () => Promise.resolve(off),
+    });
+    const key = { person: 'p-1', topic: TOPIC };
+    store.saveGoal(
+      key,
+      {
+        answers: {
+          purpose: 'p',
+          deadline: '',
+          start: '',
+          materials: '',
+          examDate: '',
+        },
+        card: ['a', 'b', 'c'],
+      },
+      '2026-12-15T12:00:00.000Z',
+    );
+    const own = reviews.create(key, {
+      kind: 'short',
+      front: 'Minha',
+      back: 'B',
+    });
+    const [gone] = store.cards.add(key, [
+      {
+        card: {
+          node: 'glicolise',
+          subject: 'Glicólise',
+          kind: 'short',
+          origin: 'lesson',
+          originKey: 'lesson:glicolise:t:1',
+          front: 'Da aula',
+          back: 'B',
+          source: null,
+          docs: [],
+        },
+        schedule: firstSchedule(new Date('2026-12-15T12:00:00.000Z')),
+      },
+    ]);
+    expect((await reviews.all(key, studentView)).map((c) => c.id)).toEqual([
+      own.id,
+    ]);
+    expect(
+      (await reviews.queue(key, studentView)).cards.map((c) => c.id),
+    ).toEqual([own.id]);
+    await expect(
+      reviews.grade(key, { id: gone?.id ?? 0, view: studentView }, 'good'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    off.add('glicolise');
+    expect(await reviews.all(key, studentView)).toHaveLength(2);
+  });
+
+  it('review R1: a lesson written again gives its own cards, not blocked by the old ones', async () => {
+    let minute = 0;
+    const clock = () =>
+      `2026-12-15T12:${String(minute++ % 60).padStart(2, '0')}:00.000Z`;
+    const { service, key, store } = await closed(clock);
+    const before = (await service.reviews.all(key, studentView)).length;
+    store.deleteLesson(key, 'glicolise');
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(fakeRunner(PRACTICE).runner));
+    await service.close(
+      key,
+      { node: 'glicolise', summary: 'De novo.' },
+      turnOf(fakeRunner('Boa [1@p.12].').runner),
+    );
+    expect(
+      (await service.reviews.all(key, studentView)).length,
+    ).toBeGreaterThan(before);
+  });
+
+  it('review R3: saving the goal again with the same exam date leaves reviewed cards alone', async () => {
+    let clock = '2026-12-24T20:00:00.000Z';
+    const { service, key, store } = await closed(() => clock);
+    const goal = store.goal(key);
+    if (!goal) throw new Error('expected a goal');
+    const withExam = {
+      card: goal.card,
+      answers: { ...goal.answers, examDate: '2026-12-25' },
+    };
+    await service.saveGoal(key, withExam, studentView);
+    for (const card of (await service.reviews.queue(key, studentView)).cards)
+      await service.reviews.grade(
+        key,
+        { id: card.id, view: studentView },
+        'easy',
+      );
+    expect((await service.reviews.queue(key, studentView)).cards).toEqual([]);
+    clock = '2026-12-24T21:00:00.000Z';
+    await service.saveGoal(key, withExam, studentView);
+    expect((await service.reviews.queue(key, studentView)).cards).toEqual([]);
+  });
+
+  it('NFR-1: a queue of 500 due cards opens in at most 300 ms', async () => {
+    const store = memoryStudyStore();
+    const reviews = new StudyReviews({
+      store,
+      now: () => '2026-12-15T12:00:00.000Z',
+      visible: () => true,
+      subjects: () => Promise.resolve(null),
+    });
+    const key = { person: 'p-1', topic: TOPIC };
+    store.saveGoal(
+      key,
+      {
+        answers: {
+          purpose: 'p',
+          deadline: '',
+          start: '',
+          materials: '',
+          examDate: '',
+        },
+        card: ['a', 'b', 'c'],
+      },
+      '2026-12-15T12:00:00.000Z',
+    );
+    for (let at = 0; at < 500; at += 1)
+      reviews.create(key, { kind: 'short', front: `F${at}`, back: `B${at}` });
+    const started = performance.now();
+    const queue = await reviews.queue(key, studentView);
+    expect(queue.cards).toHaveLength(500);
+    expect(performance.now() - started).toBeLessThan(300);
   });
 });

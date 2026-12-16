@@ -17,6 +17,10 @@ import {
 } from '@kb-chat/contracts';
 import { z } from 'zod';
 import {
+  STUDY_CARDS_MIGRATION,
+  SqliteStudyCards,
+} from './sqlite-study-cards.js';
+import {
   INTERLEAVED_NODE,
   type StoredActivity,
   type StoredList,
@@ -123,6 +127,7 @@ export const STUDY_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  STUDY_CARDS_MIGRATION,
 ];
 
 const pathItemsSchema = z.array(studyPathItemSchema);
@@ -140,7 +145,12 @@ const activitiesSchema = z.array(
 );
 
 export class SqliteStudyStore implements StudyStorePort {
-  constructor(private readonly db: DatabaseSync) {}
+  /** The review cards (KBC-203). */
+  readonly cards: SqliteStudyCards;
+
+  constructor(private readonly db: DatabaseSync) {
+    this.cards = new SqliteStudyCards(db);
+  }
 
   goal(key: StudyKey): StudyGoal | null {
     const row = this.db

@@ -324,6 +324,79 @@ describe('study routes (KBC-200)', () => {
   });
 });
 
+describe('review routes (KBC-203)', () => {
+  const inject = (
+    server: FastifyInstance,
+    headers: Record<string, string>,
+    [method, path, payload]: [
+      'GET' | 'POST' | 'PATCH' | 'DELETE',
+      string,
+      object?,
+    ],
+  ) =>
+    server.inject({
+      method,
+      url: `${STUDY}${path}`,
+      headers,
+      ...(payload && { payload }),
+    });
+
+  it('a closed lesson gives cards; another person never reaches them by id', async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/close',
+      { summary: 'Tudo flui e reflui.' },
+    ]);
+    const mine = (await inject(app, HOST, ['GET', '/cards'])).json().cards;
+    expect(mine.length).toBeGreaterThan(0);
+    const queue = await inject(app, HOST, ['GET', '/review']);
+    expect(queue.statusCode).toBe(200);
+    expect(queue.json().cards.length).toBe(mine.length);
+    const id = mine[0]?.id ?? 1;
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    expect((await inject(app, bia, ['GET', '/cards'])).json().cards).toEqual(
+      [],
+    );
+    for (const [method, path, payload] of [
+      ['POST', `/cards/${id}/review`, { grade: 'good' }],
+      ['PATCH', `/cards/${id}`, { suspended: true }],
+      ['DELETE', `/cards/${id}`],
+    ] as const)
+      expect((await inject(app, bia, [method, path, payload])).statusCode).toBe(
+        404,
+      );
+    const graded = await inject(app, HOST, [
+      'POST',
+      `/cards/${id}/review`,
+      { grade: 'good' },
+    ]);
+    expect(graded.statusCode).toBe(200);
+    expect(graded.json().reps).toBe(1);
+  });
+
+  it('D2: with study mode hidden, a member reads no queue and no cards', async () => {
+    const { app, member } = await start();
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    await call(app, 'PUT', ['/hidden', { hidden: true }]);
+    expect((await inject(app, bia, ['GET', '/review'])).statusCode).toBe(403);
+    expect((await inject(app, bia, ['GET', '/cards'])).statusCode).toBe(403);
+    expect(
+      (
+        await inject(app, bia, [
+          'POST',
+          '/cards',
+          { kind: 'short', front: 'F', back: 'B' },
+        ])
+      ).statusCode,
+    ).toBe(403);
+    expect((await inject(app, HOST, ['GET', '/review'])).statusCode).toBe(200);
+  });
+});
+
 describe('study path routes (KBC-201)', () => {
   it('AC-2, AC-3, AC-5, AC-6: made from the map, edited, a cycle refused, the edit kept on a new run', async () => {
     const { app } = await start();

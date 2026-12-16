@@ -5,6 +5,7 @@ import {
   studyCorrectionSchema,
   studyInterleavedSchema,
 } from './study-activities.js';
+import { studyReviewSummarySchema } from './study-review.js';
 import { studyPathSchema } from './study-path.js';
 
 /**
@@ -26,6 +27,12 @@ export const studyAnswersSchema = z.object({
   deadline: z.string().trim().max(200).default(''),
   start: z.string().trim().max(500).default(''),
   materials: z.string().trim().max(500).default(''),
+  /** KBC-203 BR-6: the exam's day (AAAA-MM-DD), if there is one; reviews come before it. */
+  examDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/u)
+    .or(z.literal(''))
+    .default(''),
 });
 export type StudyAnswers = z.infer<typeof studyAnswersSchema>;
 
@@ -105,6 +112,8 @@ export const studyStateSchema = z.object({
     sources: [],
     corrections: [],
   }),
+  /** KBC-203 FR-2: the cards due today. */
+  review: studyReviewSummarySchema.default({ due: 0, minutes: 0, total: 0 }),
 });
 export type StudyState = z.infer<typeof studyStateSchema>;
 
