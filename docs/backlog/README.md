@@ -34,8 +34,8 @@ Pedido do dono: o Es.tudo, plataforma pessoal de estudo com IA, nasce como modo 
 | [KBC-204](KBC-204-tutor-mode-in-the-conversation.md) | Tutor na conversa: pistas, diagnóstico do erro, outra explicação e "já sei isso" | study-mode | ready | KBC-202 |
 | [KBC-205](KBC-205-mastery-diagnostic-and-progress.md) | Domínio e progresso: diagnóstico inicial, estado por assunto e painel por meta | study-mode | ready | KBC-203, KBC-204 |
 | [KBC-206](KBC-206-weekly-plan-by-time-and-device.md) | Plano da semana pelo tempo e pelo aparelho | study-mode | ready | KBC-205 |
-| [KBC-207](KBC-207-course-grid-and-several-goals.md) | Grade do curso e vários objetivos, com provas no calendário | study-mode | draft | KBC-206 |
-| [KBC-208](KBC-208-study-on-the-phone-installable-and-audio.md) | Estudar no celular: instalável, revisão sem rede e aulas em áudio | study-mode | draft | KBC-203, KBC-206 |
+| [KBC-207](KBC-207-course-grid-and-several-goals.md) | Grade do curso e vários objetivos, com provas no calendário | study-mode | ready | KBC-206 |
+| [KBC-208](KBC-208-study-on-the-phone-installable-and-audio.md) | Estudar no celular: instalável, revisão sem rede e aulas em áudio | study-mode | ready | KBC-203, KBC-206 |
 
 Decisões assumidas (o dono pode mudar): D1, o estado de estudo fica num `study.db` próprio no diretório de estado, nunca no vault (ADR a escrever na spec do KBC-200); D2, o modo é ligado por pessoa e por acervo, sem permissão nova; D3, a IA é a que a pessoa já usa (Sua IA ou a IA da aplicação), com o mesmo teto e a mesma cota; D4, estes itens vêm antes dos demais `ready`, porque o dono começa a estudar Bioquímica agora.
 
