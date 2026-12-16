@@ -1546,7 +1546,7 @@ describe('tutor (KBC-204)', () => {
       // A right attempt confirmed with a question, as a model often does (review R2).
       {
         text: tutorSays({
-          kind: 'nenhum',
+          kind: 'certo',
           strategy: 'pergunta',
           message: 'Isso. E por quê [1@p.12]?',
         }),
@@ -1580,6 +1580,19 @@ describe('tutor (KBC-204)', () => {
     expect(asked.messages.at(-1)?.text).toBe(
       'O saldo é 2 ATP: 4 menos 2 [1@p.12].',
     );
+  });
+
+  it('review R3: an empty reply when the solution was asked does not say the solution is held', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      { text: tutorSays({ strategy: 'solução', message: '' }) },
+    ]);
+    const thread = await service.tutor.ask(
+      key,
+      ask('mostre', true),
+      turnOf(runner),
+    );
+    expect(thread.messages.at(-1)?.text).toContain('Não consegui escrever');
   });
 
   it('BR-5 (review R1): a reply that cites the lesson without searching again keeps the lesson’s sources', async () => {

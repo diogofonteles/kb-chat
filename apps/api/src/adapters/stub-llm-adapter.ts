@@ -353,7 +353,7 @@ function tutorAttempt(at: {
     });
   if (/\b2\b/u.test(said))
     return tutorReply({
-      kind: 'nenhum',
+      kind: 'certo',
       strategy: 'resposta',
       message: `Isso mesmo ${cited}.`,
     });

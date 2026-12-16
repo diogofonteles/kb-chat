@@ -66,6 +66,9 @@ const NOT_COVERED =
 const HELD_SOLUTION =
   'Ainda não vou dar a solução. Volte ao exemplo resolvido da aula e confira o passo em que você travou; se quiser, peça a solução.';
 
+const TRY_AGAIN =
+  'Não consegui escrever a solução agora. Peça de novo em instantes.';
+
 const BECAUSE: Readonly<Record<StudyErrorKind, string>> = {
   distraction: 'parece só um descuido, não falta de conceito',
   concept_gap: 'o erro mostra uma lacuna no conceito',
@@ -229,7 +232,9 @@ export class StudyTutor {
       asked: turn.at.ask.solution,
     });
     const { errorKind } = reply;
-    const text = reply.held || !reply.message ? HELD_SOLUTION : reply.message;
+    const text = reply.held
+      ? HELD_SOLUTION
+      : reply.message || (turn.solution ? TRY_AGAIN : HELD_SOLUTION);
     return {
       messages: [this.say(text, { ...move, errorKind, sources })],
       state: stateAfter(state, { ...move, errorKind, right: reply.right }),
@@ -538,7 +543,7 @@ function stateAfter(
 
 /**
  * BR-1: a wrong attempt answered with a hint counts; the solution, or an attempt judged right
- * ("Tipo de erro: nenhum", or an answer with no error), starts the count over.
+ * ("Tipo de erro: certo", or an answer with no error), starts the count over.
  */
 function hintsAfter(
   hints: number,

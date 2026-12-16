@@ -126,15 +126,20 @@ describe('parseTutorReply (KBC-204)', () => {
     ).toMatchObject({ strategy: 'hint', message: 'Confira o investimento.' });
   });
 
-  it('BR-1 (review R2): a right attempt is asked for as "nenhum" and read back as right', () => {
+  it('BR-1 (review R2, R3): a right attempt is asked for as "certo" and read back as right; "nenhum" is no attempt', () => {
     expect(tutorQuestion(CONTEXT)).toContain(
-      'Quando a tentativa estiver certa, escreva "Tipo de erro: nenhum"',
+      'Quando a tentativa estiver certa, escreva "Tipo de erro: certo"',
     );
     expect(
       parseTutorReply(
-        'Tipo de erro: nenhum\nEstratégia: pergunta\nMensagem: Isso.',
+        'Tipo de erro: certo\nEstratégia: pergunta\nMensagem: Isso.',
       ).right,
     ).toBe(true);
+    expect(
+      parseTutorReply(
+        'Tipo de erro: nenhum\nEstratégia: pista\nMensagem: Outra.',
+      ).right,
+    ).toBe(false);
     expect(parseTutorReply('Estratégia: pergunta\nMensagem: E?').right).toBe(
       false,
     );
