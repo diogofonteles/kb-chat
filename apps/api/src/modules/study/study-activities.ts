@@ -36,9 +36,9 @@ export const ACTIVITY_HEADINGS: Readonly<Record<StudyActivityKind, string>> = {
  * plural, a colon.
  */
 const KEY_LINE_START =
-  /^[ \t]*(?:(?:[-*+>]|\d{1,2}[.)])[ \t]+)?(?:#{1,6}[ \t]*)?(?:[*_]{1,2})?[ \t]*gabaritos?(?![\p{L}\p{N}])/imu;
-/** How a line that could still become the key's heading starts. */
-const MAY_OPEN_KEY = /^[ \t]*(?:[-*+>#_\dgG]|$)/u;
+  /^[^\p{L}\p{N}\n]{0,8}(?:\d{1,2}[.)][^\p{L}\p{N}\n]{0,8})?gabaritos?(?![\p{L}\p{N}])/imu;
+/** How a line that could still become the key's heading starts: not with a letter, or with g. */
+const MAY_OPEN_KEY = /^(?:[^\p{L}]|[gG]|$)/u;
 
 const KINDS = new Map(
   Object.entries(ACTIVITY_HEADINGS).map(([kind, heading]) => [

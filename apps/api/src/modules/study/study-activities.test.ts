@@ -143,6 +143,11 @@ describe('lesson activities (KBC-202)', () => {
     '- **Gabarito**',
     '> Gabarito:',
     '1. Gabarito',
+    '***Gabarito***',
+    '**_Gabarito_**',
+    '## 📝 Gabarito',
+    '• Gabarito',
+    '| Gabarito |',
   ])('BR-3: a key headed "%s" is neither streamed nor kept', (heading) => {
     const answer = `## Exercício aberto\nQual o saldo?\n${heading}\n1: saldo de 2 ATP`;
     const { text } = streamed([
