@@ -54,9 +54,11 @@ describe('StudyProgressApi (KBC-205)', () => {
     const got: StudyDiagnostic[] = [];
     api.diagnose('bio/aulas').subscribe((one) => got.push(one));
     http.expectOne(`${BASE}/diagnostic`).flush(DIAGNOSTIC);
-    api.answer('bio/aulas', '2 ATP').subscribe((one) => got.push(one));
+    api
+      .answer('bio/aulas', { question: 1, answer: '2 ATP' })
+      .subscribe((one) => got.push(one));
     const answered = http.expectOne(`${BASE}/diagnostic/answers`);
-    expect(answered.request.body).toEqual({ answer: '2 ATP' });
+    expect(answered.request.body).toEqual({ question: 1, answer: '2 ATP' });
     answered.flush({ ...DIAGNOSTIC, current: 2 });
     expect(got.map((one) => one.current)).toEqual([1, 2]);
   });

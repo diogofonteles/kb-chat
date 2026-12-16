@@ -99,11 +99,7 @@ function registerAnswer(typed: Typed, wiring: Wiring): void {
     (request, reply) => {
       const { topic } = request.params;
       const turn = turnOf(request, reply, topic);
-      return service.mastery.answer(
-        keyOf(request, topic),
-        request.body.answer,
-        turn,
-      );
+      return service.mastery.answer(keyOf(request, topic), request.body, turn);
     },
   );
 }

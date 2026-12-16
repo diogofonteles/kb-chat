@@ -192,6 +192,8 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.mediaSpendCap:O limite de gasto da mídia foi atingido; a análise não rodou.`,
   STUDY_DIAGNOSTIC_NO_PATH: () =>
     $localize`:@@error.studyDiagnosticNoPath:Monte o percurso antes do diagnóstico: as perguntas saem dos assuntos dele.`,
+  STUDY_DIAGNOSTIC_MOVED: () =>
+    $localize`:@@error.studyDiagnosticMoved:O diagnóstico avançou em outra aba. Mostramos a pergunta em que ele está.`,
   STUDY_TUTOR_CHANGED: () =>
     $localize`:@@error.studyTutorChanged:A conversa com o tutor mudou em outra aba. Recarregamos para você continuar de onde ela está.`,
   EDIT_STALE: () =>

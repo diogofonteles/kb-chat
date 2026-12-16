@@ -581,16 +581,22 @@ describe('progress routes (KBC-205)', () => {
     expect(opened.json()).toMatchObject({ total: 10, current: 1 });
     expect(opened.body).not.toContain('Gabarito');
     let last = opened.json();
-    for (let n = 0; n < 10; n += 1) {
+    for (let n = 1; n <= 10; n += 1) {
       const answered = await inject(app, HOST, [
         'POST',
         '/diagnostic/answers',
-        { answer: '2 ATP' },
+        { question: n, answer: '2 ATP' },
       ]);
       expect(answered.statusCode).toBe(200);
       last = answered.json();
     }
     expect(last.current).toBeNull();
+    const late = await inject(app, HOST, [
+      'POST',
+      '/diagnostic/answers',
+      { question: 10, answer: '2 ATP' },
+    ]);
+    expect(late.statusCode).toBe(404);
     expect(last.known.length).toBeGreaterThan(0);
     const panel = (await inject(app, HOST, ['GET', '/progress'])).json();
     expect(panel.goals.length).toBe(GOAL.card.length);
@@ -640,7 +646,7 @@ describe('progress routes (KBC-205)', () => {
         await inject(app, HOST, [
           'POST',
           '/diagnostic/answers',
-          { answer: ' ' },
+          { question: 1, answer: ' ' },
         ])
       ).statusCode,
     ).toBe(400);

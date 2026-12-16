@@ -167,9 +167,18 @@ describe('StudyProgressPanel (KBC-205)', () => {
           one.textContent?.includes('Lipídios') && one.querySelector('select'),
       );
     if (!lipidios) throw new Error('no Lipídios row');
-    fireEvent.change(within(lipidios).getByRole('combobox'), {
-      target: { value: 'autonomous' },
+    const picker = within(lipidios).getByRole('combobox', {
+      name: 'Ajustar o estado de Lipídios',
     });
+    fireEvent.change(picker, { target: { value: 'autonomous' } });
+    await fixture.whenStable();
+    // Picking does not save: arrow keys on a select fire "change" at each step.
+    expect(adjust).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(lipidios).getByRole('button', {
+        name: 'Salvar o estado de Lipídios',
+      }),
+    );
     await fixture.whenStable();
     expect(adjust).toHaveBeenCalledWith('bioquimica', {
       kind: 'mastery',
@@ -248,7 +257,10 @@ describe('StudyProgressPanel (KBC-205)', () => {
     await fixture.whenStable();
     fireEvent.click(screen.getByRole('button', { name: 'Responder' }));
     await fixture.whenStable();
-    expect(answer).toHaveBeenCalledWith('bioquimica', '2 ATP');
+    expect(answer).toHaveBeenCalledWith('bioquimica', {
+      question: 1,
+      answer: '2 ATP',
+    });
     expect(screen.getByText('Diagnóstico concluído.')).toBeTruthy();
     expect(paragraph(/Já sei:\s+Bioenergética\./)).toBeTruthy();
     expect(paragraph(/Frágil:\s+Ciclo de Krebs\./)).toBeTruthy();

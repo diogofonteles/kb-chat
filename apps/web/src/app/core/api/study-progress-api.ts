@@ -4,6 +4,7 @@ import {
   studyDiagnosticSchema,
   studyProgressSchema,
   type StudyDiagnostic,
+  type StudyDiagnosticAnswer,
   type StudyProgress,
   type StudyProgressAdjust,
 } from '@kb-chat/contracts';
@@ -35,9 +36,13 @@ export class StudyProgressApi {
       .pipe(map((body) => studyDiagnosticSchema.parse(body)));
   }
 
-  answer(topic: string, answer: string): Observable<StudyDiagnostic> {
+  /** The answer to the question the page shows (`question`, 1-based). */
+  answer(
+    topic: string,
+    sent: StudyDiagnosticAnswer,
+  ): Observable<StudyDiagnostic> {
     return this.http
-      .post(`${studyUrl(topic)}/diagnostic/answers`, { answer })
+      .post(`${studyUrl(topic)}/diagnostic/answers`, sent)
       .pipe(map((body) => studyDiagnosticSchema.parse(body)));
   }
 }

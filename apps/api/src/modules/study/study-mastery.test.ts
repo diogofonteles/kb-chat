@@ -29,6 +29,22 @@ describe('mastery (KBC-205)', () => {
     ).toBe('autonomous');
   });
 
+  it("BR-2: the day is the app calendar's: one evening across midnight UTC is one day", () => {
+    // 20:30 and 21:30 in Recife are 23:30Z and 00:30Z.
+    const evening = [
+      fact({ at: '2026-12-15T23:30:00.000Z' }),
+      fact({ at: '2026-12-16T00:30:00.000Z' }),
+    ];
+    expect(masteryOf(evening, null)).toBe('building');
+  });
+
+  it('BR-1: a subject proved known that solves a new case is transferred', () => {
+    expect(masteryOf([fact({ support: 'transfer' })], 'diagnostic')).toBe(
+      'transferred',
+    );
+    expect(masteryOf([], 'tutor')).toBe('autonomous');
+  });
+
   it('BR-1: right only with help stays building, nothing right is new', () => {
     expect(
       masteryOf(

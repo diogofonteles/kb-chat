@@ -4,13 +4,11 @@ import {
   Component,
   DestroyRef,
   computed,
-  effect,
   inject,
   input,
   linkedSignal,
   output,
   signal,
-  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -63,9 +61,14 @@ export class StudyProgressPanel {
   /** The diagnostic marked subjects known: the page reads the path again. */
   readonly changed = output();
 
-  protected readonly loaded = httpResource(() => progressUrl(this.topic()), {
-    parse: (body) => studyProgressSchema.parse(body),
-  });
+  /** Read again whenever the page's state changes, even while a read is on its way. */
+  protected readonly loaded = httpResource(
+    () => {
+      this.revision();
+      return { url: progressUrl(this.topic()) };
+    },
+    { parse: (body) => studyProgressSchema.parse(body) },
+  );
   protected readonly progress = linkedSignal<StudyProgress | null>(() =>
     this.loaded.hasValue() ? this.loaded.value() : null,
   );
@@ -87,15 +90,6 @@ export class StudyProgressPanel {
   protected readonly evidenceText = evidenceText;
   protected readonly dayOf = dayOf;
 
-  constructor() {
-    effect(() => {
-      this.revision();
-      untracked(() => {
-        if (!this.loaded.isLoading()) this.loaded.reload();
-      });
-    });
-  }
-
   protected subjectsOf(goal: StudyProgressGoal): StudyProgressSubject[] {
     const subjects = this.progress()?.subjects ?? [];
     return subjects.filter((one) => goal.subjects.includes(one.node));
@@ -108,14 +102,49 @@ export class StudyProgressPanel {
       .map((one) => one.name);
   }
 
-  /** BR-5: a state chosen by hand; "" goes back to the evidence. */
-  protected setMastery(node: string, event: Event): void {
-    const value =
-      event.target instanceof HTMLSelectElement ? event.target.value : '';
+  /** Each picker and its button name their subject (one page lists several). */
+  protected adjustLabel(name: string): string {
+    return $localize`:@@study.progress.adjustOf:Ajustar o estado de ${name}:name:`;
+  }
+
+  protected saveLabel(name: string): string {
+    return $localize`:@@study.progress.saveStateOf:Salvar o estado de ${name}:name:`;
+  }
+
+  /** The state picked for a subject, not saved yet. */
+  protected readonly picked = signal<Readonly<Record<string, string>>>({});
+
+  protected pick(node: string, event: Event): void {
+    if (!(event.target instanceof HTMLSelectElement)) return;
+    const value = event.target.value;
+    this.picked.update((all) => ({ ...all, [node]: value }));
+  }
+
+  /** What the picker shows: the pick, else the hand-set state, else "by the evidence". */
+  protected choiceOf(subject: StudyProgressSubject): string {
+    return (
+      this.picked()[subject.node] ?? (subject.adjusted ? subject.mastery : '')
+    );
+  }
+
+  protected unsaved(subject: StudyProgressSubject): boolean {
+    const pick = this.picked()[subject.node];
+    return (
+      pick !== undefined && pick !== (subject.adjusted ? subject.mastery : '')
+    );
+  }
+
+  /** BR-5: the state chosen by hand, saved by its button; "" goes back to the evidence. */
+  protected saveMastery(node: string): void {
+    const value = this.picked()[node] ?? '';
     const change: StudyProgressAdjust = this.isMastery(value)
       ? { kind: 'mastery', node, mastery: value }
       : { kind: 'clear', node };
-    this.adjust(change);
+    this.adjust(change, () =>
+      this.picked.update((all) =>
+        Object.fromEntries(Object.entries(all).filter(([one]) => one !== node)),
+      ),
+    );
   }
 
   protected startRecord(line: number): void {
@@ -149,8 +178,9 @@ export class StudyProgressPanel {
 
   protected send(): void {
     const answer = this.answer().trim();
-    if (!answer) return;
-    this.ask(this.api.answer(this.topic(), answer));
+    const question = this.open();
+    if (!answer || question === null) return;
+    this.ask(this.api.answer(this.topic(), { question, answer }));
   }
 
   private isMastery(value: string): value is StudyMastery {
@@ -192,7 +222,10 @@ export class StudyProgressPanel {
   }
 
   private failed(err: unknown): void {
-    this.failure.set(errorMessage(toUiErrorCode(err)));
+    const code = toUiErrorCode(err);
+    this.failure.set(errorMessage(code));
     this.busy.set(false);
+    // Answered in another tab: show the question the diagnostic is on.
+    if (code === 'STUDY_DIAGNOSTIC_MOVED') this.loaded.reload();
   }
 }

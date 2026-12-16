@@ -94,7 +94,10 @@ describe('SqliteStudyEvidence (KBC-205)', () => {
 
   it('a failed diagnostic write leaves nothing half done', () => {
     const { evidence } = withGoal();
-    const broken = { ...DIAGNOSTIC, results: { x: { right: 1n, wrong: 0 } } };
+    const broken = {
+      ...DIAGNOSTIC,
+      results: { x: { right: 1n, wrong: 0, last: true } },
+    };
     expect(() => evidence.saveDiagnostic(KEY, broken as never, null)).toThrow();
     expect(evidence.diagnostic(KEY)).toBeNull();
   });

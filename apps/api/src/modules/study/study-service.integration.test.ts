@@ -1897,12 +1897,17 @@ describe('mastery and progress (KBC-205)', () => {
     const before = await service.state(key, studentView);
     expect(before.next?.node).toBe('metabolismo');
     let last = first;
-    for (let n = 0; n < 10; n += 1)
-      last = await service.mastery.answer(key, 'resposta', turnOf(runner));
+    for (let n = 1; n <= 10; n += 1)
+      last = await service.mastery.answer(
+        key,
+        { question: n, answer: 'resposta' },
+        turnOf(runner),
+      );
+    // Glicólise: missed four times, then right on the last question: not fragile (one rule).
     expect(last).toMatchObject({
       current: null,
       known: ['Metabolismo'],
-      fragile: ['Glicólise'],
+      fragile: [],
     });
     const progress = await service.mastery.progress(key, studentView);
     expect(
@@ -1927,9 +1932,69 @@ describe('mastery and progress (KBC-205)', () => {
       code: 'STUDY_DIAGNOSTIC_NO_PATH',
     });
     await expect(
-      service.mastery.answer(key, 'x', turnOf(runner)),
+      service.mastery.answer(key, { question: 1, answer: 'x' }, turnOf(runner)),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(questions).toHaveLength(0);
+  });
+
+  it('FR-2: an answer to a question the page left behind is refused and not graded', async () => {
+    const { service, key, store } = fivePath();
+    const questions = Array.from({ length: 10 }, (_, n) =>
+      [
+        `## Pergunta ${n + 1}`,
+        'Assunto: Glicólise',
+        `Pergunta ${n + 1}?`,
+        'Gabarito: 2 [1@p.12]',
+      ].join('\n'),
+    ).join('\n\n');
+    const { runner, questions: asked } = scriptedRunner([
+      { text: questions },
+      { text: RIGHT },
+    ]);
+    await service.mastery.diagnose(key, turnOf(runner));
+    await service.mastery.answer(
+      key,
+      { question: 1, answer: '2' },
+      turnOf(runner),
+    );
+    await expect(
+      service.mastery.answer(key, { question: 1, answer: '2' }, turnOf(runner)),
+    ).rejects.toMatchObject({ code: 'STUDY_DIAGNOSTIC_MOVED' });
+    expect(asked).toHaveLength(2);
+    expect(store.evidence.all(key)).toHaveLength(1);
+    expect(store.evidence.diagnostic(key)?.index).toBe(1);
+  });
+
+  it('FR-2: a diagnostic ending on a miss shows the subject fragile in the summary and the panel alike', async () => {
+    const { service, key } = fivePath();
+    const questions = Array.from({ length: 10 }, (_, n) =>
+      [
+        `## Pergunta ${n + 1}`,
+        `Assunto: ${n < 5 ? 'Glicólise' : 'Lipídios'}`,
+        `Pergunta ${n + 1}?`,
+        'Gabarito: 2 [1@p.12]',
+      ].join('\n'),
+    ).join('\n\n');
+    const grades = Array.from({ length: 10 }, (_, n) => ({
+      text: n === 0 || n === 9 ? WRONG : RIGHT,
+    }));
+    const { runner } = scriptedRunner([{ text: questions }, ...grades]);
+    await service.mastery.diagnose(key, turnOf(runner));
+    let last = null as Awaited<
+      ReturnType<typeof service.mastery.answer>
+    > | null;
+    for (let n = 1; n <= 10; n += 1)
+      last = await service.mastery.answer(
+        key,
+        { question: n, answer: 'x' },
+        turnOf(runner),
+      );
+    expect(last?.fragile).toEqual(['Lipídios']);
+    const progress = await service.mastery.progress(key, studentView);
+    const fragile = progress.subjects
+      .filter((one) => one.fragile)
+      .map((one) => one.name);
+    expect(fragile).toEqual(['Lipídios']);
   });
 
   it('FR-1: a card recalled and a tutor attempt judged right are evidence too', async () => {

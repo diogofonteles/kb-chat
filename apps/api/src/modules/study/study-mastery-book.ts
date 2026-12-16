@@ -1,7 +1,9 @@
 import type {
   StudyDiagnostic,
+  StudyDiagnosticAnswer,
   StudyEvidence,
   StudyKnownFrom,
+  StudyMastery,
   StudyPath,
   StudyPathEntry,
   StudyProgress,
@@ -50,9 +52,14 @@ export class StudyMasteryBook {
     const goal = this.host.store.goal(key);
     if (!goal) throw new AppError('NOT_FOUND', 'No goal yet');
     const path = await this.host.path(key, view);
-    const evidence = this.host.store.evidence.all(key);
+    const facts: Facts = {
+      evidence: this.host.store.evidence.all(key),
+      adjustments: this.host.store.evidence.adjustments(key),
+      mastered: this.host.store.tutor.mastered(key),
+    };
+    const evidence = facts.evidence;
     const subjects = (path?.items ?? []).map((entry) =>
-      this.subjectOf(key, entry, evidence),
+      this.subjectOf(entry, facts),
     );
     const goals = goal.card.map((text, at) =>
       goalOf({ line: at + 1, text }, { path, subjects, evidence }),
@@ -90,24 +97,31 @@ export class StudyMasteryBook {
     if (questions.length < DIAGNOSTIC_MIN)
       throw new AppError('PROVIDER_UNAVAILABLE', 'The diagnostic came short');
     const fresh: StoredDiagnostic = { questions, index: 0, results: {} };
-    this.host.store.evidence.saveDiagnostic(key, fresh);
+    // Two starts at once: the first one written is the diagnostic, the other reads it.
+    if (!this.host.store.evidence.saveDiagnostic(key, fresh, open))
+      return this.diagnosticOf(key) ?? viewOf(fresh);
     return viewOf(fresh);
   }
 
   /** One answer graded; the last one marks what is known and what is fragile (BR-3). */
   async answer(
     key: StudyKey,
-    answer: string,
+    sent: StudyDiagnosticAnswer,
     turn: StudyTurn,
   ): Promise<StudyDiagnostic> {
     const before = this.host.store.evidence.diagnostic(key);
     const question = before?.questions[before.index];
     if (!before || !question)
       throw new AppError('NOT_FOUND', 'No diagnostic open');
-    const right = await this.grade(key, { question, answer }, turn);
+    if (sent.question !== before.index + 1) throw moved();
+    const right = await this.grade(
+      key,
+      { question, answer: sent.answer },
+      turn,
+    );
     const after = advanced(before, question.node, right);
     if (!this.host.store.evidence.saveDiagnostic(key, after, before))
-      throw new AppError('STUDY_TUTOR_CHANGED', 'The diagnostic moved');
+      throw moved();
     this.host.store.evidence.add(key, {
       node: question.node,
       kind: 'diagnostic',
@@ -173,14 +187,10 @@ export class StudyMasteryBook {
       throw new AppError('NOT_FOUND', 'No such subject on the path');
   }
 
-  private subjectOf(
-    key: StudyKey,
-    entry: StudyPathEntry,
-    evidence: readonly StoredEvidence[],
-  ): StudyProgressSubject {
-    const own = evidence.filter((one) => one.node === entry.node);
-    const knownFrom = this.knownFrom(key, entry, own);
-    const adjusted = this.host.store.evidence.adjustments(key).get(entry.node);
+  private subjectOf(entry: StudyPathEntry, facts: Facts): StudyProgressSubject {
+    const own = facts.evidence.filter((one) => one.node === entry.node);
+    const knownFrom = knownFromOf(entry, own, facts.mastered);
+    const adjusted = facts.adjustments.get(entry.node);
     const last = own.at(-1);
     return {
       node: entry.node,
@@ -193,23 +203,34 @@ export class StudyMasteryBook {
     };
   }
 
-  private knownFrom(
-    key: StudyKey,
-    entry: StudyPathEntry,
-    own: readonly StoredEvidence[],
-  ): StudyKnownFrom | null {
-    if (!entry.known) return null;
-    if (this.host.store.tutor.mastered(key).has(entry.node)) return 'tutor';
-    return own.some((one) => one.kind === 'diagnostic' && one.right)
-      ? 'diagnostic'
-      : 'path';
-  }
-
   private diagnosticOf(key: StudyKey): StudyDiagnostic | null {
     const stored = this.host.store.evidence.diagnostic(key);
     return stored ? viewOf(stored) : null;
   }
 }
+
+/** What the panel reads once per request. */
+interface Facts {
+  readonly evidence: readonly StoredEvidence[];
+  readonly adjustments: ReadonlyMap<string, StudyMastery>;
+  readonly mastered: ReadonlySet<string>;
+}
+
+/** Where "já sei" came from: the tutor's check, the diagnostic, or the person on the path. */
+function knownFromOf(
+  entry: StudyPathEntry,
+  own: readonly StoredEvidence[],
+  mastered: ReadonlySet<string>,
+): StudyKnownFrom | null {
+  if (!entry.known) return null;
+  if (mastered.has(entry.node)) return 'tutor';
+  return own.some((one) => one.kind === 'diagnostic' && one.right)
+    ? 'diagnostic'
+    : 'path';
+}
+
+const moved = () =>
+  new AppError('STUDY_DIAGNOSTIC_MOVED', 'The diagnostic moved on');
 
 /** BR-4: one goal line, with its subjects reached, what is missing and its own records. */
 function goalOf(
@@ -268,7 +289,7 @@ function viewOf(stored: StoredDiagnostic): StudyDiagnostic {
           .map(([n]) => named(n))
       : [],
     fragile: finished
-      ? results.filter(([, r]) => r.wrong > 0).map(([n]) => named(n))
+      ? results.filter(([, r]) => !r.last).map(([n]) => named(n))
       : [],
   };
 }
@@ -278,10 +299,10 @@ function advanced(
   node: string,
   right: boolean,
 ): StoredDiagnostic {
-  const was = before.results[node] ?? { right: 0, wrong: 0 };
+  const was = before.results[node] ?? { right: 0, wrong: 0, last: right };
   const now = right
-    ? { ...was, right: was.right + 1 }
-    : { ...was, wrong: was.wrong + 1 };
+    ? { ...was, right: was.right + 1, last: true }
+    : { ...was, wrong: was.wrong + 1, last: false };
   return {
     ...before,
     index: before.index + 1,

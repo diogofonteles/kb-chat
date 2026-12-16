@@ -179,30 +179,52 @@
                   >
                 }
               </p>
-              <label class="adjust">
-                <span i18n="@@study.progress.adjust">Ajustar o estado</span>
-                <select
-                  class="ui-input"
-                  [disabled]="busy()"
-                  (change)="setMastery(subject.node, $event)"
-                >
-                  <option
-                    value=""
-                    [selected]="!subject.adjusted"
-                    i18n="@@study.progress.byEvidence"
+              <div class="adjust">
+                <label [for]="'mastery-' + subject.node">
+                  <span i18n="@@study.progress.adjust">Ajustar o estado</span>
+                </label>
+                <div class="row">
+                  <select
+                    class="ui-input"
+                    [id]="'mastery-' + subject.node"
+                    [attr.aria-label]="adjustLabel(subject.name)"
+                    [disabled]="busy()"
+                    (change)="pick(subject.node, $event)"
                   >
-                    Pelas evidências
-                  </option>
-                  @for (state of states; track state) {
                     <option
-                      [value]="state"
-                      [selected]="subject.adjusted && subject.mastery === state"
+                      value=""
+                      [selected]="choiceOf(subject) === ''"
+                      i18n="@@study.progress.byEvidence"
                     >
-                      {{ masteryLabels[state] }}
+                      Pelas evidências
                     </option>
+                    @for (state of states; track state) {
+                      <option
+                        [value]="state"
+                        [selected]="choiceOf(subject) === state"
+                      >
+                        {{ masteryLabels[state] }}
+                      </option>
+                    }
+                  </select>
+                  @if (unsaved(subject)) {
+                    <button
+                      uiButton="primary"
+                      size="sm"
+                      type="button"
+                      [disabled]="busy()"
+                      [attr.aria-label]="saveLabel(subject.name)"
+                      (click)="saveMastery(subject.node)"
+                    >
+                      <span i18n="@@study.progress.saveState"
+                        >Salvar estado</span
+                      ><span class="visually-hidden"
+                        >&ngsp;{{ subject.name }}</span
+                      >
+                    </button>
                   }
-                </select>
-              </label>
+                </div>
+              </div>
             </li>
           }
         </ul>

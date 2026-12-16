@@ -86,7 +86,12 @@ test('AC-4, AC-5: a state set by hand says so; a lab practice takes a record by 
   // AC-4: by hand, and the panel says it.
   await progress.getByText('Por assunto').click();
   const glicolise = subjectRow(progress, 'Glicólise');
-  await glicolise.getByLabel('Ajustar o estado').selectOption('autonomous');
+  await glicolise
+    .getByLabel('Ajustar o estado de Glicólise')
+    .selectOption('autonomous');
+  await glicolise
+    .getByRole('button', { name: 'Salvar o estado de Glicólise' })
+    .click();
   await expect(glicolise).toContainText('ajustado por você');
   await expect(glicolise).toContainText('Autônomo');
 

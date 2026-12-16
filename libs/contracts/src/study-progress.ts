@@ -105,6 +105,8 @@ export const studyDiagnosticSchema = z.object({
 export type StudyDiagnostic = z.infer<typeof studyDiagnosticSchema>;
 
 export const studyDiagnosticAnswerSchema = z.object({
+  /** The question answered, as the page showed it (1-based): a page left behind is refused. */
+  question: z.number().int().min(1).max(15),
   answer: z.string().trim().min(1).max(4000),
 });
 export type StudyDiagnosticAnswer = z.infer<typeof studyDiagnosticAnswerSchema>;

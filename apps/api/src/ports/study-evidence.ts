@@ -33,7 +33,10 @@ export interface StoredDiagnostic {
   readonly questions: readonly DiagnosticQuestion[];
   readonly index: number;
   /** Per subject, the answers graded so far. */
-  readonly results: Readonly<Record<string, { right: number; wrong: number }>>;
+  /** Per subject: right and wrong answers, and whether the last one was right (BR-3). */
+  readonly results: Readonly<
+    Record<string, { right: number; wrong: number; last: boolean }>
+  >;
 }
 
 export interface StudyEvidencePort {

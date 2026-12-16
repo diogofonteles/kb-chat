@@ -107,8 +107,15 @@
 .adjust {
   display: grid;
   gap: var(--space-1);
-  max-width: 20rem;
   font-size: var(--text-sm);
+}
+
+.adjust .row {
+  align-items: center;
+}
+
+.adjust select {
+  max-width: 20rem;
 }
 
 .adjust select {

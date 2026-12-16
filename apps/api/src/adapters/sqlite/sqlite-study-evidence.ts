@@ -55,7 +55,11 @@ const diagnosticSchema = z.object({
   index: z.number().int().nonnegative(),
   results: z.record(
     z.string(),
-    z.object({ right: z.number().int(), wrong: z.number().int() }),
+    z.object({
+      right: z.number().int(),
+      wrong: z.number().int(),
+      last: z.boolean(),
+    }),
   ),
 });
 
