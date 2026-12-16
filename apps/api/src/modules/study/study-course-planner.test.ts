@@ -316,7 +316,11 @@ describe('the plan across goals (KBC-207)', () => {
   });
 });
 
-interface Block { days: number[]; minutes: number; device: 'desktop' }
+interface Block {
+  days: number[];
+  minutes: number;
+  device: 'desktop';
+}
 
 /**
  * Follows "Estudar agora" for 45 days from NOW, a lesson at a time inside the block, and
