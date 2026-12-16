@@ -174,4 +174,32 @@ describe('OfflineReviewSync (KBC-208)', () => {
       (await offline.keptQueue('bio'))?.cards.map((one) => one.id),
     ).toEqual([3]);
   });
+
+  it("R2-01: another view in this browser ('Ver como') or an unknown refusal keeps every answer", async () => {
+    for (const code of ['VIEW_CHANGED', 'CSRF_REJECTED', 'CONFLICT']) {
+      TestBed.resetTestingModule();
+      const sync = vi.fn(() =>
+        throwError(() => refusal(code === 'CSRF_REJECTED' ? 403 : 409, code)),
+      );
+      const { offline } = setUp(sync);
+      await offline.keep('bio', 1, 'good');
+      await offline.flush();
+      expect(offline.waiting()).toBe(1);
+    }
+  });
+
+  it('R2-03: refused after a first part went, only what was left is counted and dropped', async () => {
+    let parts = 0;
+    const sync = vi.fn((_topic: string, batch: Batch) =>
+      parts++ === 0
+        ? of({ applied: batch.answers.length, already: 0, skipped: [] })
+        : throwError(() => refusal(403, 'FORBIDDEN')),
+    );
+    const { offline, store } = setUp(sync);
+    for (let card = 1; card <= 250; card += 1)
+      await offline.keep('bio', card, 'good');
+    await offline.flush();
+    expect(await store.pending('ana@example.com')).toEqual([]);
+    expect(offline.notice()).toMatch(/^50 respostas guardadas/u);
+  });
 });

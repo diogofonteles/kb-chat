@@ -19,7 +19,7 @@ import {
 /** KBC-208 FR-3: where audio is kept and the person's voice and spend. */
 export interface AudioWiring {
   readonly audio: StudyAudio;
-  readonly speakerOf: (principal: string, signal: AbortSignal) => Speaker;
+  readonly speakerOf: (principal: string) => Speaker;
 }
 
 export const LESSON_AUDIO = '/api/v1/topics/:topic/study/lessons/:node/audio';
@@ -48,8 +48,8 @@ export function registerAudio(
       .keptLesson(key, node, levelViewOf(request, topic))
       .then((lesson) => ({ key, lesson }));
   };
-  const speaker = (request: FastifyRequest, reply?: FastifyReply) =>
-    options.speakerOf(request.viewer?.principal ?? '', abortOf(reply));
+  const speaker = (request: FastifyRequest) =>
+    options.speakerOf(request.viewer?.principal ?? '');
   registerState(typed, {
     lessonOf,
     speaker,
@@ -61,7 +61,7 @@ export function registerAudio(
 
 interface StateWiring {
   readonly lessonOf: LessonOf;
-  readonly speaker: (request: FastifyRequest, reply?: FastifyReply) => Speaker;
+  readonly speaker: (request: FastifyRequest) => Speaker;
   readonly audio: StudyAudio;
   readonly aiConfig: Wiring['aiConfig'];
 }
@@ -81,9 +81,9 @@ function registerState(typed: Typed, at: StateWiring): void {
   typed.post(
     LESSON_AUDIO,
     { config: at.aiConfig, schema: audioSchema },
-    async (request, reply) => {
+    async (request) => {
       const { key, lesson } = await lessonOf(request, request.params);
-      return audio.make(key, lesson, speaker(request, reply));
+      return audio.make(key, lesson, speaker(request));
     },
   );
 }
@@ -132,13 +132,4 @@ function sendFile(
     .header('content-range', `bytes ${range.start}-${range.end}/${file.size}`)
     .header('content-length', range.end - range.start + 1)
     .send(createReadStream(file.path, { start: range.start, end: range.end }));
-}
-
-/** Stops the provider's call when the person leaves before the answer. */
-function abortOf(reply: FastifyReply | undefined): AbortSignal {
-  const controller = new AbortController();
-  reply?.raw.once('close', () => {
-    if (!reply.raw.writableFinished) controller.abort();
-  });
-  return controller.signal;
 }

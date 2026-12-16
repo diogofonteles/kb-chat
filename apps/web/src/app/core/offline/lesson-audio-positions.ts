@@ -4,8 +4,12 @@
  */
 const PREFIX = 'kb-chat.lesson-audio.';
 
+/** The person, encoded and closed by `|`: no e-mail is the start of another's (R2-04). */
+const personPrefix = (person: string): string =>
+  `${PREFIX}${encodeURIComponent(person)}|`;
+
 const keyOf = (person: string, id: string): string =>
-  `${PREFIX}${person}.${id}`;
+  `${personPrefix(person)}${id}`;
 
 export function keepPosition(person: string, id: string, ms: number): void {
   try {
@@ -26,7 +30,7 @@ export function keptPosition(person: string, id: string): number {
 /** Every position the person left on this device. */
 export function forgetPositions(person: string): void {
   try {
-    const mine = `${PREFIX}${person}.`;
+    const mine = personPrefix(person);
     const keys = Array.from({ length: localStorage.length }, (_, at) =>
       localStorage.key(at),
     );

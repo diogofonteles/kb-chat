@@ -12,8 +12,13 @@ export interface Speaker {
   /** Refuses when the estimate does not fit in today's cap (AC-8). */
   readonly guard: (usd: number) => Promise<void>;
   readonly record: (usd: number, model: string) => Promise<void>;
-  readonly signal: AbortSignal;
 }
+
+/**
+ * A making outlives the request that started it (R2-02): another tab or device may be waiting
+ * for it, and once paid it is kept. It is cut only when the provider takes this long.
+ */
+const MAKING_MS = 10 * 60_000;
 
 const hash = (text: string): string =>
   createHash('sha256').update(text).digest('hex').slice(0, 24);
@@ -90,7 +95,7 @@ export class StudyAudio {
     let chars = 0;
     try {
       const audio = await tts.speak(text, {
-        signal: speaker.signal,
+        signal: AbortSignal.timeout(MAKING_MS),
         spent: (more) => (chars += more),
       });
       await this.write(key, lesson, audio);

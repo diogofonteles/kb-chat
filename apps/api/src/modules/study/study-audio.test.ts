@@ -36,7 +36,6 @@ async function setUp(over: Partial<Speaker> = {}, tts = new FakeTts()) {
     tts,
     guard: vi.fn(async () => undefined),
     record: vi.fn<Speaker['record']>(async () => undefined),
-    signal: new AbortController().signal,
     ...over,
   };
   return { audio: new StudyAudio(dir), tts, speaker };

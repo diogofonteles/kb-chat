@@ -503,9 +503,8 @@ async function registerStudy(
 function audioWiring(deps: FullDeps): AudioWiring {
   return {
     audio: new StudyAudio(join(deps.config.KB_CHAT_STATE_DIR, 'study-audio')),
-    speakerOf: (principal, signal) => ({
+    speakerOf: (principal) => ({
       tts: voiceOf(deps, principal),
-      signal,
       guard: async (usd) => {
         if (usd <= 0) return;
         const spent = await deps.ledger.spentToday(principal);

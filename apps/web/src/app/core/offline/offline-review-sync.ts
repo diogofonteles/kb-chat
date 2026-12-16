@@ -150,8 +150,13 @@ export class OfflineReviewSync {
       // A server failure: this collection waits for the next try, the others go on.
       if (!refused(err)) return { notice: '', stop: false };
       // Refused for good (study hidden, access taken away): said, and not sent again (R1-02).
-      await this.store.remove(answers.map((one) => one.id));
-      return { notice: refusedText(answers.length, err), stop: false };
+      // Parts sent before the refusal already left the device: only the rest is counted.
+      const sent = new Set(answers.map((one) => one.id));
+      const left = (await this.store.pending(person, topic)).filter((one) =>
+        sent.has(one.id),
+      );
+      await this.store.remove(left.map((one) => one.id));
+      return { notice: refusedText(left.length, err), stop: false };
     }
   }
 
@@ -187,19 +192,36 @@ export class OfflineReviewSync {
   }
 }
 
-/** Failures after which nothing more is sent now: no network, no session, another person. */
+/**
+ * Failures after which nothing more is sent now: no network, no session, another person or
+ * another view in this browser ("Ver como"), a refused CSRF token. The answers wait (AC-9).
+ */
 function waitsForAll(err: unknown): boolean {
   if (!(err instanceof HttpErrorResponse)) return true;
   return (
-    err.status === 0 ||
-    err.status === 401 ||
-    toUiErrorCode(err) === 'STUDY_SYNC_OTHER_PERSON'
+    err.status === 0 || err.status === 401 || WAIT_CODES.has(toUiErrorCode(err))
   );
 }
 
-/** A refusal that will not change by trying again (4xx). */
+const WAIT_CODES: ReadonlySet<string> = new Set([
+  'STUDY_SYNC_OTHER_PERSON',
+  'VIEW_CHANGED',
+  'CSRF_REJECTED',
+]);
+
+/**
+ * Only these refusals are for good (R2-01): the study hidden or the feature taken away
+ * (`FORBIDDEN`), the collection out of reach (`TOPIC_NOT_FOUND`), a body the server will never
+ * take (`VALIDATION_FAILED`). Anything else waits for the next try.
+ */
+const FOR_GOOD: ReadonlySet<string> = new Set([
+  'FORBIDDEN',
+  'TOPIC_NOT_FOUND',
+  'VALIDATION_FAILED',
+]);
+
 const refused = (err: unknown): boolean =>
-  err instanceof HttpErrorResponse && err.status >= 400 && err.status < 500;
+  err instanceof HttpErrorResponse && FOR_GOOD.has(toUiErrorCode(err));
 
 const skippedText = (count: number): string =>
   count === 1

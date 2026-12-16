@@ -69,7 +69,7 @@ async function start(options: { tts?: TtsPort } = {}) {
     );
     return { host: 'localhost', ...headers };
   };
-  return { app, llm, member, ledger };
+  return { app, llm, member, ledger, auth };
 }
 
 const as = (
@@ -496,6 +496,46 @@ describe('review routes (KBC-203)', () => {
       reps: number;
     }[];
     expect(still.find((one) => one.id === first.id)?.reps).toBe(2);
+  });
+
+  it('KBC-208 AC-9: answers sent while acting as someone are refused, whichever view the tab names', async () => {
+    const { app, member, auth } = await start();
+    await member(['hermetismo'], ['search', 'research']);
+    const bia = (await auth.people.list()).find(
+      (one) => one.email === 'bia@example.com',
+    );
+    const started = await app.inject({
+      method: 'POST',
+      url: `/api/v1/people/${bia?.id ?? ''}/act-as`,
+      headers: HOST,
+      payload: { reason: 'ajudar na revisão' },
+    });
+    expect(started.statusCode).toBeLessThan(300);
+    const answers = [
+      {
+        id: crypto.randomUUID(),
+        card: 1,
+        grade: 'good',
+        at: new Date().toISOString(),
+      },
+    ];
+    const sent = (view: string, person: string) =>
+      app.inject({
+        method: 'POST',
+        url: `${STUDY}/reviews/sync`,
+        headers: { ...HOST, 'x-kb-chat-view': view },
+        payload: { person, answers },
+      });
+    // The installed app's tab still names its own view: refused before the route.
+    const stale = await sent('self', TEST_OWNER_EMAIL);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe('VIEW_CHANGED');
+    // A tab that knows it shows Bia: neither the owner's answers nor "Bia's" are applied.
+    for (const person of [TEST_OWNER_EMAIL, 'bia@example.com']) {
+      const acting = await sent(bia?.id ?? '', person);
+      expect(acting.statusCode).toBe(409);
+      expect(acting.json().error.code).toBe('STUDY_SYNC_OTHER_PERSON');
+    }
   });
 
   it("KBC-208: a sync of another person's card or a bad body is refused", async () => {
