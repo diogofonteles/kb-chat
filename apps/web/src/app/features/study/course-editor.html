@@ -18,7 +18,10 @@
   </label>
 
   @for (one of draft().disciplines; track one.key; let index = $index) {
-    <details class="discipline" [open]="focus() === one.key || !one.name">
+    <details
+      class="discipline"
+      [open]="focus() === one.key || added().has(one.key) || !one.name"
+    >
       <summary>
         <span class="name">{{ one.name || '—' }}</span>
         <span class="muted">

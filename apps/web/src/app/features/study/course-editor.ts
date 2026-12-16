@@ -64,6 +64,8 @@ export class CourseEditor {
   protected readonly draft = linkedSignal(() => this.course());
   protected readonly busy = signal(false);
   protected readonly failure = signal('');
+  /** The disciplines added here: each opens to be filled in. */
+  protected readonly added = signal<ReadonlySet<string>>(new Set());
   protected readonly statuses = STUDY_DISCIPLINE_STATUSES;
   protected readonly statusLabels = STATUS_LABELS;
   protected readonly deadlineLabels = DEADLINE_LABELS;
@@ -166,6 +168,7 @@ export class CourseEditor {
     const course = this.draft();
     const name = $localize`:@@course.edit.newName:Nova disciplina`;
     const key = keyFor(name, new Set(course.disciplines.map((one) => one.key)));
+    this.added.update((keys) => new Set([...keys, key]));
     this.draft.set({
       ...course,
       disciplines: [
