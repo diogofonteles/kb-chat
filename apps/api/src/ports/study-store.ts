@@ -92,12 +92,16 @@ export interface StudyStorePort {
   /** KBC-202 BR-1: a lesson closed at least once is of a subject already studied. */
   closeLesson(key: StudyKey, node: string, at: string): void;
   closedNodes(key: StudyKey): ReadonlySet<string>;
-  /** KBC-202: activities added to a kept lesson ("mais um exemplo", BR-5). */
+  /**
+   * KBC-202: activities added to a kept lesson ("mais um exemplo", BR-5), numbered after the
+   * lesson's last; false, with nothing written, when they would take it past `max`.
+   */
   addActivities(
     key: StudyKey,
     node: string,
     activities: readonly StoredActivity[],
-  ): void;
+    max: number,
+  ): boolean;
   /** The last correction of each activity of a lesson (or of the interleaved list). */
   corrections(key: StudyKey, node: string): StudyCorrection[];
   saveCorrection(

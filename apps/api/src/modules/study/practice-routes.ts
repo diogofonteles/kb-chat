@@ -91,6 +91,7 @@ function registerMore(typed: Typed, wiring: Wiring): void {
     async (request, reply) => {
       const { topic, node } = request.params;
       const key = keyOf(request, topic);
+      wiring.refuseWhenHidden(request, topic);
       if (!service.goal(key)) throw new AppError('NOT_FOUND', 'No study goal');
       // Refused before the stream opens, so the page gets the reason (a full lesson, BR-5).
       await service.practice.roomIn(key, node, levelViewOf(request, topic));
@@ -114,6 +115,7 @@ function registerInterleave(typed: Typed, wiring: Wiring): void {
     async (request, reply) => {
       const { topic } = request.params;
       const key = keyOf(request, topic);
+      wiring.refuseWhenHidden(request, topic);
       // AC-5: refused before the AI is looked for, so the reason is the right one.
       await service.practice.requireOffered(key, levelViewOf(request, topic));
       const turn = turnOf(request, reply, topic);

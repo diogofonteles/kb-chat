@@ -139,6 +139,10 @@ describe('lesson activities (KBC-202)', () => {
     '# Gabaritos',
     'Gabarito',
     '  ## gabarito das questões',
+    '## *Gabarito*',
+    '- **Gabarito**',
+    '> Gabarito:',
+    '1. Gabarito',
   ])('BR-3: a key headed "%s" is neither streamed nor kept', (heading) => {
     const answer = `## Exercício aberto\nQual o saldo?\n${heading}\n1: saldo de 2 ATP`;
     const { text } = streamed([
@@ -213,5 +217,17 @@ describe('lesson activities (KBC-202)', () => {
         '1. Nota: 1\n2. Tipo de erro: nenhum\n3. Comentário: certo.',
       ),
     ).toMatchObject({ score: 1, errorKind: null, comment: 'certo.' });
+  });
+
+  it('BR-3: the word "gabarito" in the middle of a line hides nothing', () => {
+    const { text } = streamed([
+      token('Veja o '),
+      token('gabarito abaixo e siga.\n'),
+      token('## Exemplo resolvido\nSaldo de 2 ATP.\n'),
+      done,
+    ]);
+    expect(text).toBe(
+      'Veja o gabarito abaixo e siga.\n## Exemplo resolvido\nSaldo de 2 ATP.\n',
+    );
   });
 });

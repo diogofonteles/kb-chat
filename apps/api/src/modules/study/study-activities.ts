@@ -36,7 +36,9 @@ export const ACTIVITY_HEADINGS: Readonly<Record<StudyActivityKind, string>> = {
  * plural, a colon.
  */
 const KEY_LINE_START =
-  /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?[ \t]*gabaritos?(?![\p{L}\p{N}])/imu;
+  /^[ \t]*(?:(?:[-*+>]|\d{1,2}[.)])[ \t]+)?(?:#{1,6}[ \t]*)?(?:[*_]{1,2})?[ \t]*gabaritos?(?![\p{L}\p{N}])/imu;
+/** How a line that could still become the key's heading starts. */
+const MAY_OPEN_KEY = /^[ \t]*(?:[-*+>#_\dgG]|$)/u;
 
 const KINDS = new Map(
   Object.entries(ACTIVITY_HEADINGS).map(([kind, heading]) => [
@@ -231,6 +233,8 @@ interface Line {
   /** The segment's text not sent yet: its last line, still being written. */
   held: string;
   hidden: boolean;
+  /** The start of the line being written was sent: what follows continues it. */
+  midLine: boolean;
 }
 
 /**
@@ -257,7 +261,11 @@ export function withoutKeyStream<
       return send(event);
     }
     const segment = event.segment ?? 0;
-    const line = lines.get(segment) ?? { held: '', hidden: false };
+    const line = lines.get(segment) ?? {
+      held: '',
+      hidden: false,
+      midLine: false,
+    };
     lines.set(segment, line);
     if (line.hidden) return;
     const text = kept(line, line.held + event.text);
@@ -267,16 +275,27 @@ export function withoutKeyStream<
 
 /** What of a segment's text may go out now; the rest stays held, or hidden from the key on. */
 function kept(line: Line, text: string): string {
-  const at = text.search(KEY_LINE_START);
+  let sent = '';
+  let rest = text;
+  if (line.midLine) {
+    // The rest of a line already started is not a heading: it goes out as it is.
+    const end = rest.indexOf('\n');
+    if (end < 0) return rest;
+    sent = rest.slice(0, end + 1);
+    rest = rest.slice(end + 1);
+    line.midLine = false;
+  }
+  const at = rest.search(KEY_LINE_START);
   if (at >= 0) {
     line.hidden = true;
     line.held = '';
-    return text.slice(0, at);
+    return sent + rest.slice(0, at);
   }
-  const end = text.lastIndexOf('\n') + 1;
-  const last = text.slice(end);
+  const end = rest.lastIndexOf('\n') + 1;
+  const last = rest.slice(end);
   // A last line that could still become the key's heading waits for its end.
-  const open = /^[ \t]*[#*_gG]/u.test(last) || !last.trim();
+  const open = MAY_OPEN_KEY.test(last);
   line.held = open ? last : '';
-  return open ? text.slice(0, end) : text;
+  line.midLine = !open;
+  return sent + (open ? rest.slice(0, end) : rest);
 }

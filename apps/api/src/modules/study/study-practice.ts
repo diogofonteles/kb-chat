@@ -148,7 +148,8 @@ export class StudyPractice {
       .slice(0, 1)
       .map((one) => ({ ...one, id: first, added: true }));
     if (!added.length) return false;
-    this.host.store.addActivities(key, target.node, added);
+    if (!this.host.store.addActivities(key, target.node, added, MAX_ACTIVITIES))
+      throw new AppError('STUDY_LESSON_FULL', 'The lesson has all it can hold');
     return true;
   }
 

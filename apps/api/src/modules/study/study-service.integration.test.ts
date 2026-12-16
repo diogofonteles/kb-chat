@@ -685,6 +685,7 @@ describe('practice (KBC-202)', () => {
         key: '',
         added: true,
       })),
+      40,
     );
     const runner = fakeRunner('## Explicação\nOutra.');
     await expect(
@@ -715,5 +716,18 @@ describe('practice (KBC-202)', () => {
     await service.practice.interleave(key, turnOf(fakeRunner(many).runner));
     const state = await service.state(key, studentView);
     expect(state.interleaved.activities).toHaveLength(20);
+  });
+
+  it('BR-5: two "more" at once never share an id nor pass the cap', async () => {
+    const { key, store, kept } = await lesson();
+    const one = (body: string) => [
+      { id: 0, kind: 'explanation' as const, body, key: '', added: true },
+    ];
+    const max = kept.activities.length + 1;
+    expect(store.addActivities(key, 'glicolise', one('a'), max)).toBe(true);
+    expect(store.addActivities(key, 'glicolise', one('b'), max)).toBe(false);
+    const ids = store.lesson(key, 'glicolise')?.activities.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids?.length);
+    expect(ids?.at(-1)).toBe(kept.activities.length);
   });
 });

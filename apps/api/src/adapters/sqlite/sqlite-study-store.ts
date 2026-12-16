@@ -389,17 +389,25 @@ export class SqliteStudyStore implements StudyStorePort {
     key: StudyKey,
     node: string,
     activities: readonly StoredActivity[],
-  ): void {
+    max: number,
+  ): boolean {
+    // Read and written with nothing in between: two requests at once never share an id.
     const lesson = this.lesson(key, node);
     const goal = this.goalId(key);
     if (!lesson || goal === null)
       throw new Error('study activities without a lesson');
-    const all = activitiesSchema.parse([...lesson.activities, ...activities]);
+    const first = lesson.activities.length;
+    if (first + activities.length > max) return false;
+    const all = activitiesSchema.parse([
+      ...lesson.activities,
+      ...activities.map((one, at) => ({ ...one, id: first + at })),
+    ]);
     this.db
       .prepare(
         'UPDATE study_lessons SET activities = ? WHERE goal_id = ? AND node = ?',
       )
       .run(JSON.stringify(all), goal, node);
+    return true;
   }
 
   /** A subject studied stays studied when its lesson is written again (KBC-202 BR-1). */
