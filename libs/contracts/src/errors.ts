@@ -61,6 +61,7 @@ export const API_ERROR_CODES = [
   'STUDY_PATH_CYCLE',
   'STUDY_INTERLEAVING_UNAVAILABLE',
   'STUDY_LESSON_FULL',
+  'STUDY_TUTOR_CHANGED',
   /** The tab wrote as one view (the person's or the master's) the session no longer has. */
   'VIEW_CHANGED',
   /** A collection with that slug (the name without accents) already exists (KBC-048). */

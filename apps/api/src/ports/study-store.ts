@@ -1,4 +1,5 @@
 import type { StudyCardsPort } from './study-cards.js';
+import type { StudyTutorPort } from './study-tutor.js';
 import type {
   AnswerSource,
   StudyActivityKind,
@@ -66,6 +67,8 @@ export interface StoredPath {
 export interface StudyStorePort {
   /** The review cards (KBC-203). */
   readonly cards: StudyCardsPort;
+  /** The tutor conversations and the subjects proved known (KBC-204). */
+  readonly tutor: StudyTutorPort;
   goal(key: StudyKey): StudyGoal | null;
   saveGoal(
     key: StudyKey,

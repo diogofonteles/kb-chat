@@ -184,16 +184,18 @@ export function parseCorrection(answer: string): ReadCorrection | null {
   const score = scoreOf(field(/^nota\b/u));
   const comment = commentOf(answer, field(/^comentario\b/u));
   if (score === null || !comment) return null;
-  const kindText = fold(field(/^tipo de erro\b/u));
-  const errorKind =
-    score >= 1
-      ? null
-      : (ERROR_KINDS.find(([re]) => re.test(kindText))?.[1] ?? null);
+  const errorKind = score >= 1 ? null : errorKindOf(field(/^tipo de erro\b/u));
   return { score, errorKind, comment };
 }
 
+/** "lacuna conceitual" → concept_gap; "nenhum" or nothing → null. */
+export function errorKindOf(text: string): StudyErrorKind | null {
+  const folded = fold(text);
+  return ERROR_KINDS.find(([re]) => re.test(folded))?.[1] ?? null;
+}
+
 /** A line without bold, a list marker or a heading mark: "- **Nota**: 1" is "Nota: 1". */
-const bare = (line: string): string =>
+export const bare = (line: string): string =>
   line
     .replace(/[*_]{2}/gu, '')
     .trim()

@@ -68,6 +68,8 @@ export class StudyLesson {
   /** The lesson was closed: the page reads the state again (FR-6). */
   readonly closedLesson = output<StudyClose>();
   readonly back = output();
+  /** "Conversar com o tutor" (KBC-204): the page opens the tutor beside the lesson. */
+  readonly tutor = output();
 
   protected readonly lesson = httpResource(
     () => lessonUrl(this.topic(), this.node()),

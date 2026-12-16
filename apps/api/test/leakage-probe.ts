@@ -244,6 +244,8 @@ export const NO_CONTENT: Readonly<Record<string, string>> = {
   'GET /api/v1/media-worker/jobs/:id/voice-profiles': WORKER,
   'GET /api/v1/topics/:topic/study/lessons/:node':
     "a subject of the collection map, and this world has no map; a lesson's sources are held to the level in the study tests (KBC-200)",
+  'GET /api/v1/topics/:topic/study/tutor/:node':
+    "a lesson's tutor conversation, and this world has no map; a message citing a source above the level is left out in the study tests (KBC-204 BR-5)",
   'GET /mcp/turn':
     'a lent model by the turn token on loopback only; its tools are the research tools, probed through the research stream',
   'GET /mcp/turns/:token':

@@ -1096,3 +1096,568 @@ describe('spaced review (KBC-203)', () => {
     expect(performance.now() - started).toBeLessThan(300);
   });
 });
+
+/** A runner that answers each turn with the next reply; `sources: []` is a turn that found nothing. */
+function scriptedRunner(
+  replies: readonly { text: string; sources?: AnswerSource[] }[],
+) {
+  const questions: string[] = [];
+  const runner: ResearchRunnerPort = {
+    model: 'stub/model',
+    billing: 'per-token',
+    configured: () => true,
+    async *run(input: ResearchInput): AsyncIterable<ResearchEvent> {
+      const reply = replies[questions.length] ?? { text: '' };
+      questions.push(input.question);
+      await Promise.resolve();
+      yield { type: 'sources', sources: reply.sources ?? [SOURCE] };
+      yield { type: 'token', text: reply.text, segment: 0 };
+      yield {
+        type: 'done',
+        usd: 0.01,
+        billing: 'per-token',
+        model: 'stub/model',
+        interrupted: false,
+        steps: 2,
+      };
+    },
+  };
+  return { runner, questions };
+}
+
+const tutorSays = (fields: {
+  kind?: string;
+  strategy: string;
+  detour?: string;
+  reason?: string;
+  message: string;
+}): string =>
+  [
+    `Tipo de erro: ${fields.kind ?? 'nenhum'}`,
+    `Estratégia: ${fields.strategy}`,
+    `Desvio: ${fields.detour ?? 'nada'}`,
+    ...(fields.reason ? [`Motivo: ${fields.reason}`] : []),
+    'Mensagem:',
+    fields.message,
+  ].join('\n');
+
+const CHECK = [
+  '## Pergunta sem consulta',
+  'Quantos ATP de saldo?',
+  '## Pergunta sem consulta',
+  'Quantos ATP no pagamento?',
+  '## Pergunta sem consulta',
+  'Quantas etapas?',
+  '## Gabarito',
+  '1: 2 ATP [1@p.12]',
+  '2: 4 ATP [1@p.12]',
+  '3: 10 etapas [1@p.12]',
+].join('\n');
+
+const RIGHT = 'Nota: 1\nTipo de erro: nenhum\nComentário: Certo [1@p.12].';
+const WRONG =
+  'Nota: 0\nTipo de erro: lacuna conceitual\nComentário: Não é isso [1@p.12].';
+
+describe('tutor (KBC-204)', () => {
+  /**
+   * A lesson of Glicólise, on a path where Glicólise needs Lipídios and Enzimas (a subject the
+   * student does not see: its only section is the answer key) and Ciclo de Krebs needs Glicólise.
+   */
+  async function lessonOnPath() {
+    const context = setup();
+    const { service, key, store } = context;
+    store.savePath(key, {
+      origin: 'map',
+      docs: [HANDOUT],
+      generatedAt: '2026-12-15T12:00:00.000Z',
+      items: [
+        {
+          node: 'enzimas',
+          name: 'Enzimas',
+          depth: 'essential',
+          requires: [],
+          goals: [],
+        },
+        {
+          node: 'lipidios',
+          name: 'Lipídios',
+          depth: 'essential',
+          requires: [],
+          goals: [],
+        },
+        {
+          node: 'glicolise',
+          name: 'Glicólise',
+          depth: 'essential',
+          requires: ['enzimas', 'lipidios'],
+          goals: [],
+        },
+        {
+          node: 'ciclo-de-krebs',
+          name: 'Ciclo de Krebs',
+          depth: 'essential',
+          requires: ['glicolise'],
+          goals: [],
+        },
+      ],
+    });
+    const plan = await service.plan(key, 'glicolise', studentView);
+    if (plan.kind !== 'generate') throw new Error('expected a plan');
+    await service.generate(key, plan, turnOf(fakeRunner(PRACTICE).runner));
+    return context;
+  }
+
+  const ask = (text: string, solution = false) => ({
+    node: 'glicolise',
+    ask: { text, mode: 'tutor' as const, solution },
+  });
+
+  it('AC-1: a wrong attempt gets a hint, and a solution written early is held back', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner, questions } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'pista',
+          message: 'Confira o investimento [1@p.12].',
+        }),
+      },
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'solução',
+          message: 'A resposta é 2 ATP [1@p.12].',
+        }),
+      },
+    ]);
+    const first = await service.tutor.ask(
+      key,
+      ask('O saldo é 4'),
+      turnOf(runner),
+    );
+    const hint = first.messages.at(-1);
+    expect(hint).toMatchObject({
+      role: 'tutor',
+      strategy: 'hint',
+      errorKind: 'distraction',
+    });
+    expect(first.hints).toBe(1);
+    expect(questions[0]).toContain('dê só a menor pista útil');
+    expect(questions[0]).not.toContain('Agora mostre a solução');
+    const second = await service.tutor.ask(key, ask('É 6'), turnOf(runner));
+    const held = second.messages.at(-1);
+    expect(held?.strategy).toBe('hint');
+    expect(held?.text).not.toContain('2 ATP');
+    expect(second.hints).toBe(2);
+  });
+
+  it('AC-2: after two hints, asking shows the commented solution with its source', async () => {
+    const { service, key } = await lessonOnPath();
+    const hint = tutorSays({
+      kind: 'distração',
+      strategy: 'pista',
+      message: 'Pista [1@p.12].',
+    });
+    const { runner, questions } = scriptedRunner([
+      { text: hint },
+      { text: hint },
+      {
+        text: tutorSays({
+          strategy: 'solução',
+          message: '4 − 2 = 2 ATP [1@p.12].',
+        }),
+      },
+    ]);
+    await service.tutor.ask(key, ask('4'), turnOf(runner));
+    await service.tutor.ask(key, ask('6'), turnOf(runner));
+    const done = await service.tutor.ask(
+      key,
+      ask('Mostre', true),
+      turnOf(runner),
+    );
+    expect(questions[2]).toContain('Agora mostre a solução');
+    expect(done.messages.at(-1)).toMatchObject({
+      strategy: 'solution',
+      text: '4 − 2 = 2 ATP [1@p.12].',
+    });
+    expect(done.messages.at(-1)?.sources[0]?.id).toBe(HANDOUT);
+    expect(done.hints).toBe(0);
+    expect(done.messages.at(-1)?.reason).toBe(
+      'Mudei de pista para solução comentada porque você pediu a solução.',
+    );
+  });
+
+  it('AC-3: a gap in a prerequisite opens a short detour to it and comes back', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner, questions } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'lacuna conceitual',
+          strategy: 'desvio',
+          detour: 'Lipídios',
+          message: 'Vejamos lipídios [1@p.12].',
+        }),
+      },
+      {
+        text: tutorSays({
+          strategy: 'explicação',
+          detour: 'fim',
+          reason: 'Lipídios ficou claro.',
+          message: 'De volta [1@p.12].',
+        }),
+      },
+    ]);
+    const away = await service.tutor.ask(
+      key,
+      ask('Não sei o que é lipídio'),
+      turnOf(runner),
+    );
+    // BR-5: Enzimas, a prerequisite the student does not see, is never offered.
+    expect(questions[0]).toContain('Pré-requisitos no percurso: Lipídios.');
+    expect(away.detour).toEqual({ node: 'lipidios', name: 'Lipídios' });
+    expect(away.messages.at(-1)).toMatchObject({
+      strategy: 'detour',
+      errorKind: 'concept_gap',
+    });
+    const back = await service.tutor.ask(key, ask('Entendi'), turnOf(runner));
+    expect(questions[1]).toContain('desvio curto sobre Lipídios');
+    expect(back.detour).toBeNull();
+    expect(back.messages.at(-1)?.reason).toBe('Lipídios ficou claro.');
+  });
+
+  it('BR-2: a detour to a prerequisite the person does not see is not opened', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'lacuna conceitual',
+          strategy: 'desvio',
+          detour: 'Enzimas',
+          message: 'Vejamos enzimas [1@p.12].',
+        }),
+      },
+    ]);
+    const thread = await service.tutor.ask(key, ask('Não sei'), turnOf(runner));
+    expect(thread.detour).toBeNull();
+  });
+
+  it('BR-2: a detour to a subject that is not a prerequisite is not opened', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'lacuna conceitual',
+          strategy: 'explicação',
+          detour: 'Ciclo de Krebs',
+          message: 'Outra explicação [1@p.12].',
+        }),
+      },
+    ]);
+    const thread = await service.tutor.ask(
+      key,
+      ask('Não entendi'),
+      turnOf(runner),
+    );
+    expect(thread.detour).toBeNull();
+    expect(thread.messages.at(-1)?.strategy).toBe('explanation');
+  });
+
+  it('AC-4: a change of strategy says why, in the model’s sentence or else in one of the server’s', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'pergunta',
+          message: 'O que a fase gasta? [1@p.12]',
+        }),
+      },
+      {
+        text: tutorSays({
+          kind: 'lacuna conceitual',
+          strategy: 'explicação',
+          message: 'Explico direto [1@p.12].',
+        }),
+      },
+      {
+        text: tutorSays({
+          kind: 'falha de transferência',
+          strategy: 'casos',
+          reason: 'Veja outros casos.',
+          message: 'Caso 1 [1@p.12].',
+        }),
+      },
+    ]);
+    const first = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(first.messages.at(-1)?.reason).toBeNull();
+    const second = await service.tutor.ask(key, ask('não sei'), turnOf(runner));
+    expect(second.messages.at(-1)?.reason).toBe(
+      'Mudei de pergunta socrática para explicação direta porque o erro mostra uma lacuna no conceito.',
+    );
+    const third = await service.tutor.ask(key, ask('e agora?'), turnOf(runner));
+    expect(third.messages.at(-1)?.reason).toBe('Veja outros casos.');
+  });
+
+  it('AC-5: "Já sei isso" with three right answers marks the subject known and unlocks the next', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      { text: CHECK },
+      { text: RIGHT },
+      { text: RIGHT },
+      { text: RIGHT },
+    ]);
+    const opened = await service.tutor.know(key, 'glicolise', turnOf(runner));
+    expect(opened.check).toEqual({ total: 3, current: 1 });
+    expect(opened.messages.at(-1)?.text).toContain('Pergunta 1 de 3');
+    expect(opened.messages.at(-1)?.text).not.toContain('10 etapas');
+    await service.tutor.ask(key, ask('2'), turnOf(runner));
+    const second = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(second.check).toEqual({ total: 3, current: 3 });
+    const done = await service.tutor.ask(key, ask('10'), turnOf(runner));
+    expect(done.check).toBeNull();
+    expect(done.mastered).toBe(true);
+    const state = await service.state(key, studentView);
+    const krebs = state.path?.items.find(
+      (item) => item.node === 'ciclo-de-krebs',
+    );
+    expect(krebs?.unlocked).toBe(true);
+    expect(
+      state.path?.items.find((item) => item.node === 'glicolise')?.known,
+    ).toBe(true);
+  });
+
+  it('AC-6: one wrong answer ends the check, nothing is marked and the lesson goes on', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      { text: CHECK },
+      { text: RIGHT },
+      { text: WRONG },
+    ]);
+    await service.tutor.know(key, 'glicolise', turnOf(runner));
+    await service.tutor.ask(key, ask('2'), turnOf(runner));
+    const failed = await service.tutor.ask(key, ask('7'), turnOf(runner));
+    expect(failed.check).toBeNull();
+    expect(failed.mastered).toBe(false);
+    expect(failed.messages.at(-1)?.text).toContain('vamos continuar a aula');
+    expect(failed.messages.at(-1)?.errorKind).toBe('concept_gap');
+    const state = await service.state(key, studentView);
+    expect(
+      state.path?.items.find((item) => item.node === 'glicolise')?.known,
+    ).toBe(false);
+  });
+
+  it('AC-7: a turn that found nothing in the collection says so and does not invent', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          strategy: 'explicação',
+          message: 'A capital da França é Paris.',
+        }),
+        sources: [],
+      },
+      { text: 'Paris.', sources: [] },
+    ]);
+    const tutor = await service.tutor.ask(
+      key,
+      ask('Qual é a capital da França?'),
+      turnOf(runner),
+    );
+    expect(tutor.messages.at(-1)?.text).toContain('O acervo não cobre isso');
+    const research = await service.tutor.ask(
+      key,
+      {
+        node: 'glicolise',
+        ask: { text: 'Capital da França?', mode: 'research', solution: false },
+      },
+      turnOf(runner),
+    );
+    expect(research.messages.at(-1)).toMatchObject({ mode: 'research' });
+    expect(research.messages.at(-1)?.text).toContain('O acervo não cobre isso');
+  });
+
+  it('BR-6: research and tutor turns share the conversation, each with its mode', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner, questions } = scriptedRunner([
+      { text: 'A glicólise acontece no citosol [1@p.12].' },
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'pista',
+          message: 'Pista [1@p.12].',
+        }),
+      },
+    ]);
+    await service.tutor.ask(
+      key,
+      {
+        node: 'glicolise',
+        ask: { text: 'Onde acontece?', mode: 'research', solution: false },
+      },
+      turnOf(runner),
+    );
+    const thread = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(questions[0]).toBe('Onde acontece?');
+    expect(questions[1]).toContain('Estudante: Onde acontece?');
+    expect(thread.messages.map((one) => [one.role, one.mode])).toEqual([
+      ['person', 'research'],
+      ['tutor', 'research'],
+      ['person', 'tutor'],
+      ['tutor', 'tutor'],
+    ]);
+  });
+
+  it('BR-5: a message citing a source above the person’s level today is left out', async () => {
+    const { service, key } = await lessonOnPath();
+    const secret: AnswerSource = {
+      n: 2,
+      id: SECRET,
+      title: 'Gabarito da prova',
+    };
+    const { runner, questions } = scriptedRunner([
+      {
+        text: tutorSays({
+          strategy: 'explicação',
+          message: 'Pelo gabarito [2].',
+        }),
+        sources: [secret],
+      },
+      { text: tutorSays({ strategy: 'pergunta', message: 'E agora?' }) },
+    ]);
+    const thread = await service.tutor.ask(
+      key,
+      ask('me explique'),
+      turnOf(runner),
+    );
+    expect(thread.messages.map((one) => one.role)).toEqual(['person']);
+    // Nor does it reach the next request's history.
+    await service.tutor.ask(key, ask('e depois?'), turnOf(runner));
+    expect(questions[1]).not.toContain('Pelo gabarito');
+  });
+
+  it('BR-1 (review R1): a right attempt starts the hints over, so the next exercise begins with a hint', async () => {
+    const { service, key } = await lessonOnPath();
+    const hint = (message: string) => ({
+      text: tutorSays({ kind: 'distração', strategy: 'pista', message }),
+    });
+    const { runner, questions } = scriptedRunner([
+      hint('Confira o investimento [1@p.12].'),
+      hint('Some os ATP do pagamento [1@p.12].'),
+      // A right attempt confirmed with a question, as a model often does (review R2).
+      {
+        text: tutorSays({
+          kind: 'certo',
+          strategy: 'pergunta',
+          message: 'Isso. E por quê [1@p.12]?',
+        }),
+      },
+      hint('Releia a fase de pagamento [1@p.12].'),
+    ]);
+    for (const text of ['4', '6', '2', '8'])
+      await service.tutor.ask(key, ask(text), turnOf(runner));
+    expect(questions[2]).toContain('Agora mostre a solução comentada');
+    expect(questions[3]).not.toContain('Agora mostre a solução comentada');
+    const thread = await service.tutor.thread(key, 'glicolise', studentView);
+    expect(thread.hints).toBe(1);
+    expect(thread.messages.at(-1)?.strategy).toBe('hint');
+  });
+
+  it('BR-1 (review R1): a reply without the format is held back unless the solution is due', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      { text: 'Estratégia: solução\nO saldo é 2 ATP [1@p.12].' },
+      { text: 'O saldo é 2 ATP: 4 menos 2 [1@p.12].' },
+    ]);
+    const first = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(first.messages.at(-1)?.text).toContain(
+      'Ainda não vou dar a solução',
+    );
+    const asked = await service.tutor.ask(
+      key,
+      ask('mostre', true),
+      turnOf(runner),
+    );
+    expect(asked.messages.at(-1)?.text).toBe(
+      'O saldo é 2 ATP: 4 menos 2 [1@p.12].',
+    );
+  });
+
+  it('review R3: an empty reply when the solution was asked does not say the solution is held', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      { text: tutorSays({ strategy: 'solução', message: '' }) },
+    ]);
+    const thread = await service.tutor.ask(
+      key,
+      ask('mostre', true),
+      turnOf(runner),
+    );
+    expect(thread.messages.at(-1)?.text).toContain('Não consegui escrever');
+  });
+
+  it('BR-5 (review R1): a reply that cites the lesson without searching again keeps the lesson’s sources', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'pista',
+          message: 'Volte ao exemplo [1@p.12].',
+        }),
+        sources: [],
+      },
+    ]);
+    const thread = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(thread.messages.at(-1)?.text).toBe('Volte ao exemplo [1@p.12].');
+    expect(thread.messages.at(-1)?.sources[0]?.id).toBe(HANDOUT);
+  });
+
+  it('BR-6 (review R1): an answer to an open check is the tutor’s, whatever mode was on', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([{ text: CHECK }, { text: WRONG }]);
+    await service.tutor.know(key, 'glicolise', turnOf(runner));
+    const thread = await service.tutor.ask(
+      key,
+      {
+        node: 'glicolise',
+        ask: { text: '7', mode: 'research', solution: false },
+      },
+      turnOf(runner),
+    );
+    const person = thread.messages.filter((one) => one.role === 'person');
+    expect(person.at(-1)).toMatchObject({ text: '7', mode: 'tutor' });
+  });
+
+  it('BR-4 (review R1): an answer graded after another tab moved the check is refused and marks nothing', async () => {
+    const { service, key, store } = await lessonOnPath();
+    const { runner } = scriptedRunner([{ text: CHECK }]);
+    await service.tutor.know(key, 'glicolise', turnOf(runner));
+    const late: ResearchRunnerPort = {
+      ...runner,
+      async *run(input: ResearchInput): AsyncIterable<ResearchEvent> {
+        // Another tab answers while this one is being graded.
+        const state = store.tutor.state(key, 'glicolise');
+        store.tutor.append(key, 'glicolise', {
+          messages: [],
+          state: { ...state, check: null },
+        });
+        yield* scriptedRunner([{ text: RIGHT }]).runner.run(input);
+      },
+    };
+    await expect(
+      service.tutor.ask(key, ask('2'), turnOf(late)),
+    ).rejects.toMatchObject({ code: 'STUDY_TUTOR_CHANGED' });
+    const thread = await service.tutor.thread(key, 'glicolise', studentView);
+    expect(thread.messages.at(-1)?.role).toBe('tutor');
+    expect(store.tutor.mastered(key).has('glicolise')).toBe(false);
+  });
+
+  it('the conversation of a subject without a lesson is refused', async () => {
+    const { service, key } = setup();
+    await expect(
+      service.tutor.thread(key, 'glicolise', studentView),
+    ).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+});

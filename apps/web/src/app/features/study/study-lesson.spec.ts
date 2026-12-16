@@ -132,6 +132,16 @@ describe('StudyLesson (KBC-200)', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
   });
 
+  it('KBC-204 FR-1: a ready lesson offers the tutor, and asking tells the page', async () => {
+    const { fixture } = await open(ready());
+    const tutor = vi.fn();
+    fixture.componentInstance.tutor.subscribe(tutor);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Conversar com o tutor' }),
+    );
+    expect(tutor).toHaveBeenCalled();
+  });
+
   it('AC-4: a lesson with no material says so and cannot be closed', async () => {
     await open(
       ready({
@@ -144,6 +154,9 @@ describe('StudyLesson (KBC-200)', () => {
       screen.getByText('Ainda não há material para esta aula'),
     ).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Fechar aula' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Conversar com o tutor' }),
+    ).toBeNull();
   });
 
   it('AC-5: closing asks for a summary, then shows the comment and the next step', async () => {
