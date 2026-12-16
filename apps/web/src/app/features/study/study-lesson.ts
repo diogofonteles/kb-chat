@@ -93,6 +93,13 @@ export class StudyLesson {
   readonly only = input<StudyPlanKind | null>(null);
   /** "Ver a aula inteira": the person dropped the plan's cut. */
   protected readonly whole = signal(false);
+  /** The plan's cut was dropped: from here the page measures a full lesson (KBC-206 BR-6). */
+  readonly widened = output();
+
+  protected widen(): void {
+    this.whole.set(true);
+    this.widened.emit();
+  }
   protected readonly cut = computed(() => {
     const kind = this.only();
     return !this.whole() && kind ? (PLAN_SHOWS[kind] ?? null) : null;

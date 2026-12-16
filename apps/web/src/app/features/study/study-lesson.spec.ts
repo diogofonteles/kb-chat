@@ -51,8 +51,10 @@ const settingsWith = (status: AiStatus | null) => ({
 async function open(
   answer: Lesson | 404,
   api: Partial<Record<keyof StudyApi, unknown>> = {},
-  status: AiStatus | null = { source: 'own', free: false },
-  only: StudyPlanKind | null = null,
+  {
+    status = { source: 'own', free: false },
+    only = null,
+  }: { status?: AiStatus | null; only?: StudyPlanKind | null } = {},
 ) {
   const rendered = await render(StudyLesson, {
     inputs: { topic: 'bioquimica', node: 'glicolise', name: 'Glicólise', only },
@@ -215,7 +217,7 @@ describe('StudyLesson (KBC-200)', () => {
   });
 
   it('BR-4: the app’s AI says how many researches are left', async () => {
-    await open(404, {}, { source: 'app', remainingToday: 4 });
+    await open(404, {}, { status: { source: 'app', remainingToday: 4 } });
     expect(
       screen.getByText(
         'Usa a IA da aplicação, gratuita: conta como 1 das 4 pesquisas que restam hoje.',
@@ -240,7 +242,7 @@ describe('StudyLesson (KBC-200)', () => {
   });
 
   it('BR-4: the app’s AI with no daily count says it costs the person nothing', async () => {
-    await open(404, {}, { source: 'app', remainingToday: null });
+    await open(404, {}, { status: { source: 'app', remainingToday: null } });
     expect(
       screen.getByText('Usa a IA da aplicação, sem custo para você.'),
     ).toBeTruthy();
@@ -376,7 +378,7 @@ describe('StudyLesson (KBC-200)', () => {
         );
 
     it('a quick question never shows an open exercise or a case; "Ver a aula inteira" shows them', async () => {
-      const { fixture } = await open(MIXED, {}, undefined, 'quick');
+      const { fixture } = await open(MIXED, {}, { only: 'quick' });
       expect(
         screen.getByText(/Só o que cabe em: Pergunta rápida/),
       ).toBeTruthy();
@@ -394,7 +396,7 @@ describe('StudyLesson (KBC-200)', () => {
     });
 
     it('a full lesson, or one not started from the plan, shows everything', async () => {
-      await open(MIXED, {}, undefined, 'lesson');
+      await open(MIXED, {}, { only: 'lesson' });
       expect(screen.queryByText(/Só o que cabe em/)).toBeNull();
       expect(kinds()).toHaveLength(4);
     });
@@ -405,8 +407,7 @@ describe('StudyLesson (KBC-200)', () => {
           activities: [{ id: 1, kind: 'case', body: 'Um atleta em jejum…' }],
         }),
         {},
-        undefined,
-        'quick',
+        { only: 'quick' },
       );
       expect(
         screen.getByText(/ainda não tem atividades de Pergunta rápida/),

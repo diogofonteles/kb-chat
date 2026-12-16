@@ -272,6 +272,7 @@ export class StudyPage {
   /** "Revisar agora" or "Cartões" (KBC-203). */
   protected openView(view: 'review' | 'cards'): void {
     this.started.set(null);
+    this.cutOf.set(null);
     this.opened.set(null);
     this.view.set(view);
     this.focusAfterRender(view === 'review' ? '#review-title' : '#cards-title');
@@ -296,6 +297,7 @@ export class StudyPage {
   protected backToSubjects(): void {
     // A planned lesson left without closing it measures nothing (BR-6).
     this.started.set(null);
+    this.cutOf.set(null);
     this.lesson.set(null);
     this.opened.set(null);
     this.focusAfterRender(
@@ -360,12 +362,20 @@ export class StudyPage {
    * very activity ends (BR-6), and the lesson shows only what its kind promised (BR-4).
    */
   private readonly started = signal<PlanStarted | null>(null);
+  /** The cut the lesson shows; it stays after the lesson is closed (R2-04). */
+  private readonly cutOf = signal<{ node: string; kind: StudyPlanKind } | null>(
+    null,
+  );
   protected readonly planKind = computed(() => {
-    const started = this.started();
-    return started && started.node === this.lesson()?.node
-      ? started.kind
-      : null;
+    const cut = this.cutOf();
+    return cut && cut.node === this.lesson()?.node ? cut.kind : null;
   });
+
+  /** "Ver a aula inteira": the time from now on is a full lesson's (R2-02). */
+  protected widened(): void {
+    this.started.update((one) => one && { ...one, kind: 'lesson' });
+    this.cutOf.set(null);
+  }
 
   protected startPlanned(activity: StudyPlanned): void {
     if (activity.kind === 'cards') this.openView('review');
@@ -377,6 +387,8 @@ export class StudyPage {
       node: activity.node,
       at: Date.now(),
     });
+    if (activity.node)
+      this.cutOf.set({ node: activity.node, kind: activity.kind });
   }
 
   /** Cards are measured per card: the planner multiplies by how many are due. */
@@ -389,7 +401,9 @@ export class StudyPage {
 
   /** BR-6: one measured activity; outside the contract's bounds it is not sent. */
   private sendTiming(kind: StudyPlanKind, minutes: number): void {
-    if (minutes < STUDY_TIMING_MIN || minutes > STUDY_TIMING_MAX) return;
+    // R2-03: 3 s is a card's floor; any other activity takes at least 15 s.
+    const floor = kind === 'cards' ? STUDY_TIMING_MIN : 0.25;
+    if (minutes < floor || minutes > STUDY_TIMING_MAX) return;
     this.planApi
       .timing(this.slug(), { kind, minutes: Math.round(minutes * 100) / 100 })
       .pipe(takeUntilDestroyed(this.destroyRef))

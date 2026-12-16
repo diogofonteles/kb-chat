@@ -39,6 +39,7 @@
         [name]="current.name"
         (opened)="opened.set($event)"
         [only]="planKind()"
+        (widened)="widened()"
         (closedLesson)="lessonClosed()"
         (back)="backToSubjects()"
         (tutor)="tutor.set(true)"

@@ -150,13 +150,12 @@
         @if (current.week.examDate; as exam) {
           @if (current.week.examCovered) {
             <p class="covered" i18n="@@study.plan.covered">
-              A prova de {{ exam | date: 'dd/MM/yyyy' : 'UTC' }} continua
-              coberta.
+              A prova de {{ exam | date: 'dd/MM/yyyy' }} continua coberta.
             </p>
           } @else {
             <p class="uncovered" i18n="@@study.plan.uncovered">
-              A prova de {{ exam | date: 'dd/MM/yyyy' : 'UTC' }} não está
-              coberta: o que falta passa do tempo que você tem até lá.
+              A prova de {{ exam | date: 'dd/MM/yyyy' }} não está coberta: o que
+              falta passa do tempo que você tem até lá.
             </p>
           }
         }

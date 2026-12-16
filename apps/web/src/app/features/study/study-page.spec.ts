@@ -546,6 +546,41 @@ describe('StudyPage (KBC-200)', () => {
       expect(timing).not.toHaveBeenCalled();
     });
 
+    it('R2-02, R2-04: "Ver a aula inteira" measures a full lesson; a closed lesson keeps its cut', async () => {
+      const { page, timing, after } = await measuring();
+      const kind = () =>
+        (page as unknown as { planKind: () => unknown }).planKind();
+      page['startPlanned']?.(planned('quick'));
+      after(2);
+      page['lessonClosed']?.();
+      expect(timing).toHaveBeenCalledWith('bioquimica', {
+        kind: 'quick',
+        minutes: 2,
+      });
+      expect(kind()).toBe('quick');
+      timing.mockClear();
+      page['backToSubjects']?.();
+      expect(kind()).toBeNull();
+      page['startPlanned']?.(planned('quick'));
+      page['widened']?.();
+      expect(kind()).toBeNull();
+      // Started at minute 2, closed at minute 20.
+      after(20);
+      page['lessonClosed']?.();
+      expect(timing).toHaveBeenCalledWith('bioquimica', {
+        kind: 'lesson',
+        minutes: 18,
+      });
+    });
+
+    it('R2-03: a lesson under 15 s is not sent', async () => {
+      const { page, timing, after } = await measuring();
+      page['startPlanned']?.(planned('quick'));
+      after(0.1);
+      page['lessonClosed']?.();
+      expect(timing).not.toHaveBeenCalled();
+    });
+
     it('a planned review closed with no card graded sends nothing', async () => {
       const { page, timing, after } = await measuring();
       page['startPlanned']?.(planned('cards', null));
