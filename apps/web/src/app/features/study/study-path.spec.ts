@@ -90,6 +90,26 @@ describe('StudyPathPanel (KBC-201)', () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it('I5: "Gerar de novo" says who pays before spending the AI again', async () => {
+    await open(PATH);
+    expect(screen.getByText('Usa a sua IA, num modelo gratuito.')).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: 'Gerar de novo (suas mudanças ficam)',
+      }),
+    ).toBeTruthy();
+  });
+
+  it('M3: after removing a subject, focus goes back to the heading', async () => {
+    const editPath = vi.fn(() => of(PATH));
+    const { fixture } = await open(PATH, { editPath });
+    fireEvent.click(screen.getByRole('button', { name: 'Mudar Enzimas' }));
+    await fixture.whenStable();
+    fireEvent.click(screen.getByRole('button', { name: 'Remover' }));
+    await fixture.whenStable();
+    expect(document.activeElement?.id).toBe('path-title');
+  });
+
   it('an answer with no subject says so, and nothing changes', async () => {
     const buildPath = () =>
       of<ResearchEvent>({ type: 'error', code: 'STUDY_PATH_EMPTY' });
@@ -130,11 +150,16 @@ describe('StudyPathPanel (KBC-201)', () => {
       node: 'glicolise',
       depth: 'essential',
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Subir' }));
+    // It needs Enzimas, just above it: it may not go up past it (B3).
+    expect(
+      (screen.getByRole('button', { name: 'Subir' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Descer' }));
     expect(editPath).toHaveBeenLastCalledWith('bioquimica', {
       kind: 'move',
       node: 'glicolise',
-      to: 0,
+      to: 2,
     });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Enzimas' }));
     expect(editPath).toHaveBeenLastCalledWith('bioquimica', {

@@ -74,12 +74,7 @@
 
   @if (path(); as shown) {
     <ol class="items">
-      @for (
-        entry of shown.items;
-        track entry.node;
-        let first = $first;
-        let last = $last
-      ) {
+      @for (entry of shown.items; track entry.node) {
         <li [class.done]="entry.studied || entry.known">
           <div class="item">
             <button
@@ -135,7 +130,7 @@
                   uiButton="outline"
                   size="sm"
                   type="button"
-                  [disabled]="busy() || first"
+                  [disabled]="busy() || !canMove(entry, -1)"
                   (click)="move(entry, -1)"
                   i18n="@@study.pathUp"
                 >
@@ -145,7 +140,7 @@
                   uiButton="outline"
                   size="sm"
                   type="button"
-                  [disabled]="busy() || last"
+                  [disabled]="busy() || !canMove(entry, 1)"
                   (click)="move(entry, 1)"
                   i18n="@@study.pathDown"
                 >
@@ -177,7 +172,7 @@
                   size="sm"
                   type="button"
                   [disabled]="busy()"
-                  (click)="edit({ kind: 'remove', node: entry.node })"
+                  (click)="drop({ kind: 'remove', node: entry.node })"
                   i18n="@@study.pathRemove"
                 >
                   Remover
@@ -226,6 +221,7 @@
       }
     </ol>
     <div class="row rebuild">
+      <p class="payer">{{ payer() }}</p>
       <button
         uiButton="ghost"
         size="sm"

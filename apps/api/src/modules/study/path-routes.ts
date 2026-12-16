@@ -29,6 +29,18 @@ const errorEvent = (err: unknown): ResearchEvent => ({
   code: err instanceof AppError ? err.code : 'INTERNAL',
 });
 
+/** The turn's own error event is the only one the page gets (M5). */
+function oneError(
+  send: (event: ResearchEvent) => void,
+): (event: ResearchEvent) => void {
+  let failed = false;
+  return (event) => {
+    if (event.type === 'error' && failed) return;
+    if (event.type === 'error') failed = true;
+    send(event);
+  };
+}
+
 function registerPathRun(typed: Typed, wiring: Wiring): void {
   const { service, aiConfig, turnOf } = wiring;
   typed.post(
@@ -41,7 +53,7 @@ function registerPathRun(typed: Typed, wiring: Wiring): void {
       if (!goal) throw new AppError('NOT_FOUND', 'No study goal');
       const turn = turnOf(request, reply, topic);
       const plan = await service.paths.plan(key, goal, turn.view);
-      const send = openStream(reply);
+      const send = oneError(openStream(reply));
       try {
         const kept = await service.paths.generate(key, plan, {
           ...turn,

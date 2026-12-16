@@ -2,6 +2,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -72,6 +75,8 @@ export class StudyPathPanel {
   private readonly api = inject(StudyApi);
   private readonly spend = inject(SpendStore);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   readonly topic = input.required<string>();
   readonly path = input<StudyPath | null>(null);
@@ -134,6 +139,25 @@ export class StudyPathPanel {
     this.write(this.api.editPath(this.topic(), edit));
   }
 
+  /** Whether the subject can go up or down a place: never past what it needs (B3). */
+  protected canMove(entry: StudyPathEntry, by: -1 | 1): boolean {
+    const items = this.path()?.items ?? [];
+    const at = items.findIndex((one) => one.node === entry.node);
+    const other = items[at + by];
+    if (!other) return false;
+    return by < 0
+      ? !entry.requires.includes(other.node)
+      : !other.requires.includes(entry.node);
+  }
+
+  /** Remove or merge: the subject's row is gone, so focus goes back to the heading (M3). */
+  protected drop(edit: StudyPathEdit): void {
+    this.write(this.api.editPath(this.topic(), edit), undefined, () => {
+      this.editing.set(null);
+      this.focusTitle();
+    });
+  }
+
   protected move(entry: StudyPathEntry, by: number): void {
     const at = (this.path()?.items ?? []).findIndex(
       (one) => one.node === entry.node,
@@ -168,7 +192,7 @@ export class StudyPathPanel {
 
   protected merge(entry: StudyPathEntry, event: Event): void {
     const into = (event.target as HTMLSelectElement | null)?.value;
-    if (into) this.edit({ kind: 'merge', node: entry.node, into });
+    if (into) this.drop({ kind: 'merge', node: entry.node, into });
   }
 
   protected settle(action: 'accept' | 'ignore'): void {
@@ -178,6 +202,7 @@ export class StudyPathPanel {
   private write(
     call: ReturnType<StudyApi['editPath']>,
     undo: () => void = () => undefined,
+    after: () => void = () => undefined,
   ): void {
     this.busy.set(true);
     this.failure.set('');
@@ -185,6 +210,7 @@ export class StudyPathPanel {
       next: () => {
         this.busy.set(false);
         this.changed.emit();
+        after();
       },
       error: (err: unknown) => {
         this.busy.set(false);
@@ -194,6 +220,16 @@ export class StudyPathPanel {
         );
       },
     });
+  }
+
+  private focusTitle(): void {
+    afterNextRender(
+      () =>
+        this.host.nativeElement
+          .querySelector<HTMLElement>('#path-title')
+          ?.focus(),
+      { injector: this.injector },
+    );
   }
 
   private take(event: ResearchEvent): void {

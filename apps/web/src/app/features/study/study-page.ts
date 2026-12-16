@@ -35,12 +35,11 @@ import { StudyLesson, type LessonOpening } from './study-lesson.js';
 
 /** Why this is the next activity (KBC-200 FR-3). */
 const REASONS: Record<StudyNext['reason'], () => string> = {
-  first: () =>
-    $localize`:@@study.reasonFirst:É o primeiro assunto do mapa do acervo.`,
+  first: () => $localize`:@@study.reasonFirst:É o primeiro assunto a estudar.`,
   continue: () =>
     $localize`:@@study.reasonContinue:É o assunto seguinte ao que você estudou por último.`,
   unlocked: () =>
-    $localize`:@@study.reasonUnlocked:Os pré-requisitos já foram estudados.`,
+    $localize`:@@study.reasonUnlocked:Você já estudou ou já sabe o que ele pede antes.`,
   done: () =>
     $localize`:@@study.reasonDone:Você já passou por todos os assuntos; reveja o último.`,
 };

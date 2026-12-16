@@ -308,6 +308,11 @@ describe('the study path (KBC-201)', () => {
       depth: 'intermediate',
       goals: [],
     });
+    // M4: what the person accepted stays when the path is made again.
+    await generate(fakeRunner(() => PATH_ANSWER).runner);
+    expect((await state()).path?.items.map((item) => item.node)).toContain(
+      'lipidios',
+    );
   });
 
   it('FR-5: ignoring keeps the path as it was and stops suggesting', async () => {

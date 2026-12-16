@@ -59,6 +59,20 @@ export const studyPathEditRequestSchema = z.object({
   edit: studyPathEditSchema,
 });
 
+/**
+ * What the path keeps of the person's choices: their edits, and the collection's subjects they
+ * accepted (BR-6), so that a new generation keeps both (BR-5). Only the API writes `add`.
+ */
+export const studyPathStoredEditSchema = z.union([
+  studyPathEditSchema,
+  z.object({
+    kind: z.literal('add'),
+    node: nodeSchema,
+    name: z.string().min(1).max(300),
+  }),
+]);
+export type StudyPathStoredEdit = z.infer<typeof studyPathStoredEditSchema>;
+
 /** A subject of the path as the person sees it. */
 export const studyPathEntrySchema = studyPathItemSchema.extend({
   known: z.boolean(),

@@ -1,4 +1,4 @@
-import type { StudyPathItem } from '@kb-chat/contracts';
+import type { StudyPathEdit, StudyPathItem } from '@kb-chat/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   PathCycleError,
@@ -123,14 +123,19 @@ describe('study path rules (KBC-201)', () => {
       { kind: 'known', node: 'enzimas', value: true },
     ]);
     const first = pathEntries(path, new Set());
+    // Nothing it needs: it just comes next, it was not "unlocked" (M2).
     expect(nextInPath(first)).toEqual({
       node: 'bioenergetica',
       name: 'Bioenergetica',
-      reason: 'unlocked',
+      reason: 'continue',
     });
     const later = pathEntries(path, new Set(['bioenergetica']));
     expect(later.find((one) => one.node === 'glicolise')?.unlocked).toBe(true);
-    expect(nextInPath(later)?.node).toBe('glicolise');
+    expect(nextInPath(later)).toEqual({
+      node: 'glicolise',
+      name: 'Glicolise',
+      reason: 'unlocked',
+    });
     expect(
       nextInPath(pathEntries(applyEdits(GENERATED, []), new Set())),
     ).toEqual({
@@ -207,5 +212,95 @@ describe('study path rules (KBC-201)', () => {
 
   it('a new subject’s id is its folded name', () => {
     expect(slugOf('Ciclo de Krebs (TCA)')).toBe('ciclo-de-krebs-tca');
+  });
+
+  it('M1: with every subject done, the next activity is to review the last one studied', () => {
+    const done = pathEntries(
+      applyEdits(GENERATED, [{ kind: 'known', node: 'lipidios', value: true }]),
+      new Set(['enzimas', 'bioenergetica', 'glicolise']),
+    );
+    expect(nextInPath(done)).toEqual({
+      node: 'glicolise',
+      name: 'Glicolise',
+      reason: 'done',
+    });
+  });
+
+  it('BR-5: a need the person set wins over a new generation that says the opposite', () => {
+    const mine: StudyPathEdit[] = [
+      { kind: 'requires', node: 'glicolise', requires: ['enzimas'] },
+    ];
+    const regenerated = [item('glicolise'), item('enzimas', ['glicolise'])];
+    const path = applyEdits(regenerated, mine);
+    expect(
+      path.items.find((one) => one.node === 'glicolise')?.requires,
+    ).toEqual(['enzimas']);
+    expect(path.items.find((one) => one.node === 'enzimas')?.requires).toEqual(
+      [],
+    );
+  });
+
+  it('B3: moving up counts places in the order shown, not in the stored list', () => {
+    // Shown as a, b, c (b needs a): "Subir c" puts c between a and b.
+    const stored = [item('b', ['a']), item('a'), item('c')];
+    const moved = applyEdits(stored, [{ kind: 'move', node: 'c', to: 1 }]);
+    expect(inStudyOrder(moved.items).map((one) => one.node)).toEqual([
+      'a',
+      'c',
+      'b',
+    ]);
+    const down = applyEdits(stored, [{ kind: 'move', node: 'a', to: 1 }]);
+    // a cannot pass b's need: it stays first.
+    expect(inStudyOrder(down.items).map((one) => one.node)).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+  });
+
+  it('I2: a merge that would make a subject need itself is refused', () => {
+    const items = [item('a'), item('b', ['a']), item('c', ['b'])];
+    expect(() =>
+      checkEdit(items, { kind: 'merge', node: 'c', into: 'a' }),
+    ).toThrow(PathCycleError);
+    expect(() =>
+      checkEdit(items, { kind: 'merge', node: 'b', into: 'c' }),
+    ).not.toThrow();
+  });
+
+  it('I4: reads a Markdown table, depths with punctuation and other labels for needs', () => {
+    const answer = [
+      '| Assunto | Profundidade | Pré-requisitos | Metas |',
+      '|---|---|---|---|',
+      '| **Enzimas** | Essencial. | — | metas: 1 |',
+      '| Glicólise | Aprofundamento | pré-requisitos: Enzimas | objetivos: 2 |',
+    ].join('\n');
+    expect(parsePath(answer, [], 3)).toEqual([
+      {
+        node: 'enzimas',
+        name: 'Enzimas',
+        depth: 'essential',
+        requires: [],
+        goals: [1],
+      },
+      {
+        node: 'glicolise',
+        name: 'Glicólise',
+        depth: 'deep',
+        requires: ['enzimas'],
+        goals: [2],
+      },
+    ]);
+  });
+
+  it('I1: keeps at most 50 needs and never takes a prototype key for a depth', () => {
+    const names = Array.from({ length: 60 }, (_, at) => `Assunto ${at}`);
+    const answer = [
+      ...names.map((name) => `- ${name} | essencial | metas: 1`),
+      `- Final | constructor | precisa: ${names.join('; ')} | metas: 1`,
+    ].join('\n');
+    const last = parsePath(answer, [], 2).at(-1);
+    expect(last?.requires).toHaveLength(50);
+    expect(last?.depth).toBe('intermediate');
   });
 });

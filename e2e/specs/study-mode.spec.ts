@@ -138,9 +138,7 @@ test('AC-1, AC-2, AC-3, AC-5, AC-7, AC-4: goal, the first subject’s cited less
   // AC-2: the map's subjects, and one next activity with its reason.
   const next = study.getByRole('region', { name: 'Próxima atividade' });
   await expect(next.getByText('Glicólise')).toBeVisible();
-  await expect(
-    next.getByText('É o primeiro assunto do mapa do acervo.'),
-  ).toBeVisible();
+  await expect(next.getByText('É o primeiro assunto a estudar.')).toBeVisible();
   const subjects = study.getByRole('region', { name: 'Assuntos' });
   await expect(subjects.getByRole('button')).toHaveText([
     'Glicólise',

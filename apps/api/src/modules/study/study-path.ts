@@ -4,6 +4,7 @@ import type {
   StudyPathEdit,
   StudyPathEntry,
   StudyPathItem,
+  StudyPathStoredEdit,
 } from '@kb-chat/contracts';
 import { fold } from './study-map.js';
 
@@ -30,16 +31,19 @@ export class PathCycleError extends Error {
 /** The edits in the order they were made; an edit of a subject no longer there is skipped. */
 export function applyEdits(
   generated: readonly StudyPathItem[],
-  edits: readonly StudyPathEdit[],
+  edits: readonly StudyPathStoredEdit[],
 ): EditedPath {
   const path: MutablePath = {
-    items: generated.map((item) => ({ ...item, requires: [...item.requires] })),
+    items: withoutCycles(generated),
     known: new Set(),
     removed: new Set(),
+    chosen: new Map(),
   };
   for (const edit of edits) applyOne(path, edit);
   return {
-    items: withoutCycles(path.items),
+    // The person's needs are kept first: a generation's need that would loop with one of
+    // theirs is the one dropped (BR-5).
+    items: withoutCycles(path.items, path.chosen),
     known: path.known,
     removed: path.removed,
   };
@@ -49,16 +53,32 @@ interface MutablePath {
   items: StudyPathItem[];
   known: Set<string>;
   removed: Set<string>;
+  /** The needs the person set, by subject. */
+  chosen: Map<string, Set<string>>;
 }
 
-type EditOf<K extends StudyPathEdit['kind']> = Extract<
-  StudyPathEdit,
+type EditOf<K extends StudyPathStoredEdit['kind']> = Extract<
+  StudyPathStoredEdit,
   { kind: K }
 >;
 
 const EDITS: {
-  [K in StudyPathEdit['kind']]: (path: MutablePath, edit: EditOf<K>) => void;
+  [K in StudyPathStoredEdit['kind']]: (
+    path: MutablePath,
+    edit: EditOf<K>,
+  ) => void;
 } = {
+  add: (path, edit) => {
+    if (path.items.some((item) => item.node === edit.node)) return;
+    path.removed.delete(edit.node);
+    path.items.push({
+      node: edit.node,
+      name: edit.name,
+      depth: 'intermediate',
+      requires: [],
+      goals: [],
+    });
+  },
   remove: (path, edit) => {
     path.removed.add(edit.node);
     path.items = dropNode(path.items, edit.node);
@@ -67,11 +87,14 @@ const EDITS: {
     if (edit.value) path.known.add(edit.node);
     else path.known.delete(edit.node);
   },
+  // `to` is a place in the order the person sees, not in the stored list (B3).
   move: (path, edit) => {
-    const at = path.items.findIndex((item) => item.node === edit.node);
+    const shown = inStudyOrder(path.items);
+    const at = shown.findIndex((item) => item.node === edit.node);
     if (at < 0) return;
-    const [item] = path.items.splice(at, 1);
-    if (item) path.items.splice(Math.min(edit.to, path.items.length), 0, item);
+    const [item] = shown.splice(at, 1);
+    if (item) shown.splice(Math.min(edit.to, shown.length), 0, item);
+    path.items = shown;
   },
   depth: (path, edit) => {
     path.items = path.items.map((item) =>
@@ -80,29 +103,43 @@ const EDITS: {
   },
   requires: (path, edit) => {
     const present = new Set(path.items.map((item) => item.node));
+    const requires = unique(edit.requires).filter(
+      (one) => one !== edit.node && present.has(one),
+    );
+    path.chosen.set(edit.node, new Set(requires));
     path.items = path.items.map((item) =>
-      item.node === edit.node
-        ? {
-            ...item,
-            requires: unique(edit.requires).filter(
-              (one) => one !== edit.node && present.has(one),
-            ),
-          }
-        : item,
+      item.node === edit.node ? { ...item, requires } : item,
     );
   },
   merge: (path, edit) => {
     path.items = merged(path.items, edit.node, edit.into);
     path.removed.add(edit.node);
+    path.chosen = renamed(path.chosen, edit.node, edit.into);
   },
 };
 
-function applyOne(path: MutablePath, edit: StudyPathEdit): void {
+function applyOne(path: MutablePath, edit: StudyPathStoredEdit): void {
   const run = EDITS[edit.kind] as (
     path: MutablePath,
-    edit: StudyPathEdit,
+    edit: StudyPathStoredEdit,
   ) => void;
   run(path, edit);
+}
+
+/** The person's needs after `node` joined `into`. */
+function renamed(
+  chosen: ReadonlyMap<string, ReadonlySet<string>>,
+  node: string,
+  into: string,
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const [owner, needs] of chosen) {
+    const at = owner === node ? into : owner;
+    const next = new Set([...needs].map((one) => (one === node ? into : one)));
+    next.delete(at);
+    out.set(at, new Set([...(out.get(at) ?? []), ...next]));
+  }
+  return out;
 }
 
 function dropNode(items: StudyPathItem[], node: string): StudyPathItem[] {
@@ -138,21 +175,49 @@ function merged(
     });
 }
 
-/** Needs that would close a cycle are dropped, the later ones first (a generation's safety net). */
-function withoutCycles(items: readonly StudyPathItem[]): StudyPathItem[] {
+/**
+ * Needs that would close a cycle are dropped, the later ones first: the person's own needs
+ * (`chosen`) are placed before the generation's, so theirs stay (BR-5).
+ */
+function withoutCycles(
+  items: readonly StudyPathItem[],
+  chosen: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+): StudyPathItem[] {
   const kept: StudyPathItem[] = items.map((item) => ({
     ...item,
     requires: [],
   }));
-  items.forEach((item, at) => {
-    for (const need of item.requires)
-      if (!reaches(kept, need, item.node))
-        kept[at] = {
-          ...(kept[at] ?? item),
-          requires: [...(kept[at]?.requires ?? []), need],
-        };
-  });
-  return kept;
+  const mine = (node: string, need: string) =>
+    chosen.get(node)?.has(need) === true;
+  for (const first of [true, false])
+    items.forEach((item, at) => {
+      for (const need of item.requires) {
+        if (mine(item.node, need) !== first) continue;
+        if (reaches(kept, need, item.node)) continue;
+        const current = kept[at] ?? item;
+        kept[at] = { ...current, requires: [...current.requires, need] };
+      }
+    });
+  return kept.map((item, at) => ({
+    ...item,
+    requires: orderedLike(item.requires, items[at]?.requires ?? []),
+  }));
+}
+
+/** `kept` in the order of `given`. */
+function orderedLike(
+  kept: readonly string[],
+  given: readonly string[],
+): string[] {
+  const set = new Set(kept);
+  return given.filter((one) => set.has(one));
+}
+
+/** Whether a need of some subject loops back to it. */
+function hasCycle(items: readonly StudyPathItem[]): boolean {
+  return withoutCycles(items).some(
+    (item, at) => item.requires.length !== items[at]?.requires.length,
+  );
 }
 
 /** Whether `from` needs `to`, directly or through others. */
@@ -182,12 +247,27 @@ export function checkEdit(
   current: readonly StudyPathItem[],
   edit: StudyPathEdit,
 ): void {
-  if (edit.kind !== 'requires') return;
   const names = new Map(current.map((item) => [item.node, item.name]));
+  if (edit.kind === 'merge') return checkMerge(current, edit, names);
+  if (edit.kind !== 'requires') return;
   for (const need of edit.requires) {
     if (need === edit.node || reaches(current, need, edit.node))
       throw new PathCycleError(cycleText(names, edit.node, need));
   }
+}
+
+/** A merge whose needs would loop is refused too, not left to drop a need silently (I2). */
+function checkMerge(
+  current: readonly StudyPathItem[],
+  edit: EditOf<'merge'>,
+  names: ReadonlyMap<string, string>,
+): void {
+  if (!hasCycle(merged([...current], edit.node, edit.into))) return;
+  const name = names.get(edit.node) ?? edit.node;
+  const into = names.get(edit.into) ?? edit.into;
+  throw new PathCycleError(
+    `Juntar ${name} com ${into} faria ${into} precisar de si mesmo, por meio dos pré-requisitos de ${name}.`,
+  );
 }
 
 function cycleText(
@@ -244,13 +324,21 @@ export function nextInPath(
   const open = entries.find(
     (entry) => !entry.studied && !entry.known && entry.unlocked,
   );
-  if (!open) return null;
-  const started = entries.some((entry) => entry.studied || entry.known);
-  return {
-    node: open.node,
-    name: open.name,
-    reason: started ? 'unlocked' : 'first',
-  };
+  if (!open) return reviewLast(entries);
+  // "unlocked" only for a subject that needs something, all of it studied or known (M2).
+  const reason = open.requires.length
+    ? 'unlocked'
+    : entries.some((entry) => entry.studied || entry.known)
+      ? 'continue'
+      : 'first';
+  return { node: open.node, name: open.name, reason };
+}
+
+/** Every subject studied or known: review the last one studied, as the map does (M1). */
+function reviewLast(entries: readonly StudyPathEntry[]): StudyNext | null {
+  if (entries.some((entry) => !entry.studied && !entry.known)) return null;
+  const last = entries.findLast((entry) => entry.studied) ?? entries.at(-1);
+  return last ? { node: last.node, name: last.name, reason: 'done' } : null;
 }
 
 const DEPTHS: Record<string, StudyDepth> = {
@@ -260,13 +348,21 @@ const DEPTHS: Record<string, StudyDepth> = {
   opcional: 'optional',
 };
 
+/** A list line ("- x", "1. x", "1) x") or a Markdown table row ("| x | y |"). */
 const PATH_LINE = /^\s*(?:[-*•]|\d+[.)])\s*(.+)$/u;
+const TABLE_ROW = /^\s*\|(.+)\|\s*$/u;
+/** A table's header or rule row, never a subject. */
+const NOT_A_SUBJECT = /^(assunto|topico|tema|[-:\s]*)$/u;
+const NEEDS_LABEL = /^(precisa( de)?|pre-?requisitos?|requer|depende( de)?)\b/u;
+const GOALS_LABEL = /^(metas?|objetivos?)\b/u;
+const MAX_NEEDS = 50;
+const MAX_GOALS = 8;
 
 /**
  * The AI's path, one line per subject (FR-1):
- * `- Glicólise | essencial | precisa: Enzimas; Bioenergética | metas: 1, 3`.
- * Names are matched to the map's ids by their folded form; a new name gets a slug. Unknown
- * needs are dropped; a subject that serves no goal line is optional (BR-3).
+ * `- Glicólise | essencial | precisa: Enzimas; Bioenergética | metas: 1, 3`, or the same in a
+ * Markdown table. Names are matched to the map's ids by their folded form; a new name gets a
+ * slug. Unknown needs are dropped; a subject that serves no goal line is optional (BR-3).
  */
 export function parsePath(
   answer: string,
@@ -276,15 +372,27 @@ export function parsePath(
   const ids = new Map(known.map((one) => [fold(one.name), one.node]));
   const rows = answer
     .split('\n')
-    .map((line) => PATH_LINE.exec(line.replaceAll('**', ''))?.[1])
-    .filter((line): line is string => line !== undefined && line.includes('|'))
-    .map((line) => rowOf(line, cardSize));
+    .map(rowText)
+    .filter((line): line is string => line !== null && line.includes('|'))
+    .map((line) => rowOf(line, cardSize))
+    .filter((row) => row.name && !NOT_A_SUBJECT.test(fold(row.name)));
   const nodes = new Map<string, string>();
   for (const row of rows) {
     const node = ids.get(fold(row.name)) ?? slugOf(row.name);
     if (node && !nodes.has(fold(row.name))) nodes.set(fold(row.name), node);
   }
   return itemsOf(rows, nodes);
+}
+
+function rowText(line: string): string | null {
+  const plain = line.replaceAll('**', '');
+  return (
+    (
+      TABLE_ROW.exec(plain)?.[1] ??
+      PATH_LINE.exec(plain)?.[1] ??
+      null
+    )?.trim() ?? null
+  );
 }
 
 interface PathRow {
@@ -312,7 +420,7 @@ function itemsOf(
       node,
       name: row.name,
       depth,
-      requires: unique(requires),
+      requires: unique(requires).slice(0, MAX_NEEDS),
       goals: [...row.goals],
     });
   }
@@ -321,24 +429,36 @@ function itemsOf(
 
 function rowOf(line: string, cardSize: number): PathRow {
   const [name = '', ...fields] = line.split('|').map((part) => part.trim());
-  const field = (label: string) =>
-    fields
-      .find((one) => fold(one).startsWith(label))
-      ?.replace(/^[^:]*:/u, '') ?? '';
-  const depthWord =
-    fields.map(fold).find((one) => one in DEPTHS) ?? 'intermediaria';
-  const goals = (field('metas').match(/\d+/gu) ?? [])
+  const labelled = (label: RegExp) => {
+    const found = fields.find((one) => label.test(fold(one)));
+    if (found === undefined) return '';
+    return found.includes(':')
+      ? found.replace(/^[^:]*:/u, '')
+      : fold(found).replace(label, '');
+  };
+  const goals = (labelled(GOALS_LABEL).match(/\d+/gu) ?? [])
     .map(Number)
     .filter((n) => n >= 1 && n <= cardSize);
   return {
     name: name.slice(0, 300),
-    depth: DEPTHS[depthWord] ?? 'intermediate',
-    needs: field('precisa')
+    depth: depthOf(fields),
+    needs: labelled(NEEDS_LABEL)
       .split(/[;,]/u)
-      .map((need) => need.trim())
+      .map((need) => need.trim().replace(/[.]+$/u, ''))
       .filter(Boolean),
-    goals: unique(goals).sort((a, b) => a - b),
+    goals: unique(goals)
+      .sort((a, b) => a - b)
+      .slice(0, MAX_GOALS),
   };
+}
+
+/** The first field that is a depth word, with any punctuation around it ("Essencial."). */
+function depthOf(fields: readonly string[]): StudyDepth {
+  for (const field of fields) {
+    const word = fold(field).replace(/[^a-z]/gu, '');
+    if (Object.hasOwn(DEPTHS, word)) return DEPTHS[word] ?? 'intermediate';
+  }
+  return 'intermediate';
 }
 
 /** A new subject's id: the folded name, dashed, as a map node id. */

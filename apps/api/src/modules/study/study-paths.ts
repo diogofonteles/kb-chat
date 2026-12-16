@@ -5,7 +5,6 @@ import type {
   StudyPathChanges,
   StudyPathEdit,
   StudyPathEntry,
-  StudyPathItem,
   StudyPathOrigin,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
@@ -154,18 +153,12 @@ export class StudyPaths {
     const stored = this.requirePath(key);
     const edited = this.edited(key, stored);
     const changes = await this.changes(key.topic, { stored, edited }, view);
-    const added: StudyPathItem[] =
-      action === 'accept'
-        ? (changes?.suggestions ?? []).map((one) => ({
-            ...one,
-            depth: 'intermediate',
-            requires: [],
-            goals: [],
-          }))
-        : [];
+    // Accepted subjects are kept as the person's own choice, so a new generation keeps them.
+    if (action === 'accept')
+      for (const one of changes?.suggestions ?? [])
+        this.host.store.addPathEdit(key, { kind: 'add', ...one });
     this.host.store.savePath(key, {
       ...stored,
-      items: [...stored.items, ...added],
       docs: this.visibleEntries(key.topic, view).map((entry) => entry.id),
     });
   }

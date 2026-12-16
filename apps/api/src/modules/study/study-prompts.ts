@@ -170,6 +170,13 @@ function pathSource(input: {
     return [
       `Ementa enviada ao acervo, “${input.syllabus.title}”. Siga os tópicos dela, na ordem dela:`,
       input.syllabus.text.slice(0, MAX_SYLLABUS_CHARS),
+      // The map's names, so a syllabus topic the map covers keeps its material (I3).
+      ...(input.subjects.length
+        ? [
+            '',
+            `Quando um tópico da ementa for um destes assuntos do mapa do acervo, escreva-o com o nome do mapa: ${input.subjects.slice(0, 60).join('; ')}`,
+          ]
+        : []),
     ];
   if (input.subjects.length)
     return [

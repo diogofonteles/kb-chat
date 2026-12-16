@@ -5,12 +5,12 @@ import {
   answerSourceSchema,
   studyAnswersSchema,
   studyCardSchema,
-  studyPathEditSchema,
+  studyPathStoredEditSchema,
   studyPathOriginSchema,
   studyPathItemSchema,
   type StudyAnswers,
   type StudyGoal,
-  type StudyPathEdit,
+  type StudyPathStoredEdit,
 } from '@kb-chat/contracts';
 import { z } from 'zod';
 import type {
@@ -285,6 +285,9 @@ export class SqliteStudyStore implements StudyStorePort {
   savePath(key: StudyKey, path: StoredPath): void {
     const goal = this.goalId(key);
     if (goal === null) throw new Error('study path without a goal');
+    // Read back through the same schemas: what cannot be read is never written (I1).
+    const items = pathItemsSchema.parse(path.items);
+    const docs = pathDocsSchema.parse(path.docs);
     this.db
       .prepare(
         `INSERT INTO study_paths (goal_id, origin, items, docs, generated_at)
@@ -294,14 +297,14 @@ export class SqliteStudyStore implements StudyStorePort {
       )
       .run(
         goal,
-        path.origin,
-        JSON.stringify(path.items),
-        JSON.stringify(path.docs),
+        studyPathOriginSchema.parse(path.origin),
+        JSON.stringify(items),
+        JSON.stringify(docs),
         path.generatedAt,
       );
   }
 
-  pathEdits(key: StudyKey): StudyPathEdit[] {
+  pathEdits(key: StudyKey): StudyPathStoredEdit[] {
     const rows = this.db
       .prepare(
         `SELECT e.edit FROM study_path_edits e JOIN study_goals g ON g.id = e.goal_id
@@ -309,11 +312,11 @@ export class SqliteStudyStore implements StudyStorePort {
       )
       .all(key.person, key.topic);
     return rows.map((row) =>
-      studyPathEditSchema.parse(JSON.parse(String(row['edit']))),
+      studyPathStoredEditSchema.parse(JSON.parse(String(row['edit']))),
     );
   }
 
-  addPathEdit(key: StudyKey, edit: StudyPathEdit): void {
+  addPathEdit(key: StudyKey, edit: StudyPathStoredEdit): void {
     const goal = this.goalId(key);
     if (goal === null) throw new Error('study path edit without a goal');
     this.db

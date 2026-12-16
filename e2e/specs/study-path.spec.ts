@@ -140,7 +140,7 @@ test('AC-2, AC-3, AC-5, AC-6, AC-7, FR-4: a path from the map, edited, made agai
   await path.getByRole('button', { name: 'Já sei' }).click();
   await expect(next.getByText('Enzimas')).toBeVisible();
   await expect(
-    next.getByText('Os pré-requisitos já foram estudados.'),
+    next.getByText('Você já estudou ou já sabe o que ele pede antes.'),
   ).toBeVisible();
 
   // AC-5: a need that closes a cycle is refused with the explanation.

@@ -337,7 +337,7 @@ describe('StudyPage (KBC-200)', () => {
     expect(screen.getByText('Baseado na ementa enviada')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Assuntos' })).toBeNull();
     expect(
-      screen.getByText('Os pré-requisitos já foram estudados.'),
+      screen.getByText('Você já estudou ou já sabe o que ele pede antes.'),
     ).toBeTruthy();
   });
 });

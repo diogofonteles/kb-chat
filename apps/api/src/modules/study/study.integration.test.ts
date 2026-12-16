@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FIXTURE_VAULT } from '../../../test/fixture-paths.js';
 import type { Feature } from '@kb-chat/contracts';
 import { buildApp } from '../../app.js';
+import { STUDY_AI_ROUTES } from './index.js';
 import { FsVaultAdapter } from '../../adapters/fs-vault-adapter.js';
 import { MemorySpendLedger } from '../../adapters/memory-spend-ledger.js';
 import { StubLlmAdapter } from '../../adapters/stub-llm-adapter.js';
@@ -347,6 +348,8 @@ describe('study path routes (KBC-201)', () => {
     const plain = await member(['hermetismo'], []);
     for (const path of ['/path', '/path/edits', '/path/changes'])
       expect((await as([app, plain], 'POST', [path, {}])).statusCode).toBe(403);
+    // Made by the person's AI: acting as them may not spend their own AI.
+    expect(STUDY_AI_ROUTES).toContain('/api/v1/topics/:topic/study/path');
   });
 
   it('D2: with study mode hidden, a member may not make or edit a path', async () => {

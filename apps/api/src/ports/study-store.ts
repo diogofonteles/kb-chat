@@ -2,7 +2,7 @@ import type {
   AnswerSource,
   StudyAnswers,
   StudyGoal,
-  StudyPathEdit,
+  StudyPathStoredEdit,
   StudyPathItem,
   StudyPathOrigin,
 } from '@kb-chat/contracts';
@@ -66,6 +66,6 @@ export interface StudyStorePort {
   /** Replaces the generated path; the person's edits are kept (BR-5). */
   savePath(key: StudyKey, path: StoredPath): void;
   /** The person's edits, in the order made. */
-  pathEdits(key: StudyKey): StudyPathEdit[];
-  addPathEdit(key: StudyKey, edit: StudyPathEdit): void;
+  pathEdits(key: StudyKey): StudyPathStoredEdit[];
+  addPathEdit(key: StudyKey, edit: StudyPathStoredEdit): void;
 }
