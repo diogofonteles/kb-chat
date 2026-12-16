@@ -1,4 +1,4 @@
-import { HttpClient, httpResource } from '@angular/common/http';
+import { httpResource } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -17,16 +17,14 @@ import {
   type StudyLessonAudio,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
-import { lessonUrl } from '@core/api/study-api.js';
+import { StudyAudioApi, lessonAudioUrl } from '@core/api/study-audio-api.js';
 import { MediaEngine } from '@core/media/media-engine.js';
+import {
+  keepPosition,
+  keptPosition,
+} from '@core/offline/lesson-audio-positions.js';
+import { OfflineReviewSync } from '@core/offline/offline-review-sync.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
-import { map } from 'rxjs';
-
-const audioUrl = (topic: string, node: string): string =>
-  `${lessonUrl(topic, node)}/audio`;
-
-/** Where the person stopped in a lesson's audio, on this device (BR-3, "retomar"). */
-const positionKey = (id: string): string => `kb-chat.lesson-audio.${id}`;
 
 /**
  * "Ouvir esta aula" (KBC-208 FR-3): the cost first; once made, the lesson plays in the app's
@@ -101,7 +99,8 @@ const positionKey = (id: string): string => `kb-chat.lesson-audio.${id}`;
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LessonAudio {
-  private readonly http = inject(HttpClient);
+  private readonly api = inject(StudyAudioApi);
+  private readonly person = inject(OfflineReviewSync).person;
   private readonly engine = inject(MediaEngine);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -110,7 +109,7 @@ export class LessonAudio {
   readonly name = input.required<string>();
 
   protected readonly state = httpResource(
-    () => audioUrl(this.topic(), this.node()),
+    () => lessonAudioUrl(this.topic(), this.node()),
     { parse: (body) => studyLessonAudioSchema.parse(body) },
   );
   protected readonly busy = signal(false);
@@ -146,12 +145,9 @@ export class LessonAudio {
   protected make(): void {
     this.busy.set(true);
     this.failure.set('');
-    this.http
-      .post(audioUrl(this.topic(), this.node()), null)
-      .pipe(
-        map((body) => studyLessonAudioSchema.parse(body)),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    this.api
+      .make(this.topic(), this.node())
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (audio) => {
           this.busy.set(false);
@@ -185,21 +181,12 @@ export class LessonAudio {
   }
 
   private keepPosition(): void {
-    try {
-      localStorage.setItem(
-        positionKey(this.id()),
-        String(Math.round(this.engine.positionNowMs())),
-      );
-    } catch {
-      // Storage refused: the audio starts from the beginning next time.
-    }
+    const person = this.person();
+    if (person) keepPosition(person, this.id(), this.engine.positionNowMs());
   }
 
   private keptPosition(): number {
-    try {
-      return Number(localStorage.getItem(positionKey(this.id())) ?? 0) || 0;
-    } catch {
-      return 0;
-    }
+    const person = this.person();
+    return person ? keptPosition(person, this.id()) : 0;
   }
 }

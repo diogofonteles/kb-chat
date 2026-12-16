@@ -1,4 +1,4 @@
-import type { SpokenAudio, TtsPort } from '../ports/tts.js';
+import type { SpeakOptions, SpokenAudio, TtsPort } from '../ports/tts.js';
 
 /** One request's text: both providers refuse long inputs (OpenAI: 4,096 characters). */
 export const TTS_CHUNK_CHARS = 3_800;
@@ -41,6 +41,20 @@ const concat = (parts: readonly Uint8Array[]): Uint8Array => {
   return out;
 };
 
+/** Each piece in turn, reporting what was charged as it goes. */
+async function piecesOf(
+  text: string,
+  how: SpeakOptions,
+  one: (input: string) => Promise<Uint8Array>,
+): Promise<Uint8Array[]> {
+  const parts: Uint8Array[] = [];
+  for (const input of chunksOf(text)) {
+    parts.push(await one(input));
+    how.spent(input.length);
+  }
+  return parts;
+}
+
 /** A WAV file around 16-bit mono PCM. */
 export function wavOf(pcm: Uint8Array, rate: number): Uint8Array {
   const header = new DataView(new ArrayBuffer(44));
@@ -79,10 +93,10 @@ export class OpenAiTts implements TtsPort {
     return chars * 15e-6;
   }
 
-  async speak(text: string, signal: AbortSignal): Promise<SpokenAudio> {
-    const parts: Uint8Array[] = [];
-    for (const input of chunksOf(text))
-      parts.push(await this.one(input, signal));
+  async speak(text: string, how: SpeakOptions): Promise<SpokenAudio> {
+    const parts = await piecesOf(text, how, (input) =>
+      this.one(input, how.signal),
+    );
     // MP3 frames stand alone: pieces played one after another make one file.
     return { bytes: concat(parts), ext: 'mp3' };
   }
@@ -124,10 +138,10 @@ export class GeminiTts implements TtsPort {
     return this.options.paid ? chars * 2e-5 : 0;
   }
 
-  async speak(text: string, signal: AbortSignal): Promise<SpokenAudio> {
-    const parts: Uint8Array[] = [];
-    for (const input of chunksOf(text))
-      parts.push(await this.one(input, signal));
+  async speak(text: string, how: SpeakOptions): Promise<SpokenAudio> {
+    const parts = await piecesOf(text, how, (input) =>
+      this.one(input, how.signal),
+    );
     return { bytes: wavOf(concat(parts), 24_000), ext: 'wav' };
   }
 
@@ -175,16 +189,45 @@ export class FakeTts implements TtsPort {
   readonly model = 'fake-tts';
   calls = 0;
 
+  /** `failAt`: the piece (from 0) whose request fails, as a provider's 5xx would. */
+  constructor(private readonly options: { readonly failAt?: number } = {}) {}
+
   priceOf(chars: number): number {
     return chars * 1e-5;
   }
 
-  async speak(text: string): Promise<SpokenAudio> {
+  async speak(text: string, how: SpeakOptions): Promise<SpokenAudio> {
     this.calls += 1;
+    let piece = 0;
+    await piecesOf(text, how, async () => {
+      if (piece++ === this.options.failAt)
+        throw new Error('fake speech failed');
+      return new Uint8Array();
+    });
     const seconds = Math.min(30, Math.max(1, Math.ceil(text.length / 200)));
     return {
       bytes: wavOf(new Uint8Array(8_000 * 2 * seconds), 8_000),
       ext: 'wav',
     };
   }
+}
+
+const FAKE_VOICE = new FakeTts();
+
+/**
+ * KBC-208 D3: the voice of the AI a person uses: OpenAI and Gemini with their own key (Gemini
+ * free on the free tier), the fake under the stub; none for subscriptions, OpenRouter and the
+ * app's AI, whose house plan has no voice its budget could hold (ADR 0016).
+ */
+export function voiceFor(person: {
+  readonly active: string;
+  readonly key: string | null;
+  readonly geminiPaid: boolean;
+}): TtsPort | null {
+  const { active, key } = person;
+  if (active === 'stub') return FAKE_VOICE;
+  if (active === 'openai' && key) return new OpenAiTts({ apiKey: key });
+  if (active === 'gemini' && key)
+    return new GeminiTts({ apiKey: key, paid: person.geminiPaid });
+  return null;
 }

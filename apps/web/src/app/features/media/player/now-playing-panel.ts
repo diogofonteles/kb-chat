@@ -18,7 +18,7 @@ import {
 } from '@kb-chat/contracts';
 import { minuteLink } from '@kb-chat/player-core';
 import { libraryHomeUrlOf } from '@core/media/library-api.js';
-import { MediaEngine } from '@core/media/media-engine.js';
+import { MediaEngine, libraryIdOf } from '@core/media/media-engine.js';
 import { PlayerAnnouncer } from '@core/media/player-announcer.js';
 import {
   mediaListUrl,
@@ -412,12 +412,14 @@ export class NowPlayingPanel {
   }
   protected readonly pagePath = computed(() => {
     const playing = this.source();
+    if (playing?.lesson) return playing.lesson.link.join('/');
     return playing ? mediaPagePath(playing.id) : '/';
   });
   private readonly item = httpResource(
     () => {
-      const playing = this.source();
-      return playing ? mediaUrl(playing.id) : undefined;
+      // A lesson's audio is no item of the library (KBC-208): nothing to read there.
+      const id = libraryIdOf(this.source());
+      return id ? mediaUrl(id) : undefined;
     },
     { parse: (body) => mediaItemSchema.parse(body) },
   );

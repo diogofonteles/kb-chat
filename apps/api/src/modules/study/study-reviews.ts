@@ -9,6 +9,7 @@ import type {
   StudyReviewCard,
   StudyReviewSummary,
   StudySync,
+  StudySyncSkip,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type { LevelView } from '../../ports/level-view.js';
@@ -211,7 +212,15 @@ export class StudyReviews {
     key: StudyKey,
     view: LevelView,
     answer: StudyOfflineAnswer,
-  ): Promise<'applied' | 'card_removed'> {
+  ): Promise<'applied' | StudySyncSkip> {
+    // A card still there but out of today's level is not "deleted" (R1-13): its id goes back.
+    if (
+      this.host.store.cards.card(key, answer.card) &&
+      !(await this.visible(key, view, answer.card))
+    ) {
+      this.host.store.receipts.release(key.person, answer.id);
+      return 'card_hidden';
+    }
     try {
       await this.grade(
         key,
@@ -291,6 +300,15 @@ export class StudyReviews {
     return card;
   }
 
+  private async visible(
+    key: StudyKey,
+    view: LevelView,
+    id: number,
+  ): Promise<boolean> {
+    const card = this.host.store.cards.card(key, id);
+    return !!card && (await this.seen(key.topic, view))(card);
+  }
+
   private async cardOf(
     key: StudyKey,
     target: { readonly id: number; readonly view: LevelView },
@@ -332,6 +350,9 @@ function shown(card: StoredCard): StudyReviewCard {
  * When a grade counts: the moment it was given offline, never after now and never before the
  * card's last review (FSRS reads time forward).
  */
+/** How far back an answer from offline may count when its card has no review yet. */
+const OFFLINE_BACK_MS = 7 * 24 * 60 * 60 * 1000;
+
 function givenAt(
   at: string | undefined,
   now: string,
@@ -339,6 +360,7 @@ function givenAt(
 ): string {
   if (!at) return now;
   const time = Math.min(Date.parse(at), Date.parse(now));
-  const floor = last ? Date.parse(last) : Number.NEGATIVE_INFINITY;
+  // A device's clock far behind (a card never reviewed) counts at most a week back.
+  const floor = last ? Date.parse(last) : Date.parse(now) - OFFLINE_BACK_MS;
   return new Date(Math.max(time, floor)).toISOString();
 }

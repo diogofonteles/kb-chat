@@ -1,4 +1,8 @@
-import { createTestAuth, signInAs } from '../../../test/auth-factories.js';
+import {
+  TEST_OWNER_EMAIL,
+  createTestAuth,
+  signInAs,
+} from '../../../test/auth-factories.js';
 import {
   researchEventSchema,
   studyLessonSchema,
@@ -381,6 +385,31 @@ describe('review routes (KBC-203)', () => {
     expect(other.statusCode).toBe(401);
   });
 
+  it("KBC-208 AC-8: today's cap reached, the audio is not made, the voice is not called and nothing is charged", async () => {
+    const tts = new FakeTts();
+    const { app, ledger } = await start({ tts });
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    const principal = ledger.entries[0]?.principal ?? '';
+    await ledger.append({
+      ts: new Date().toISOString(),
+      principal,
+      model: 'earlier',
+      inputTokens: 0,
+      outputTokens: 0,
+      usd: 1_000,
+      interrupted: false,
+    });
+    const before = ledger.entries.length;
+    const made = await inject(app, HOST, [
+      'POST',
+      '/lessons/lei-do-ritmo/audio',
+    ]);
+    expect(made.json()).toMatchObject({ error: { code: 'DAILY_CAP_REACHED' } });
+    expect(tts.calls).toBe(0);
+    expect(ledger.entries).toHaveLength(before);
+  });
+
   it('KBC-208 AC-7: with an AI that has no voice the audio explains it and charges nothing', async () => {
     const { app, ledger } = await start();
     await call(app, 'PUT', ['/goal', GOAL]);
@@ -441,7 +470,7 @@ describe('review routes (KBC-203)', () => {
     const sent = await inject(app, HOST, [
       'POST',
       '/reviews/sync',
-      { answers },
+      { person: TEST_OWNER_EMAIL, answers },
     ]);
     expect(sent.statusCode).toBe(200);
     expect(sent.json()).toEqual({
@@ -459,7 +488,7 @@ describe('review routes (KBC-203)', () => {
     const again = await inject(app, HOST, [
       'POST',
       '/reviews/sync',
-      { answers },
+      { person: TEST_OWNER_EMAIL, answers },
     ]);
     expect(again.json()).toEqual({ applied: 0, already: 4, skipped: [] });
     const still = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
@@ -480,10 +509,27 @@ describe('review routes (KBC-203)', () => {
     const mine = (await inject(app, HOST, ['GET', '/cards'])).json().cards;
     const bia = await member(['hermetismo'], ['search', 'research']);
     await as([app, bia], 'PUT', ['/goal', GOAL]);
+    // AC-9: the owner's answers sent under Bia's session are refused, and kept.
+    const offline = {
+      id: crypto.randomUUID(),
+      card: mine[0].id,
+      grade: 'good',
+      at: new Date().toISOString(),
+    };
+    const crossed = await inject(app, bia, [
+      'POST',
+      '/reviews/sync',
+      { person: TEST_OWNER_EMAIL, answers: [offline] },
+    ]);
+    expect(crossed.statusCode).toBe(409);
+    expect(crossed.json()).toMatchObject({
+      error: { code: 'STUDY_SYNC_OTHER_PERSON' },
+    });
     const theirs = await inject(app, bia, [
       'POST',
       '/reviews/sync',
       {
+        person: 'bia@example.com',
         answers: [
           {
             id: crypto.randomUUID(),
@@ -501,7 +547,10 @@ describe('review routes (KBC-203)', () => {
     const bad = await inject(app, HOST, [
       'POST',
       '/reviews/sync',
-      { answers: [{ id: 'x', card: 1, grade: 'good', at: 'now' }] },
+      {
+        person: TEST_OWNER_EMAIL,
+        answers: [{ id: 'x', card: 1, grade: 'good', at: 'now' }],
+      },
     ]);
     expect(bad.statusCode).toBe(400);
   });

@@ -2,9 +2,12 @@ import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { STUDY_SYNC_MAX } from '@kb-chat/contracts';
+import type { StudyReview } from '@kb-chat/contracts';
+import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
 import { StudyReviewApi } from '@core/api/study-review-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
 import { firstValueFrom } from 'rxjs';
+import { forgetPositions } from './lesson-audio-positions.js';
 import {
   OFFLINE_REVIEW_STORE,
   newAnswer,
@@ -45,17 +48,40 @@ export class OfflineReviewSync {
     });
   }
 
-  async keepQueue(
-    topic: string,
-    review: Parameters<typeof this.store.saveQueue>[2],
-  ) {
+  async keepQueue(topic: string, review: StudyReview): Promise<void> {
     const person = this.person();
     if (person) await this.store.saveQueue(person, topic, review);
   }
 
-  async keptQueue(topic: string) {
+  /**
+   * Today's queue kept on the device, without the cards already answered (BR-2): those with
+   * an answer waiting here, and those graded since it was kept.
+   */
+  async keptQueue(topic: string): Promise<StudyReview | null> {
     const person = this.person();
-    return person ? this.store.queue(person, topic) : null;
+    if (!person) return null;
+    const queue = await this.store.queue(person, topic);
+    if (!queue) return null;
+    const waiting = new Set(
+      (await this.store.pending(person, topic)).map((one) => one.card),
+    );
+    return { ...queue, cards: queue.cards.filter((c) => !waiting.has(c.id)) };
+  }
+
+  /** A card graded (with or without network) leaves the kept queue: never answered twice. */
+  async answered(topic: string, card: number): Promise<void> {
+    const person = this.person();
+    if (!person) return;
+    try {
+      const queue = await this.store.queue(person, topic);
+      if (!queue) return;
+      await this.store.saveQueue(person, topic, {
+        ...queue,
+        cards: queue.cards.filter((one) => one.id !== card),
+      });
+    } catch {
+      // The device's storage refused: the next queue read with the network replaces it.
+    }
   }
 
   /** A grade given with no network: kept, counted, sent when the network is back. */
@@ -67,6 +93,7 @@ export class OfflineReviewSync {
     const person = this.person();
     if (!person) return false;
     await this.store.add(newAnswer({ person, topic }, card, grade));
+    await this.answered(topic, card);
     await this.count();
     return true;
   }
@@ -79,7 +106,10 @@ export class OfflineReviewSync {
   /** Sign-out (BR-5): nothing of the person stays on the device. */
   async forget(): Promise<void> {
     const person = this.person();
-    if (person) await this.store.clear(person);
+    if (person) {
+      forgetPositions(person);
+      await this.store.clear(person);
+    }
     this.waiting.set(0);
   }
 
@@ -94,42 +124,57 @@ export class OfflineReviewSync {
     if (!person) return;
     const waiting = await this.store.pending(person);
     const topics = [...new Set(waiting.map((one) => one.topic))];
-    let skipped = 0;
-    try {
-      for (const topic of topics)
-        skipped += await this.sendTopic(
-          topic,
-          waiting.filter((one) => one.topic === topic),
-        );
-    } catch {
-      // No network, or the session ended: the answers wait for the next try (AC-9).
+    const notices: string[] = [];
+    for (const topic of topics) {
+      const answers = waiting.filter((one) => one.topic === topic);
+      const step = await this.sendOne(person, topic, answers);
+      if (step.notice) notices.push(step.notice);
+      if (step.stop) break;
     }
-    if (skipped > 0)
-      this.notice.set(
-        skipped === 1
-          ? $localize`:@@review.offline.skippedOne:1 resposta não foi aplicada: o cartão foi apagado.`
-          : $localize`:@@review.offline.skippedMany:${skipped}:count: respostas não foram aplicadas: os cartões foram apagados.`,
-      );
+    if (notices.length) this.notice.set(notices.join(' '));
     await this.count();
   }
 
+  /** One collection's answers: what to say, and whether nothing more goes now. */
+  private async sendOne(
+    person: string,
+    topic: string,
+    answers: PendingAnswer[],
+  ): Promise<{ readonly notice: string; readonly stop: boolean }> {
+    try {
+      const skipped = await this.sendTopic(person, topic, answers);
+      return { notice: skipped ? skippedText(skipped) : '', stop: false };
+    } catch (err) {
+      // No network, the session ended or is someone else's: everything waits (AC-9).
+      if (waitsForAll(err)) return { notice: '', stop: true };
+      // A server failure: this collection waits for the next try, the others go on.
+      if (!refused(err)) return { notice: '', stop: false };
+      // Refused for good (study hidden, access taken away): said, and not sent again (R1-02).
+      await this.store.remove(answers.map((one) => one.id));
+      return { notice: refusedText(answers.length, err), stop: false };
+    }
+  }
+
   private async sendTopic(
+    person: string,
     topic: string,
     answers: PendingAnswer[],
   ): Promise<number> {
     let skipped = 0;
     for (let at = 0; at < answers.length; at += STUDY_SYNC_MAX) {
       const part = answers.slice(at, at + STUDY_SYNC_MAX);
+      // Decision KBC-208 R1-09: the sending interleaves IndexedDB (promises) with HTTP, one
+      // part after another; this is the one place an HTTP answer is awaited as a promise.
       const result = await firstValueFrom(
-        this.api.sync(
-          topic,
-          part.map(({ id, card, grade, at: when }) => ({
+        this.api.sync(topic, {
+          person,
+          answers: part.map(({ id, card, grade, at: when }) => ({
             id,
             card,
             grade,
             at: when,
           })),
-        ),
+        }),
       );
       skipped += result.skipped.length;
       await this.store.remove(part.map((one) => one.id));
@@ -141,3 +186,25 @@ export class OfflineReviewSync {
     this.waiting.set(await this.pendingCount());
   }
 }
+
+/** Failures after which nothing more is sent now: no network, no session, another person. */
+function waitsForAll(err: unknown): boolean {
+  if (!(err instanceof HttpErrorResponse)) return true;
+  return (
+    err.status === 0 ||
+    err.status === 401 ||
+    toUiErrorCode(err) === 'STUDY_SYNC_OTHER_PERSON'
+  );
+}
+
+/** A refusal that will not change by trying again (4xx). */
+const refused = (err: unknown): boolean =>
+  err instanceof HttpErrorResponse && err.status >= 400 && err.status < 500;
+
+const skippedText = (count: number): string =>
+  count === 1
+    ? $localize`:@@review.offline.skippedOne:1 resposta não foi aplicada: o cartão foi apagado ou saiu do seu acesso.`
+    : $localize`:@@review.offline.skippedMany:${count}:count: respostas não foram aplicadas: os cartões foram apagados ou saíram do seu acesso.`;
+
+const refusedText = (count: number, err: unknown): string =>
+  $localize`:@@review.offline.refused:${count}:count: respostas guardadas não puderam ser enviadas: ${errorMessage(toUiErrorCode(err))}:reason:`;

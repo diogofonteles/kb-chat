@@ -113,7 +113,11 @@ export class StudyReview {
       if (this.loaded.hasValue())
         void this.offline.keepQueue(topic, this.loaded.value());
       else if (isOffline(this.loaded.error()))
-        void this.offline.keptQueue(topic).then((one) => this.kept.set(one));
+        this.offline.keptQueue(topic).then(
+          (one) => this.kept.set(one),
+          // The device's storage failed: say so instead of an endless "sem rede".
+          () => this.failure.set(errorMessage('OFFLINE')),
+        );
     });
   }
 
@@ -150,7 +154,11 @@ export class StudyReview {
     }
     this.run(
       this.api.grade(this.topic(), card.id, grade),
-      () => this.next(),
+      () => {
+        // Graded with the network, it leaves the queue kept on the device too (BR-2).
+        void this.offline.answered(this.topic(), card.id);
+        this.next();
+      },
       (err) =>
         isOffline(err) ? (void this.keepOffline(card, grade), true) : false,
     );

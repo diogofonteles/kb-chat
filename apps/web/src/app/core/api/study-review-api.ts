@@ -41,12 +41,16 @@ export class StudyReviewApi {
   }
 
   /** KBC-208: answers given with no network, applied once each in the order given. */
+  /** Answers kept offline by `person` (their e-mail): refused under anyone else's session. */
   sync(
     topic: string,
-    answers: readonly StudyOfflineAnswer[],
+    batch: {
+      readonly person: string;
+      readonly answers: readonly StudyOfflineAnswer[];
+    },
   ): Observable<StudySync> {
     return this.http
-      .post(`${studyUrl(topic)}/reviews/sync`, { answers })
+      .post(`${studyUrl(topic)}/reviews/sync`, batch)
       .pipe(map((body) => studySyncSchema.parse(body)));
   }
 

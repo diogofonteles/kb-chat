@@ -200,6 +200,8 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.studyDeadlinePast:A data da prova ou da entrega já passou. Escolha hoje ou um dia depois.`,
   STUDY_NO_VOICE: () =>
     $localize`:@@error.studyNoVoice:A IA que você usa não tem voz. Para ouvir a aula, escolha OpenAI ou Gemini em ⚙ Configurações. Nada foi cobrado.`,
+  STUDY_SYNC_OTHER_PERSON: () =>
+    $localize`:@@error.studySyncOtherPerson:Estas respostas são de outra pessoa. Elas esperam até essa pessoa entrar de novo neste aparelho.`,
   STUDY_TUTOR_CHANGED: () =>
     $localize`:@@error.studyTutorChanged:A conversa com o tutor mudou em outra aba. Recarregamos para você continuar de onde ela está.`,
   EDIT_STALE: () =>

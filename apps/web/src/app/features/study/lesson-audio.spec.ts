@@ -9,6 +9,7 @@ import { provideRouter } from '@angular/router';
 import type { StudyLessonAudio } from '@kb-chat/contracts';
 import { fireEvent, render, screen } from '@testing-library/angular';
 import { MediaEngine } from '@core/media/media-engine.js';
+import { OfflineReviewSync } from '@core/offline/offline-review-sync.js';
 import { LessonAudio } from './lesson-audio.js';
 
 const URL = '/api/v1/topics/bio/study/lessons/glicolise/audio';
@@ -31,6 +32,10 @@ async function open(state: StudyLessonAudio) {
       provideHttpClientTesting(),
       provideRouter([]),
       { provide: MediaEngine, useValue: engine },
+      {
+        provide: OfflineReviewSync,
+        useValue: { person: signal('ana@example.com') },
+      },
     ],
   });
   const http = TestBed.inject(HttpTestingController);

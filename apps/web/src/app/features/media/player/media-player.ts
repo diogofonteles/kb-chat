@@ -526,9 +526,10 @@ export class MediaPlayer {
 
   /** "Copiar link deste minuto" (FR-5): the page with `?t=` of the second heard now. */
   private copyMinuteLink(): void {
+    // A lesson's audio has no page of its own in the library (KBC-208): no minute link.
     const source = this.engine.source();
     const clipboard = this.document.defaultView?.navigator.clipboard;
-    if (!source || !clipboard) {
+    if (!source || source.lesson || !clipboard) {
       this.announcer.say(LINK_NOT_COPIED());
       return;
     }

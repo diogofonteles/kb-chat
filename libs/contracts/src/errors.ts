@@ -68,6 +68,8 @@ export const API_ERROR_CODES = [
   'STUDY_COURSE_UNREADABLE',
   /** KBC-208 AC-7: the AI provider in use has no voice. */
   'STUDY_NO_VOICE',
+  /** KBC-208 AC-9: answers kept for one person, sent under another's session. */
+  'STUDY_SYNC_OTHER_PERSON',
   /** A new exam or delivery dated before today (KBC-207 AC-6). */
   'STUDY_DEADLINE_PAST',
   /** The tab wrote as one view (the person's or the master's) the session no longer has. */

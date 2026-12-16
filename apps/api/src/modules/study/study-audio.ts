@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StudyLessonAudio } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
 import type { StoredLesson, StudyKey } from '../../ports/study-store.js';
-import type { TtsPort } from '../../ports/tts.js';
+import type { SpokenAudio, TtsPort } from '../../ports/tts.js';
 
 /** The person's voice now (null: the provider has none, AC-7) and the spend it goes into. */
 export interface Speaker {
@@ -36,6 +36,8 @@ export function speechOf(body: string): string {
  * A lesson written again has a new version: the old audio is removed the next time it is read.
  */
 export class StudyAudio {
+  private readonly making = new Map<string, Promise<void>>();
+
   constructor(private readonly dir: string) {}
 
   async status(
@@ -54,7 +56,7 @@ export class StudyAudio {
     };
   }
 
-  /** Makes the audio once (BR-4): a kept one is never paid again. */
+  /** Makes the audio once (BR-4): a kept one is never paid again, nor one being made. */
   async make(
     key: StudyKey,
     lesson: StoredLesson,
@@ -62,19 +64,53 @@ export class StudyAudio {
   ): Promise<StudyLessonAudio> {
     const { tts } = speaker;
     if (!tts) throw new AppError('STUDY_NO_VOICE', 'The provider has no voice');
-    if (await this.kept(key, lesson)) return this.status(key, lesson, tts);
+    const id = join(this.folder(key), fileStem(lesson));
+    // Two taps, tabs or devices at once wait for the same making (PD-10).
+    const running = this.making.get(id);
+    if (running) return running.then(() => this.status(key, lesson, tts));
+    const made = this.makeOnce(key, lesson, { ...speaker, tts });
+    this.making.set(id, made);
+    try {
+      await made;
+    } finally {
+      this.making.delete(id);
+    }
+    return this.status(key, lesson, tts);
+  }
+
+  private async makeOnce(
+    key: StudyKey,
+    lesson: StoredLesson,
+    speaker: Speaker & { readonly tts: TtsPort },
+  ): Promise<void> {
+    const { tts } = speaker;
+    if (await this.kept(key, lesson)) return;
     const text = speechOf(lesson.body);
-    const usd = tts.priceOf(text.length);
-    await speaker.guard(usd);
-    const audio = await tts.speak(text, speaker.signal);
-    await speaker.record(usd, tts.model);
+    await speaker.guard(tts.priceOf(text.length));
+    let chars = 0;
+    try {
+      const audio = await tts.speak(text, {
+        signal: speaker.signal,
+        spent: (more) => (chars += more),
+      });
+      await this.write(key, lesson, audio);
+    } finally {
+      // What the provider charged is recorded, even when a later piece failed (PD-09).
+      if (chars > 0) await speaker.record(tts.priceOf(chars), tts.model);
+    }
+  }
+
+  /** Written beside and renamed: a cut write is never served as ready. */
+  private async write(
+    key: StudyKey,
+    lesson: StoredLesson,
+    audio: SpokenAudio,
+  ): Promise<void> {
     const folder = this.folder(key);
     await mkdir(folder, { recursive: true });
-    await writeFile(
-      join(folder, `${fileStem(lesson)}.${audio.ext}`),
-      audio.bytes,
-    );
-    return this.status(key, lesson, tts);
+    const path = join(folder, `${fileStem(lesson)}.${audio.ext}`);
+    await writeFile(`${path}.part`, audio.bytes);
+    await rename(`${path}.part`, path);
   }
 
   /** The kept file of the lesson's version, with its type; null when there is none. */
@@ -90,7 +126,9 @@ export class StudyAudio {
       (name) => name.startsWith(node) && !name.startsWith(`${stem}.`),
     ))
       await rm(join(folder, stale), { force: true });
-    const name = names.find((one) => one.startsWith(`${stem}.`));
+    const name = names.find(
+      (one) => one.startsWith(`${stem}.`) && !one.endsWith('.part'),
+    );
     if (!name) return null;
     const path = join(folder, name);
     const type = name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav';

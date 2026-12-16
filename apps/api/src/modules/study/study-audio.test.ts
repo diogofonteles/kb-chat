@@ -2,7 +2,13 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FakeTts, chunksOf } from '../../adapters/tts-adapters.js';
+import {
+  FakeTts,
+  GeminiTts,
+  OpenAiTts,
+  chunksOf,
+  voiceFor,
+} from '../../adapters/tts-adapters.js';
 import { AppError } from '../../app-error.js';
 import type { StoredLesson } from '../../ports/study-store.js';
 import { StudyAudio, speechOf, type Speaker } from './study-audio.js';
@@ -24,13 +30,12 @@ afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-async function setUp(over: Partial<Speaker> = {}) {
+async function setUp(over: Partial<Speaker> = {}, tts = new FakeTts()) {
   dir = await mkdtemp(join(tmpdir(), 'study-audio-'));
-  const tts = new FakeTts();
   const speaker = {
     tts,
     guard: vi.fn(async () => undefined),
-    record: vi.fn(async () => undefined),
+    record: vi.fn<Speaker['record']>(async () => undefined),
     signal: new AbortController().signal,
     ...over,
   };
@@ -68,7 +73,11 @@ describe('a lesson read aloud (KBC-208 FR-3)', () => {
     await audio.make(KEY, lesson(), speaker);
     expect(tts.calls).toBe(1);
     expect(speaker.record).toHaveBeenCalledTimes(1);
-    expect(speaker.record).toHaveBeenCalledWith(before.estimateUsd, 'fake-tts');
+    // Charged by the pieces spoken: never above the estimate shown.
+    const [usd, model] = vi.mocked(speaker.record).mock.calls[0] ?? [];
+    expect(model).toBe('fake-tts');
+    expect(usd).toBeGreaterThan(0);
+    expect(usd).toBeLessThanOrEqual(before.estimateUsd ?? 0);
   });
 
   it('D4: a lesson written again leaves its old audio behind, removed when read', async () => {
@@ -107,5 +116,60 @@ describe('a lesson read aloud (KBC-208 FR-3)', () => {
     expect(tts.calls).toBe(0);
     expect(speaker.record).not.toHaveBeenCalled();
     expect((await audio.status(KEY, lesson(), tts)).ready).toBe(false);
+  });
+
+  it('PD-10: two makings at once call the voice once and charge once', async () => {
+    const { audio, tts, speaker } = await setUp();
+    const [one, two] = await Promise.all([
+      audio.make(KEY, lesson(), speaker),
+      audio.make(KEY, lesson(), speaker),
+    ]);
+    expect(one.ready && two.ready).toBe(true);
+    expect(tts.calls).toBe(1);
+    expect(speaker.record).toHaveBeenCalledTimes(1);
+  });
+
+  it('PD-09: a piece that fails after others were charged records what was charged, and nothing is kept', async () => {
+    const long = {
+      ...lesson(),
+      body: Array.from({ length: 600 }, (_, n) => `Frase número ${n}.`).join(
+        ' ',
+      ),
+    };
+    const first = chunksOf(speechOf(long.body))[0] ?? '';
+    const { audio, speaker } = await setUp({}, new FakeTts({ failAt: 1 }));
+    await expect(audio.make(KEY, long, speaker)).rejects.toThrow(
+      'fake speech failed',
+    );
+    expect(speaker.record).toHaveBeenCalledWith(
+      first.length * 1e-5,
+      'fake-tts',
+    );
+    expect((await audio.status(KEY, long, null)).ready).toBe(false);
+  });
+});
+
+describe('the voice of the AI a person uses (KBC-208 D3)', () => {
+  it('OpenAI and Gemini with their key, the fake under the stub; none otherwise', () => {
+    const no = { key: null, geminiPaid: false };
+    expect(
+      voiceFor({ active: 'openai', key: 'k', geminiPaid: false }),
+    ).toBeInstanceOf(OpenAiTts);
+    const free = voiceFor({ active: 'gemini', key: 'k', geminiPaid: false });
+    expect(free).toBeInstanceOf(GeminiTts);
+    expect(free?.priceOf(1000)).toBe(0);
+    expect(
+      voiceFor({ active: 'gemini', key: 'k', geminiPaid: true })?.priceOf(1000),
+    ).toBeGreaterThan(0);
+    expect(voiceFor({ active: 'stub', ...no })?.voice).toBe('fake');
+    for (const active of [
+      'openai',
+      'gemini',
+      'app',
+      'openrouter',
+      'claude-subscription',
+      'none',
+    ])
+      expect(voiceFor({ active, ...no })).toBeNull();
   });
 });

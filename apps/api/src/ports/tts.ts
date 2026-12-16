@@ -13,5 +13,12 @@ export interface TtsPort {
   readonly model: string;
   /** US$ for this many characters (0 on a free tier). */
   priceOf(chars: number): number;
-  speak(text: string, signal: AbortSignal): Promise<SpokenAudio>;
+  /** Speaks piece by piece; `spent` hears each piece the provider charged for (PD-09). */
+  speak(text: string, how: SpeakOptions): Promise<SpokenAudio>;
+}
+
+export interface SpeakOptions {
+  readonly signal: AbortSignal;
+  /** Characters of a piece the provider answered (and charged), even if a later one fails. */
+  readonly spent: (chars: number) => void;
 }

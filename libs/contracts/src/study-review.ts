@@ -114,11 +114,17 @@ export const studyOfflineAnswerSchema = z.object({
 export type StudyOfflineAnswer = z.infer<typeof studyOfflineAnswerSchema>;
 
 export const studySyncRequestSchema = z.object({
+  /** Whose answers (their e-mail, lower case): a session of anyone else is refused (AC-9). */
+  person: z.string().trim().toLowerCase().min(3).max(320),
   answers: z.array(studyOfflineAnswerSchema).min(1).max(STUDY_SYNC_MAX),
 });
 
-/** Why an answer was not applied: its card was deleted meanwhile (AC-5). */
-export const STUDY_SYNC_SKIPS = ['card_removed'] as const;
+/**
+ * Why an answer was not applied: its card was deleted meanwhile (AC-5), or it is still there
+ * but out of the person's level today (it may be answered again when it comes back).
+ */
+export const STUDY_SYNC_SKIPS = ['card_removed', 'card_hidden'] as const;
+export type StudySyncSkip = (typeof STUDY_SYNC_SKIPS)[number];
 
 /**
  * What the server did with the answers (BR-2): applied in the order given, an id it has
