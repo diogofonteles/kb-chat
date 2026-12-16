@@ -38,8 +38,11 @@
           <h3 class="goal-text">{{ goal.text }}</h3>
           @if (goal.total) {
             <p class="count" i18n="@@study.progress.count">
-              {{ goal.reached }} de {{ goal.total }} assuntos você já faz
-              sozinho
+              {{ goal.reached }} de {{ goal.total }}
+              {goal.total, plural,
+                =1 {assunto você já faz sozinho}
+                other {assuntos você já faz sozinho}
+              }
             </p>
             <ui-progress [value]="goal.reached / goal.total" />
             @if (missing(goal); as left) {
