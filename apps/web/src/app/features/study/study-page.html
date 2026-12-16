@@ -41,6 +41,18 @@
         (closedLesson)="lessonClosed()"
         (back)="backToSubjects()"
       />
+    } @else if (view() === 'review') {
+      <app-study-review
+        [topic]="slug()"
+        (opened)="opened.set($event)"
+        (back)="closeView()"
+      />
+    } @else if (view() === 'cards') {
+      <app-study-cards
+        [topic]="slug()"
+        (opened)="opened.set($event)"
+        (back)="closeView()"
+      />
     } @else if (state()?.hidden && !master()) {
       <ui-banner
         tone="info"
@@ -96,6 +108,20 @@
             [value]="answers().deadline"
             (input)="answer('deadline', $event)"
           />
+          <label for="study-exam" i18n="@@study.examDate"
+            >Data da prova (opcional)</label
+          >
+          <input
+            id="study-exam"
+            class="ui-input"
+            type="date"
+            aria-describedby="study-exam-hint"
+            [value]="answers().examDate"
+            (input)="answer('examDate', $event)"
+          />
+          <p id="study-exam-hint" class="hint" i18n="@@study.examHint">
+            Com a data, a revisão traz cada cartão antes da prova.
+          </p>
           <label for="study-start" i18n="@@study.start"
             >De onde você parte?</label
           >
@@ -215,6 +241,45 @@
             </button>
           </section>
         }
+
+        <section class="review-today" aria-labelledby="review-today-title">
+          <h2 id="review-today-title" tabindex="-1" i18n="@@study.reviewTitle">
+            Revisão de hoje
+          </h2>
+          @if (current.review.due) {
+            <p class="review-count" i18n="@@study.reviewDue">
+              {current.review.due, plural,
+                =1 {1 cartão}
+                other {{{ current.review.due }} cartões}
+
+              }, cerca de {{ current.review.minutes }} min
+            </p>
+          } @else if (current.review.total) {
+            <p class="review-count" i18n="@@study.reviewNone">
+              Nada para revisar agora. Os cartões voltam no dia certo.
+            </p>
+          } @else {
+            <p class="review-count" i18n="@@study.reviewEmpty">
+              Os cartões de revisão nascem quando você conclui uma aula.
+            </p>
+          }
+          <div class="review-actions">
+            @if (current.review.due) {
+              <button
+                uiButton="primary"
+                type="button"
+                (click)="openView('review')"
+              >
+                <ui-icon name="refresh" [size]="18" />
+                <span i18n="@@study.reviewNow">Revisar agora</span>
+              </button>
+            }
+            <button uiButton="ghost" type="button" (click)="openView('cards')">
+              <ui-icon name="layers" [size]="18" />
+              <span i18n="@@study.cards">Cartões</span>
+            </button>
+          </div>
+        </section>
 
         <section class="goal" aria-labelledby="card-title">
           <div class="goal-head">

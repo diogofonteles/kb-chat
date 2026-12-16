@@ -1,0 +1,243 @@
+<section class="cards" aria-labelledby="cards-title">
+  <button
+    uiButton="ghost"
+    size="sm"
+    type="button"
+    (click)="back.emit()"
+    i18n="@@cards.back"
+  >
+    ← Voltar
+  </button>
+  <div class="head">
+    <h2 id="cards-title" tabindex="-1" i18n="@@cards.title">Cartões</h2>
+    <button
+      uiButton="outline"
+      size="sm"
+      type="button"
+      [disabled]="busy()"
+      (click)="startAdding()"
+    >
+      <ui-icon name="plus" [size]="16" />
+      <span i18n="@@cards.new">Novo cartão</span>
+    </button>
+  </div>
+  <p class="visually-hidden" role="status">{{ announcement() }}</p>
+
+  @if (failure()) {
+    <ui-banner tone="err" role="alert" [title]="failure()" />
+  }
+
+  @if (adding(); as draft) {
+    <form
+      class="editor"
+      aria-labelledby="new-card-title"
+      (submit)="$event.preventDefault(); create()"
+    >
+      <h3 id="new-card-title" i18n="@@cards.newTitle">Novo cartão</h3>
+      <label for="new-kind" i18n="@@cards.kind">Tipo</label>
+      <select
+        id="new-kind"
+        class="ui-input"
+        [value]="draft.kind"
+        (change)="typedNew('kind', $event)"
+      >
+        @for (kind of kinds; track kind) {
+          <option [value]="kind">{{ kindLabels[kind] }}</option>
+        }
+      </select>
+      <label for="new-front" i18n="@@cards.front">Pergunta</label>
+      <textarea
+        id="new-front"
+        class="ui-input"
+        rows="3"
+        maxlength="4000"
+        [value]="draft.front"
+        (input)="typedNew('front', $event)"
+      ></textarea>
+      <label for="new-back" i18n="@@cards.backLabel">Resposta</label>
+      <textarea
+        id="new-back"
+        class="ui-input"
+        rows="3"
+        maxlength="4000"
+        [value]="draft.back"
+        (input)="typedNew('back', $event)"
+      ></textarea>
+      <div class="actions">
+        <button
+          uiButton="primary"
+          type="submit"
+          [disabled]="busy() || !filled(draft)"
+          i18n="@@cards.create"
+        >
+          Criar cartão
+        </button>
+        <button
+          uiButton="ghost"
+          type="button"
+          (click)="adding.set(null)"
+          i18n="@@cards.cancel"
+        >
+          Cancelar
+        </button>
+      </div>
+    </form>
+  }
+
+  @if (loaded.error()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@cards.loadFailed"
+      title="Não consegui abrir os cartões."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        size="sm"
+        type="button"
+        (click)="loaded.reload()"
+        i18n="@@cards.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  } @else if (loaded.hasValue()) {
+    @let all = loaded.value().cards;
+    @if (!all.length) {
+      <p class="empty" i18n="@@cards.empty">
+        Ainda não há cartões. Eles nascem quando você conclui uma aula, ou crie
+        um seu.
+      </p>
+    }
+    <ul class="list">
+      @for (card of all; track card.id) {
+        <li
+          class="item"
+          [attr.data-card]="card.id"
+          [class.off]="card.suspended"
+        >
+          @if (editing()?.id === card.id) {
+            @let draft = editing()!.draft;
+            <label [for]="'front-' + card.id" i18n="@@cards.front"
+              >Pergunta</label
+            >
+            <textarea
+              [id]="'front-' + card.id"
+              class="ui-input"
+              rows="3"
+              maxlength="4000"
+              [value]="draft.front"
+              (input)="typedEdit('front', $event)"
+            ></textarea>
+            <label [for]="'back-' + card.id" i18n="@@cards.backLabel"
+              >Resposta</label
+            >
+            <textarea
+              [id]="'back-' + card.id"
+              class="ui-input"
+              rows="3"
+              maxlength="4000"
+              [value]="draft.back"
+              (input)="typedEdit('back', $event)"
+            ></textarea>
+            <div class="actions">
+              <button
+                uiButton="primary"
+                size="sm"
+                type="button"
+                [disabled]="busy() || !filled(draft)"
+                (click)="save()"
+                i18n="@@cards.save"
+              >
+                Salvar
+              </button>
+              <button
+                uiButton="ghost"
+                size="sm"
+                type="button"
+                (click)="editing.set(null)"
+                i18n="@@cards.cancel"
+              >
+                Cancelar
+              </button>
+            </div>
+          } @else {
+            <p class="meta">
+              <span class="kind">{{ kindLabels[card.kind] }}</span>
+              @if (card.subject) {
+                <span>{{ card.subject }}</span>
+              }
+              @if (card.suspended) {
+                <span class="state" i18n="@@cards.suspendedTag">suspenso</span>
+              }
+            </p>
+            <div class="front answer" [innerHTML]="html(card.front)"></div>
+            @if (card.source) {
+              <button type="button" class="source" (click)="openSource(card)">
+                <ui-icon name="book" [size]="16" />
+                <span i18n="@@cards.source">Ver fonte</span>
+                <span class="source-label">{{ sourceLabel(card) }}</span>
+              </button>
+            }
+            <div class="actions">
+              <button
+                uiButton="ghost"
+                size="sm"
+                type="button"
+                [disabled]="busy()"
+                (click)="edit(card)"
+              >
+                <ui-icon name="edit" [size]="16" />
+                <span i18n="@@cards.edit">Editar</span>
+              </button>
+              <button
+                uiButton="ghost"
+                size="sm"
+                type="button"
+                [disabled]="busy()"
+                (click)="suspend(card)"
+              >
+                @if (card.suspended) {
+                  <span i18n="@@cards.resume">Voltar à revisão</span>
+                } @else {
+                  <span i18n="@@cards.suspend">Suspender</span>
+                }
+              </button>
+              <button
+                uiButton="ghost"
+                size="sm"
+                type="button"
+                class="danger"
+                [disabled]="busy()"
+                (click)="remove(card)"
+              >
+                <ui-icon name="trash" [size]="16" />
+                @if (confirming() === card.id) {
+                  <span i18n="@@cards.confirmDelete">Apagar de vez</span>
+                } @else {
+                  <span i18n="@@cards.delete">Apagar</span>
+                }
+              </button>
+              @if (confirming() === card.id) {
+                <button
+                  uiButton="ghost"
+                  size="sm"
+                  type="button"
+                  (click)="confirming.set(null)"
+                  i18n="@@cards.keep"
+                >
+                  Manter
+                </button>
+              }
+            </div>
+          }
+        </li>
+      }
+    </ul>
+  } @else {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@cards.loading">Carregando…</span>
+    </div>
+  }
+</section>

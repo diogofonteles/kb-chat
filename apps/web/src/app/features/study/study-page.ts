@@ -32,7 +32,9 @@ import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import { map, type Observable } from 'rxjs';
 import { StudyPathPanel } from './study-path.js';
 import { StudyInterleavedList } from './study-interleaved.js';
+import { StudyCards } from './study-cards.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
+import { StudyReview } from './study-review.js';
 
 /** Why this is the next activity (KBC-200 FR-3). */
 const REASONS: Record<StudyNext['reason'], () => string> = {
@@ -52,6 +54,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
   deadline: '',
   start: '',
   materials: '',
+  examDate: '',
 };
 
 /**
@@ -70,6 +73,8 @@ const EMPTY_ANSWERS: StudyAnswers = {
     UiButton,
     UiIcon,
     StudyInterleavedList,
+    StudyReview,
+    StudyCards,
   ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',
@@ -141,6 +146,11 @@ export class StudyPage {
     string,
     { node: string; name: string } | null
   >({ source: this.slug, computation: () => null });
+  /** Today's review or the card list, over the page (KBC-203). */
+  protected readonly view = linkedSignal<string, 'review' | 'cards' | null>({
+    source: this.slug,
+    computation: () => null,
+  });
   protected readonly opened = linkedSignal<string, LessonOpening | null>({
     source: this.slug,
     computation: () => null,
@@ -220,6 +230,21 @@ export class StudyPage {
     this.opened.set(null);
     this.lesson.set({ node, name });
     this.focusAfterRender('#lesson-title');
+  }
+
+  /** "Revisar agora" or "Cartões" (KBC-203). */
+  protected openView(view: 'review' | 'cards'): void {
+    this.opened.set(null);
+    this.view.set(view);
+    this.focusAfterRender(view === 'review' ? '#review-title' : '#cards-title');
+  }
+
+  /** Back from the review: the count is read again (BR-5). */
+  protected closeView(): void {
+    this.view.set(null);
+    this.opened.set(null);
+    this.refresh();
+    this.focusAfterRender('#review-today-title', '#study-title');
   }
 
   /** The path changed on the server: read the state again. */

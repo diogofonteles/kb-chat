@@ -26,6 +26,7 @@ const ANSWERS = {
   deadline: '',
   start: '',
   materials: '',
+  examDate: '',
 };
 const CARD = [
   'Vou conseguir explicar a glicólise',
@@ -56,6 +57,8 @@ const NO_LIST: StudyState['interleaved'] = {
   corrections: [],
 };
 
+const NO_REVIEW = { due: 0, minutes: 0, total: 0 };
+
 const withGoal = (over: Partial<StudyState> = {}): StudyState => ({
   goal: {
     answers: ANSWERS,
@@ -70,6 +73,7 @@ const withGoal = (over: Partial<StudyState> = {}): StudyState => ({
   hidden: false,
   path: null,
   interleaved: NO_LIST,
+  review: NO_REVIEW,
   ...over,
 });
 
@@ -82,6 +86,7 @@ const NO_GOAL: StudyState = {
   hidden: false,
   path: null,
   interleaved: NO_LIST,
+  review: NO_REVIEW,
 };
 
 async function open(
@@ -390,5 +395,44 @@ describe('StudyPage (KBC-200)', () => {
     expect(
       screen.getByRole('button', { name: 'Montar outra lista' }),
     ).toBeTruthy();
+  });
+
+  it('KBC-203 FR-2: today’s cards and their time; "Revisar agora" opens the review, back reads the count again', async () => {
+    const { fixture, http } = await open(
+      withGoal({ review: { due: 12, minutes: 5, total: 20 } }),
+    );
+    expect(screen.getByText(/12 cartões, cerca de 5 min/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar agora' }));
+    TestBed.tick();
+    http.expectOne(`${URL}/review`).flush({
+      cards: [],
+      minutes: 0,
+      examDate: null,
+    });
+    await fixture.whenStable();
+    expect(screen.getByRole('heading', { name: 'Revisão' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Parar por hoje/ }));
+    TestBed.tick();
+    http.expectOne(URL).flush(withGoal());
+    await fixture.whenStable();
+    expect(screen.getByText(/conclui uma aula/)).toBeTruthy();
+  });
+
+  it('KBC-203 BR-6: the exam date goes with the goal', async () => {
+    const draft = vi.fn(() => of(CARD));
+    const saveGoal = vi.fn(() => of(withGoal()));
+    const { fixture } = await open(NO_GOAL, { draft, saveGoal });
+    fireEvent.input(purpose(), { target: { value: 'passar na prova' } });
+    fireEvent.input(screen.getByLabelText('Data da prova (opcional)'), {
+      target: { value: '2026-12-25' },
+    });
+    await fixture.whenStable();
+    fireEvent.click(screen.getByRole('button', { name: 'Propor metas' }));
+    await fixture.whenStable();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar metas' }));
+    expect(saveGoal).toHaveBeenCalledWith('bioquimica', {
+      answers: { ...ANSWERS, examDate: '2026-12-25' },
+      card: CARD,
+    });
   });
 });

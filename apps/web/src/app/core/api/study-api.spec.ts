@@ -8,7 +8,13 @@ import type { ResearchEvent } from '@kb-chat/contracts';
 import { StudyApi, lessonUrl, studyPagePath, studyUrl } from './study-api.js';
 
 const BASE = '/api/v1/topics/bio%2Faulas/study';
-const ANSWERS = { purpose: 'prova', deadline: '', start: '', materials: '' };
+const ANSWERS = {
+  purpose: 'prova',
+  deadline: '',
+  start: '',
+  materials: '',
+  examDate: '',
+};
 const CARD = ['Vou conseguir a', 'Vou conseguir b', 'Vou conseguir c'];
 
 function setup() {
