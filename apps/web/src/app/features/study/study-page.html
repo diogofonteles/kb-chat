@@ -396,8 +396,9 @@
         [node]="current.node"
         [name]="current.name"
         [sheet]="phone()"
+        [(draft)]="tutorDraft"
         (opened)="opened.set($event)"
-        (closed)="tutor.set(false)"
+        (closed)="closeTutor()"
       />
     }
   }

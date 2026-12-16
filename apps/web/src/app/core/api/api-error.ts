@@ -190,6 +190,8 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.voiceListNotWritten:O consentimento foi revogado e o perfil foi apagado, mas a lista de revogações não foi gravada. Veja "Perfis de voz".`,
   MEDIA_SPEND_CAP: () =>
     $localize`:@@error.mediaSpendCap:O limite de gasto da mídia foi atingido; a análise não rodou.`,
+  STUDY_TUTOR_CHANGED: () =>
+    $localize`:@@error.studyTutorChanged:A conversa com o tutor mudou em outra aba. Recarregamos para você continuar de onde ela está.`,
   EDIT_STALE: () =>
     $localize`:@@error.editStale:Outra pessoa mudou esta edição; recarregue para ver.`,
   EDIT_VERSION_REQUIRED: () =>

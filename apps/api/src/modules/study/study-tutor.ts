@@ -94,9 +94,10 @@ export class StudyTutor {
   ): Promise<StudyTutorThread> {
     const lesson = await this.host.lesson(key, target.node, turn.view);
     const state = this.host.store.tutor.state(key, target.node);
+    // BR-6: an answer to an open check is the tutor's exercise, whatever mode was on screen.
     const person = this.message({
       role: 'person',
-      mode: target.ask.mode,
+      mode: state.check ? 'tutor' : target.ask.mode,
       text: target.ask.text,
     });
     const step = await this.step(
@@ -104,11 +105,33 @@ export class StudyTutor {
       { lesson, state, ask: target.ask, person },
       turn,
     );
-    this.host.store.tutor.append(key, target.node, {
-      messages: [person, ...step.messages],
-      state: step.state,
-    });
+    this.save(key, target.node, { step, person, before: state });
+    if (step.mastered) this.host.passed(key, target.node);
     return this.threadOf(key, lesson, turn.view);
+  }
+
+  /** One turn written at once, unless another tab moved the conversation meanwhile. */
+  private save(
+    key: StudyKey,
+    node: string,
+    turn: {
+      readonly step: Step;
+      readonly person: NewTutorMessage;
+      readonly before: TutorState;
+    },
+  ): void {
+    const { step } = turn;
+    const saved = this.host.store.tutor.append(key, node, {
+      messages: [turn.person, ...step.messages],
+      state: step.state,
+      before: turn.before,
+      ...(step.mastered ? { mastered: step.mastered } : {}),
+    });
+    if (!saved)
+      throw new AppError(
+        'STUDY_TUTOR_CHANGED',
+        'The conversation changed while the tutor answered',
+      );
   }
 
   /** BR-4: "Já sei isso" opens one to three questions, asked one at a time. */
@@ -198,7 +221,7 @@ export class StudyTutor {
     done: SavedResearchTurn,
   ): Step {
     const { state } = turn.at;
-    const sources = citable(done);
+    const sources = sourcesOf(done, turn.at.lesson);
     if (!sources.length) return this.notCovered(state);
     const reply = held(parseTutorReply(done.answer), turn.solution);
     const move = moveOf(state, reply, {
@@ -206,7 +229,7 @@ export class StudyTutor {
       asked: turn.at.ask.solution,
     });
     const { errorKind } = reply;
-    const text = reply.message || HELD_SOLUTION;
+    const text = reply.held ? HELD_SOLUTION : reply.message;
     return {
       messages: [this.say(text, { ...move, errorKind, sources })],
       state: stateAfter(state, { ...move, errorKind }),
@@ -232,20 +255,20 @@ export class StudyTutor {
   ): Promise<Step> {
     const question = at.check.questions[at.check.index];
     const state = this.host.store.tutor.state(key, at.lesson.node);
-    if (!question) return { messages: [], state: { ...state, check: null } };
+    if (!question) return this.checkOver(state);
     const graded = await this.grade(
       key,
       { lesson: at.lesson, question, answer: at.person.text },
       turn,
     );
     return graded.score >= CHECK_PASS
-      ? this.checkPassed(key, {
-          lesson: at.lesson,
-          check: at.check,
-          state,
-          graded,
-        })
+      ? this.checkPassed({ lesson: at.lesson, check: at.check, state, graded })
       : this.checkFailed(state, graded);
+  }
+
+  private checkOver(state: TutorState): Step {
+    const text = 'A verificação já terminou; vamos continuar a aula.';
+    return { messages: [this.say(text)], state: { ...state, check: null } };
   }
 
   private async grade(
@@ -273,29 +296,25 @@ export class StudyTutor {
     return { ...read, sources: citable(done) };
   }
 
-  private checkPassed(
-    key: StudyKey,
-    at: {
-      readonly lesson: StoredLesson;
-      readonly check: TutorCheck;
-      readonly state: TutorState;
-      readonly graded: Graded;
-    },
-  ): Step {
+  private checkPassed(at: {
+    readonly lesson: StoredLesson;
+    readonly check: TutorCheck;
+    readonly state: TutorState;
+    readonly graded: Graded;
+  }): Step {
     const next = { ...at.check, index: at.check.index + 1 };
     if (next.index < next.questions.length)
       return {
         messages: [this.checkMessage(next, 'Certo.')],
         state: { ...at.state, check: next },
       };
-    this.host.store.tutor.master(key, at.lesson.node, this.host.now());
-    this.host.passed(key, at.lesson.node);
     const text = `Certo. Você provou que já sabe ${at.lesson.name}: o assunto ficou marcado como dominado e o percurso seguiu para o próximo.`;
     return {
       messages: [
         this.say(text, { strategy: 'check', sources: at.graded.sources }),
       ],
       state: { ...at.state, check: null },
+      mastered: this.host.now(),
     };
   }
 
@@ -390,6 +409,8 @@ export class StudyTutor {
 interface Step {
   readonly messages: readonly NewTutorMessage[];
   readonly state: TutorState;
+  /** BR-4: when the check was passed, written with the turn. */
+  readonly mastered?: string;
 }
 
 interface TutorAt {
@@ -435,10 +456,30 @@ function citable(done: SavedResearchTurn): AnswerSource[] {
     .slice(0, MAX_SOURCES);
 }
 
+/**
+ * BR-5: the turn's own sources; with none, the lesson's when the reply cites it by number (the
+ * lesson is in the request, so a grounded reply may not search again). Uncited, nothing.
+ */
+function sourcesOf(
+  done: SavedResearchTurn,
+  lesson: StoredLesson,
+): AnswerSource[] {
+  const found = citable(done);
+  if (found.length || !CITED.test(done.answer)) return found;
+  return lesson.sources.slice(0, MAX_SOURCES);
+}
+
+const CITED = /\[\d+(?:@[^\]]+)?\]/u;
+
 /** BR-1: a solution the model wrote before it was due is held back: the message becomes a hint. */
-function held(reply: TutorReply, solution: boolean): TutorReply {
-  if (solution || reply.strategy !== 'solution') return reply;
-  return { ...reply, strategy: 'hint', message: '' };
+function held(
+  reply: TutorReply,
+  solution: boolean,
+): TutorReply & { readonly held: boolean } {
+  // A reply without the format cannot be told from a solution: held back too.
+  const early = reply.strategy === 'solution' || reply.strategy === null;
+  if (solution || !early) return { ...reply, held: false };
+  return { ...reply, strategy: 'hint', held: true };
 }
 
 /** BR-2: a detour opens only to a prerequisite on the path, and "fim" closes it. */
@@ -502,7 +543,10 @@ function hintsAfter(
 ): number {
   if (strategy === 'solution') return 0;
   const hint = strategy === 'hint' || strategy === 'question';
-  return hint && errorKind !== null ? hints + 1 : hints;
+  if (hint) return errorKind !== null ? hints + 1 : hints;
+  // A right attempt (an answer or a check with no error) starts the count over.
+  const right = strategy === 'answer' || strategy === 'check';
+  return right && errorKind === null ? 0 : hints;
 }
 
 /** BR-3: a change of strategy always says why; the model's sentence, else one from the error. */

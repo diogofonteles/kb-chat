@@ -163,9 +163,16 @@ export function parseTutorReply(answer: string): TutorReply {
     strategy: strategyOf(fields.get('estrategia') ?? ''),
     detour: detourOf(fields.get('desvio') ?? ''),
     reason: fields.get('motivo')?.trim() || null,
-    message: body < 0 ? answer.trim() : message,
+    message: body < 0 ? withoutFields(lines) : message,
   };
 }
+
+/** A reply with some fields but no "Mensagem:": the rest of it, without the field lines. */
+const withoutFields = (lines: readonly string[]): string =>
+  lines
+    .filter((line) => !FIELD.test(fold(bare(line))))
+    .join('\n')
+    .trim();
 
 /** The value after the label, as the model wrote it (accents kept). */
 const valueOf = (line: string): string =>

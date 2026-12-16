@@ -92,6 +92,7 @@
       @for (message of messages(); track message.id) {
         <li
           class="message"
+          tabindex="-1"
           [class.mine]="message.role === 'person'"
           [attr.data-message]="message.id"
         >
@@ -126,24 +127,30 @@
     }
 
     <form class="composer" (submit)="$event.preventDefault(); send()">
-      <fieldset class="choices">
-        <legend class="visually-hidden" i18n="@@study.tutor.modeLegend">
-          Modo da conversa
-        </legend>
-        @for (option of modes; track option) {
-          <label class="choice" [class.selected]="option === mode()">
-            <input
-              type="radio"
-              name="tutor-mode"
-              class="choice-radio"
-              [value]="option"
-              [checked]="option === mode()"
-              (change)="chooseMode(option)"
-            />
-            <span>{{ modeLabels[option] }}</span>
-          </label>
-        }
-      </fieldset>
+      @if (thread()?.check) {
+        <p class="state" i18n="@@study.tutor.answerCheck">
+          Responda à verificação; a pesquisa volta depois dela.
+        </p>
+      } @else {
+        <fieldset class="choices">
+          <legend class="visually-hidden" i18n="@@study.tutor.modeLegend">
+            Modo da conversa
+          </legend>
+          @for (option of modes; track option) {
+            <label class="choice" [class.selected]="option === mode()">
+              <input
+                type="radio"
+                name="tutor-mode"
+                class="choice-radio"
+                [value]="option"
+                [checked]="option === mode()"
+                (change)="chooseMode(option)"
+              />
+              <span>{{ modeLabels[option] }}</span>
+            </label>
+          }
+        </fieldset>
+      }
       <label for="tutor-input" class="label" i18n="@@study.tutor.inputLabel"
         >Sua tentativa ou pergunta</label
       >

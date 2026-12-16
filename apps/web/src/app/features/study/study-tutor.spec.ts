@@ -7,7 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { StudyTutorMessage, StudyTutorThread } from '@kb-chat/contracts';
 import { fireEvent, render, screen } from '@testing-library/angular';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { StudyTutorApi } from '@core/api/study-tutor-api.js';
 import { SpendStore } from '@core/spend/spend-store.js';
 import { SettingsStore } from '@features/settings/settings-store.js';
@@ -196,6 +196,20 @@ describe('StudyTutor (KBC-204)', () => {
     ).toBeNull();
   });
 
+  it('BR-6 (review R1): during a check the mode choice gives way, and the answer goes as a tutor turn', async () => {
+    const ask = vi.fn(() => of(thread()));
+    await open(thread({ check: { total: 3, current: 1 } }), { ask });
+    expect(screen.queryByRole('radio', { name: 'Pesquisa' })).toBeNull();
+    expect(screen.getByText(/Responda à verificação/)).toBeTruthy();
+    type('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(ask).toHaveBeenCalledWith('bioquimica', 'glicolise', {
+      text: '2',
+      mode: 'tutor',
+      solution: false,
+    });
+  });
+
   it('AC-5: a subject proved known says so and offers no new check', async () => {
     await open(thread({ mastered: true }));
     expect(screen.getByText('Dominado')).toBeTruthy();
@@ -232,6 +246,19 @@ describe('StudyTutor (KBC-204)', () => {
       title: 'Apostila',
       pages: { kind: 'page', from: 12, to: 12 },
     });
+  });
+
+  it('review R1: a citation clicked while the tutor answers keeps the panel', async () => {
+    const ask = vi.fn(() => NEVER);
+    const { fixture } = await open(thread({ messages: [message()] }), { ask });
+    const opened = vi.fn();
+    fixture.componentInstance.opened.subscribe(opened);
+    type('O saldo é 4');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    await fixture.whenStable();
+    const link = document.querySelector('.message a');
+    if (link) fireEvent.click(link);
+    expect(opened).not.toHaveBeenCalled();
   });
 
   it('a failed message says so and keeps what was written', async () => {

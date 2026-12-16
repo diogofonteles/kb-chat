@@ -1514,7 +1514,7 @@ describe('tutor (KBC-204)', () => {
       id: SECRET,
       title: 'Gabarito da prova',
     };
-    const { runner } = scriptedRunner([
+    const { runner, questions } = scriptedRunner([
       {
         text: tutorSays({
           strategy: 'explicação',
@@ -1522,6 +1522,7 @@ describe('tutor (KBC-204)', () => {
         }),
         sources: [secret],
       },
+      { text: tutorSays({ strategy: 'pergunta', message: 'E agora?' }) },
     ]);
     const thread = await service.tutor.ask(
       key,
@@ -1529,6 +1530,106 @@ describe('tutor (KBC-204)', () => {
       turnOf(runner),
     );
     expect(thread.messages.map((one) => one.role)).toEqual(['person']);
+    // Nor does it reach the next request's history.
+    await service.tutor.ask(key, ask('e depois?'), turnOf(runner));
+    expect(questions[1]).not.toContain('Pelo gabarito');
+  });
+
+  it('BR-1 (review R1): a right attempt starts the hints over, so the next exercise begins with a hint', async () => {
+    const { service, key } = await lessonOnPath();
+    const hint = (message: string) => ({
+      text: tutorSays({ kind: 'distração', strategy: 'pista', message }),
+    });
+    const { runner, questions } = scriptedRunner([
+      hint('Confira o investimento [1@p.12].'),
+      hint('Some os ATP do pagamento [1@p.12].'),
+      { text: tutorSays({ strategy: 'resposta', message: 'Isso [1@p.12].' }) },
+      hint('Releia a fase de pagamento [1@p.12].'),
+    ]);
+    for (const text of ['4', '6', '2', '8'])
+      await service.tutor.ask(key, ask(text), turnOf(runner));
+    expect(questions[2]).toContain('Agora mostre a solução comentada');
+    expect(questions[3]).not.toContain('Agora mostre a solução comentada');
+    const thread = await service.tutor.thread(key, 'glicolise', studentView);
+    expect(thread.hints).toBe(1);
+    expect(thread.messages.at(-1)?.strategy).toBe('hint');
+  });
+
+  it('BR-1 (review R1): a reply without the format is held back unless the solution is due', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      { text: 'Estratégia: solução\nO saldo é 2 ATP [1@p.12].' },
+      { text: 'O saldo é 2 ATP: 4 menos 2 [1@p.12].' },
+    ]);
+    const first = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(first.messages.at(-1)?.text).toContain(
+      'Ainda não vou dar a solução',
+    );
+    const asked = await service.tutor.ask(
+      key,
+      ask('mostre', true),
+      turnOf(runner),
+    );
+    expect(asked.messages.at(-1)?.text).toBe(
+      'O saldo é 2 ATP: 4 menos 2 [1@p.12].',
+    );
+  });
+
+  it('BR-5 (review R1): a reply that cites the lesson without searching again keeps the lesson’s sources', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([
+      {
+        text: tutorSays({
+          kind: 'distração',
+          strategy: 'pista',
+          message: 'Volte ao exemplo [1@p.12].',
+        }),
+        sources: [],
+      },
+    ]);
+    const thread = await service.tutor.ask(key, ask('4'), turnOf(runner));
+    expect(thread.messages.at(-1)?.text).toBe('Volte ao exemplo [1@p.12].');
+    expect(thread.messages.at(-1)?.sources[0]?.id).toBe(HANDOUT);
+  });
+
+  it('BR-6 (review R1): an answer to an open check is the tutor’s, whatever mode was on', async () => {
+    const { service, key } = await lessonOnPath();
+    const { runner } = scriptedRunner([{ text: CHECK }, { text: WRONG }]);
+    await service.tutor.know(key, 'glicolise', turnOf(runner));
+    const thread = await service.tutor.ask(
+      key,
+      {
+        node: 'glicolise',
+        ask: { text: '7', mode: 'research', solution: false },
+      },
+      turnOf(runner),
+    );
+    const person = thread.messages.filter((one) => one.role === 'person');
+    expect(person.at(-1)).toMatchObject({ text: '7', mode: 'tutor' });
+  });
+
+  it('BR-4 (review R1): an answer graded after another tab moved the check is refused and marks nothing', async () => {
+    const { service, key, store } = await lessonOnPath();
+    const { runner } = scriptedRunner([{ text: CHECK }]);
+    await service.tutor.know(key, 'glicolise', turnOf(runner));
+    const late: ResearchRunnerPort = {
+      ...runner,
+      async *run(input: ResearchInput): AsyncIterable<ResearchEvent> {
+        // Another tab answers while this one is being graded.
+        const state = store.tutor.state(key, 'glicolise');
+        store.tutor.append(key, 'glicolise', {
+          messages: [],
+          state: { ...state, check: null },
+        });
+        yield* scriptedRunner([{ text: RIGHT }]).runner.run(input);
+      },
+    };
+    await expect(
+      service.tutor.ask(key, ask('2'), turnOf(late)),
+    ).rejects.toMatchObject({ code: 'STUDY_TUTOR_CHANGED' });
+    const thread = await service.tutor.thread(key, 'glicolise', studentView);
+    expect(thread.messages.at(-1)?.role).toBe('tutor');
+    expect(store.tutor.mastered(key).has('glicolise')).toBe(false);
   });
 
   it('the conversation of a subject without a lesson is refused', async () => {

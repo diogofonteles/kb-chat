@@ -91,7 +91,7 @@ test('AC-1, AC-2, BR-6, AC-5: a hint, the solution on asking, research in the sa
   // BR-6: research in the same conversation, its mode on screen.
   await tutor.getByRole('radio', { name: 'Pesquisa' }).check();
   await say(tutor, 'Onde acontece a glicólise?');
-  await expect(lastMessage(tutor).locator('.mode')).toHaveText('Pesquisa');
+  await expect(lastMessage(tutor).locator('.mode-name')).toHaveText('Pesquisa');
   await shot(page, 'tutor');
 
   // AC-5: three right answers: mastered, and the path counts it known.
@@ -126,11 +126,16 @@ test('AC-6: one wrong answer in "Já sei isso" marks nothing and the lesson goes
   ).toBeVisible();
   const items = await pathOf(page, topic);
   expect(items.find((item) => item.node === 'glicolise')?.known).toBe(false);
-  // The lesson is still there to go on with.
-  if ((page.viewportSize()?.width ?? 0) < 1024)
-    await tutor.getByRole('button', { name: 'Fechar' }).click();
-  else await tutor.getByRole('button', { name: 'Fechar o tutor' }).click();
+  await shot(page, 'tutor-check-failed');
+  // The lesson is still there to go on with; closing gives the focus back to the button.
+  const phone = (page.viewportSize()?.width ?? 0) < 1024;
+  await tutor
+    .getByRole('button', { name: phone ? 'Fechar' : 'Fechar o tutor' })
+    .click();
   await expect(page.locator('app-study-tutor')).toHaveCount(0);
   await expect(lesson.locator('app-study-activities')).toBeVisible();
-  await shot(page, 'tutor-check-failed');
+  if (!phone)
+    await expect(
+      lesson.getByRole('button', { name: 'Conversar com o tutor' }),
+    ).toBeFocused();
 });

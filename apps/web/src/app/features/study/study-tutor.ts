@@ -11,6 +11,7 @@ import {
   inject,
   input,
   linkedSignal,
+  model,
   output,
   signal,
   viewChild,
@@ -81,7 +82,8 @@ export class StudyTutor {
   );
   protected readonly messages = computed(() => this.thread()?.messages ?? []);
   protected readonly mode = signal<StudyTutorMode>('tutor');
-  protected readonly draft = signal('');
+  /** Kept by the page, so opening a source from here loses nothing written. */
+  readonly draft = model('');
   protected readonly busy = signal(false);
   protected readonly failure = signal('');
   protected readonly announcement = signal('');
@@ -121,7 +123,9 @@ export class StudyTutor {
   protected send(solution = false): void {
     const text = this.draft().trim() || (solution ? this.solutionAsk : '');
     if (!text || this.busy()) return;
-    const mode = solution ? 'tutor' : this.mode();
+    // BR-6: an answer to an open check is the tutor's exercise.
+    const tutor = solution || Boolean(this.thread()?.check);
+    const mode = tutor ? 'tutor' : this.mode();
     this.run(
       this.api.ask(this.topic(), this.node(), { text, mode, solution }),
       true,
@@ -138,6 +142,11 @@ export class StudyTutor {
   protected cite(event: MouseEvent): void {
     const n = citedSource(event.target);
     if (n === null || !(event.target instanceof Element)) return;
+    // While the tutor answers, the panel stays: the answer is on its way here.
+    if (this.busy()) {
+      event.preventDefault();
+      return;
+    }
     const id = Number(
       event.target.closest('[data-message]')?.getAttribute('data-message'),
     );
@@ -174,7 +183,10 @@ export class StudyTutor {
         this.done($localize`:@@study.tutor.replied:O tutor respondeu.`);
       },
       error: (err: unknown) => {
-        this.failure.set(errorMessage(toUiErrorCode(err)));
+        const code = toUiErrorCode(err);
+        this.failure.set(errorMessage(code));
+        // Another tab moved the conversation: show it as it is now.
+        if (code === 'STUDY_TUTOR_CHANGED') this.loaded.reload();
         this.done('');
       },
     });
@@ -187,12 +199,16 @@ export class StudyTutor {
     afterNextRender(() => this.scrollToEnd(), { injector: this.injector });
   }
 
+  /**
+   * The reply in view. On a phone the reply takes the focus (the keyboard would cover it, and a
+   * screen reader reads it); beside the lesson the focus goes back to the field.
+   */
   private scrollToEnd(): void {
-    const list = this.host.nativeElement.querySelector('.messages');
-    list?.lastElementChild?.scrollIntoView({ block: 'nearest' });
-    this.host.nativeElement
-      .querySelector<HTMLTextAreaElement>('#tutor-input')
-      ?.focus();
+    const root = this.host.nativeElement;
+    const last = root.querySelector<HTMLElement>('.messages > li:last-child');
+    last?.scrollIntoView({ block: 'nearest' });
+    if (this.sheet()) last?.focus();
+    else root.querySelector<HTMLTextAreaElement>('#tutor-input')?.focus();
   }
 
   private heading(): HTMLElement | null {

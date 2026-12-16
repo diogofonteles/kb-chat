@@ -158,6 +158,11 @@ export class StudyPage {
     { node: string; name: string } | null,
     boolean
   >({ source: () => this.lesson(), computation: () => false });
+  /** What the person was writing to the tutor, kept while a source takes the panel. */
+  protected readonly tutorDraft = linkedSignal<
+    { node: string; name: string } | null,
+    string
+  >({ source: () => this.lesson(), computation: () => '' });
   protected readonly opened = linkedSignal<string, LessonOpening | null>({
     source: this.slug,
     computation: () => null,
@@ -237,6 +242,12 @@ export class StudyPage {
     this.opened.set(null);
     this.lesson.set({ node, name });
     this.focusAfterRender('#lesson-title');
+  }
+
+  /** The tutor closed: focus goes back to the button that opened it (WCAG 2.4.3). */
+  protected closeTutor(): void {
+    this.tutor.set(false);
+    this.focusAfterRender('#lesson-tutor', '#lesson-title');
   }
 
   /** "Revisar agora" or "Cartões" (KBC-203). */

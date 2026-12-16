@@ -115,4 +115,12 @@ describe('parseTutorReply (KBC-204)', () => {
       parseTutorReply('Estratégia: improviso\nMensagem: x').strategy,
     ).toBeNull();
   });
+
+  it('a reply with fields but no "Mensagem:" shows the rest without the field lines', () => {
+    expect(
+      parseTutorReply(
+        'Tipo de erro: distração\nEstratégia: pista\nConfira o investimento.',
+      ),
+    ).toMatchObject({ strategy: 'hint', message: 'Confira o investimento.' });
+  });
 });

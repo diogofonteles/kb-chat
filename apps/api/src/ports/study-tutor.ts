@@ -51,15 +51,21 @@ export const EMPTY_TUTOR_STATE: TutorState = {
 
 export interface StudyTutorPort {
   messages(key: StudyKey, node: string): TutorMessage[];
-  /** Adds the messages and the new state together; nothing without a goal. */
+  /**
+   * Adds the messages and the new state together, and marks the subject mastered in the same
+   * write when asked (BR-4). With `before`, nothing is written unless the stored state still is
+   * `before` (two tabs answering at once): false then. Nothing without a goal.
+   */
   append(
     key: StudyKey,
     node: string,
     change: {
       readonly messages: readonly NewTutorMessage[];
       readonly state: TutorState;
+      readonly before?: TutorState;
+      readonly mastered?: string;
     },
-  ): void;
+  ): boolean;
   state(key: StudyKey, node: string): TutorState;
   /** BR-4: the subject proved known ("dominado"), for KBC-205. */
   master(key: StudyKey, node: string, at: string): void;

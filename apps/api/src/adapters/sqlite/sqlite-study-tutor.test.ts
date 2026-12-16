@@ -43,6 +43,34 @@ function withGoal() {
 }
 
 describe('SqliteStudyTutor (KBC-204)', () => {
+  it('writes nothing when the state moved since it was read, and marks mastered in the same write', () => {
+    const { tutor } = withGoal();
+    tutor.append(KEY, 'glicolise', { messages: [], state: STATE });
+    const before = tutor.state(KEY, 'glicolise');
+    tutor.append(KEY, 'glicolise', {
+      messages: [],
+      state: { ...STATE, check: null },
+    });
+    const stale = tutor.append(KEY, 'glicolise', {
+      messages: [message()],
+      state: { ...STATE, check: null },
+      before,
+      mastered: AT,
+    });
+    expect(stale).toBe(false);
+    expect(tutor.messages(KEY, 'glicolise')).toHaveLength(0);
+    expect(tutor.mastered(KEY).has('glicolise')).toBe(false);
+    const fresh = tutor.append(KEY, 'glicolise', {
+      messages: [message()],
+      state: EMPTY_TUTOR_STATE,
+      before: tutor.state(KEY, 'glicolise'),
+      mastered: AT,
+    });
+    expect(fresh).toBe(true);
+    expect(tutor.messages(KEY, 'glicolise')).toHaveLength(1);
+    expect(tutor.mastered(KEY).has('glicolise')).toBe(true);
+  });
+
   it('keeps the messages in order with the state, per subject', () => {
     const { tutor } = withGoal();
     tutor.append(KEY, 'glicolise', {

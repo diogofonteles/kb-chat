@@ -91,28 +91,54 @@ export class SqliteStudyTutor implements StudyTutorPort {
     change: {
       readonly messages: readonly NewTutorMessage[];
       readonly state: TutorState;
+      readonly before?: TutorState;
+      readonly mastered?: string;
     },
-  ): void {
+  ): boolean {
     const goal = this.goalId(key);
-    if (goal === null) return;
+    if (goal === null) return false;
     this.db.exec('BEGIN');
     try {
-      const insert = this.db.prepare(
-        'INSERT INTO study_tutor_messages (goal_id, node, message) VALUES (?, ?, ?)',
-      );
-      for (const message of change.messages)
-        insert.run(goal, node, JSON.stringify(message));
-      this.db
-        .prepare(
-          `INSERT INTO study_tutor_state (goal_id, node, state) VALUES (?, ?, ?)
-           ON CONFLICT (goal_id, node) DO UPDATE SET state = excluded.state`,
-        )
-        .run(goal, node, JSON.stringify(change.state));
-      this.db.exec('COMMIT');
+      const fresh =
+        !change.before || same(this.state(key, node), change.before);
+      if (fresh) this.write(goal, node, change);
+      this.db.exec(fresh ? 'COMMIT' : 'ROLLBACK');
+      return fresh;
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  private write(
+    goal: number,
+    node: string,
+    change: {
+      readonly messages: readonly NewTutorMessage[];
+      readonly state: TutorState;
+      readonly mastered?: string;
+    },
+  ): void {
+    const insert = this.db.prepare(
+      'INSERT INTO study_tutor_messages (goal_id, node, message) VALUES (?, ?, ?)',
+    );
+    for (const message of change.messages)
+      insert.run(goal, node, JSON.stringify(message));
+    this.db
+      .prepare(
+        `INSERT INTO study_tutor_state (goal_id, node, state) VALUES (?, ?, ?)
+         ON CONFLICT (goal_id, node) DO UPDATE SET state = excluded.state`,
+      )
+      .run(goal, node, JSON.stringify(change.state));
+    if (change.mastered) this.markMastered(goal, node, change.mastered);
+  }
+
+  private markMastered(goal: number, node: string, at: string): void {
+    this.db
+      .prepare(
+        'INSERT INTO study_mastered (goal_id, node, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+      )
+      .run(goal, node, at);
   }
 
   state(key: StudyKey, node: string): TutorState {
@@ -128,12 +154,7 @@ export class SqliteStudyTutor implements StudyTutorPort {
 
   master(key: StudyKey, node: string, at: string): void {
     const goal = this.goalId(key);
-    if (goal === null) return;
-    this.db
-      .prepare(
-        'INSERT INTO study_mastered (goal_id, node, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
-      )
-      .run(goal, node, at);
+    if (goal !== null) this.markMastered(goal, node, at);
   }
 
   mastered(key: StudyKey): ReadonlySet<string> {
@@ -150,3 +171,7 @@ export class SqliteStudyTutor implements StudyTutorPort {
     return row ? Number(row['id']) : null;
   }
 }
+
+/** Two states are the same when they serialise the same (both read back through the schema). */
+const same = (a: TutorState, b: TutorState): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
