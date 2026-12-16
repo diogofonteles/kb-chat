@@ -35,6 +35,7 @@ import { StudyInterleavedList } from './study-interleaved.js';
 import { StudyCards } from './study-cards.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
 import { StudyReview } from './study-review.js';
+import { StudyProgressPanel } from './study-progress.js';
 import { StudyTutor } from './study-tutor.js';
 
 /** Why this is the next activity (KBC-200 FR-3). */
@@ -77,6 +78,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
     StudyReview,
     StudyCards,
     StudyTutor,
+    StudyProgressPanel,
   ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',

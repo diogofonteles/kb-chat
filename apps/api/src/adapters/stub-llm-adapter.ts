@@ -13,6 +13,7 @@ import {
   MORE_START,
   PATH_START,
 } from '../modules/study/study-prompts.js';
+import { DIAGNOSTIC_START } from '../modules/study/progress-prompts.js';
 import { CHECK_START, TUTOR_START } from '../modules/study/tutor-prompts.js';
 import type {
   AgentChunk,
@@ -244,11 +245,12 @@ function studySubject(question: string): string | null {
     INTERLEAVED_START,
     TUTOR_START,
     CHECK_START,
+    DIAGNOSTIC_START,
   ])
     if (first.startsWith(start)) {
       const rest = first.slice(start.length).trim();
-      // An interleaved list names several subjects: the stub looks up the first.
-      return start === INTERLEAVED_START
+      // An interleaved list or a diagnostic names several subjects: the stub looks up the first.
+      return start === INTERLEAVED_START || start === DIAGNOSTIC_START
         ? (rest.split(';')[0] ?? rest).trim()
         : rest;
     }
@@ -270,6 +272,8 @@ function studyText(question: string, cited: string): string | null {
   if (question.startsWith(TUTOR_START))
     return tutorText(question, subject, cited);
   if (question.startsWith(CHECK_START)) return checkText(cited);
+  if (question.startsWith(DIAGNOSTIC_START))
+    return diagnosticText(question, cited);
   return activityText(question, subject, cited) ?? lessonText(subject, cited);
 }
 
@@ -380,6 +384,25 @@ function checkText(cited: string): string {
   ].join('\n\n');
 }
 
+/** KBC-205: ten questions over the subjects named, in turn; every key is 2 (stub). */
+function diagnosticText(question: string, cited: string): string {
+  const first = question.split('\n', 1)[0] ?? '';
+  const names = first
+    .slice(DIAGNOSTIC_START.length)
+    .split(';')
+    .map((name) => name.trim())
+    .filter(Boolean);
+  return Array.from({ length: 10 }, (_, n) => {
+    const name = names[n % names.length] ?? 'o assunto';
+    return [
+      `## Pergunta ${n + 1}`,
+      `Assunto: ${name}`,
+      `Sobre ${name}: quantos ATP de saldo uma glicose dá? (${n + 1})`,
+      `Gabarito: 2 ATP ${cited}`,
+    ].join('\n');
+  }).join('\n\n');
+}
+
 /** KBC-202: right when the answer has the key's first number. */
 function correctionText(question: string, cited: string): string {
   const key = /Gabarito e critério: (.*)/u.exec(question)?.[1] ?? '';
@@ -451,6 +474,12 @@ function finalText(messages: AgentHistory): string {
   if (found)
     return `Segundo o acervo, “${found[2]}” trata do assunto [${found[1]}].`;
   const read = firstReference(messages);
+  // A correction reads the key it is given, and a diagnostic names the path's subjects: both
+  // are written even when the search found nothing for their first line (KBC-205).
+  if (!read && asked.startsWith(CORRECTION_START))
+    return correctionText(asked, '');
+  if (!read && asked.startsWith(DIAGNOSTIC_START))
+    return diagnosticText(asked, '');
   if (!read) return 'Procurei no acervo e não encontrei documentos sobre isso.';
   const anchor =
     trackAnchor(lastToolOutput(messages), question) ??

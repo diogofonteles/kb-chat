@@ -25,6 +25,7 @@ import { splitFrontmatter, type CatalogEntry } from '../catalog/index.js';
 import type { MapSection, MapSubject, StudyMap } from './study-map.js';
 import { StudyPaths } from './study-paths.js';
 import { StudyPractice, hideKey, type PracticeHost } from './study-practice.js';
+import { StudyMasteryBook } from './study-mastery-book.js';
 import { StudyTutor, type TutorHost } from './study-tutor.js';
 import { StudyReviews } from './study-reviews.js';
 import { parseActivities, splitKey } from './study-activities.js';
@@ -86,6 +87,7 @@ export class StudyService {
   readonly reviews: StudyReviews;
   /** The tutor beside a lesson (KBC-204). */
   readonly tutor: StudyTutor;
+  readonly mastery: StudyMasteryBook;
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.paths = new StudyPaths({
@@ -105,6 +107,28 @@ export class StudyService {
     });
     this.practice = new StudyPractice(this.practiceHost());
     this.tutor = new StudyTutor(this.tutorHost());
+    this.mastery = new StudyMasteryBook({
+      store: deps.store,
+      now: deps.now,
+      path: (key, view) => this.visiblePath(key, view),
+      known: (key, node) => this.passed(key, node),
+    });
+  }
+
+  /** KBC-205: the path with only the subjects the person sees today. */
+  private async visiblePath(
+    key: StudyKey,
+    view: LevelView,
+  ): Promise<StudyPath | null> {
+    if (!this.deps.store.goal(key)) return null;
+    const path = await this.paths.view(key, view, this.studied(key));
+    const visible = await this.visibleNodes(key.topic, view);
+    return (
+      path && {
+        ...path,
+        items: path.items.filter((one) => visible?.has(one.node) ?? true),
+      }
+    );
   }
 
   private practiceHost(): PracticeHost {

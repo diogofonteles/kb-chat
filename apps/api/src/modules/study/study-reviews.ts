@@ -154,7 +154,18 @@ export class StudyReviews {
       now: new Date(this.host.now()),
       examDate: this.examDate(key),
     });
-    return shown(this.changed(key, target.id, { schedule }));
+    const graded = this.changed(key, target.id, { schedule });
+    // KBC-205 FR-1, once the grade is kept: a card recalled is an answer given alone; "again"
+    // is a miss.
+    if (card.node)
+      this.host.store.evidence.add(key, {
+        node: card.node,
+        kind: 'card',
+        right: grade !== 'again',
+        support: 'alone',
+        at: this.host.now(),
+      });
+    return shown(graded);
   }
 
   /** BR-3: an open answer read by the tutor (the person's AI), with the grade it suggests. */
