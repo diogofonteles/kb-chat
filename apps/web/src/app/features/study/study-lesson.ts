@@ -36,6 +36,7 @@ import {
 import { SpendStore } from '@core/spend/spend-store.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import { studyPayer } from './study-payer.js';
+import { LessonAudio } from './lesson-audio.js';
 import { StudyActivities } from './study-activities.js';
 import type { LessonOpening } from './study-lesson-opening.js';
 import { PLAN_KIND_LABELS } from './study-plan-text.js';
@@ -75,7 +76,7 @@ interface Segment {
  */
 @Component({
   selector: 'app-study-lesson',
-  imports: [UiBanner, UiButton, UiIcon, StudyActivities],
+  imports: [UiBanner, UiButton, UiIcon, StudyActivities, LessonAudio],
   templateUrl: './study-lesson.html',
   styleUrl: './study-lesson.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

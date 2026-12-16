@@ -21,6 +21,7 @@
       <ui-icon name="chat" [size]="18" />
       <span i18n="@@study.tutor.open">Conversar com o tutor</span>
     </button>
+    <app-lesson-audio [topic]="topic()" [node]="node()" [name]="name()" />
   }
 
   @if (failure()) {

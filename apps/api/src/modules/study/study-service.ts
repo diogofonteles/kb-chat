@@ -361,6 +361,19 @@ export class StudyService {
     };
   }
 
+  /** KBC-208: a kept lesson the person may read today, as stored (its text and version). */
+  async keptLesson(
+    key: StudyKey,
+    node: string,
+    view: LevelView,
+  ): Promise<StoredLesson> {
+    const plan = await this.plan(key, node, view);
+    const stored = this.deps.store.lesson(key, node);
+    if (plan.kind !== 'stored' || !stored)
+      throw new AppError('NOT_FOUND', 'The lesson was not generated yet');
+    return stored;
+  }
+
   /** Runs the lesson's turn and keeps it when it ended with text (BR-6); else null. */
   async generate(
     key: StudyKey,

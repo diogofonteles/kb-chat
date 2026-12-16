@@ -7,6 +7,8 @@ import {
 } from '@kb-chat/contracts';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { TtsPort } from '../../ports/tts.js';
+import { FakeTts } from '../../adapters/tts-adapters.js';
 import { FIXTURE_VAULT } from '../../../test/fixture-paths.js';
 import type { Feature } from '@kb-chat/contracts';
 import { buildApp } from '../../app.js';
@@ -27,7 +29,7 @@ afterEach(async () => {
   app = undefined;
 });
 
-async function start() {
+async function start(options: { tts?: TtsPort } = {}) {
   const config = loadConfig({
     KB_VAULT: FIXTURE_VAULT,
     KB_CHAT_SEARCH: 'fixture',
@@ -41,14 +43,16 @@ async function start() {
   });
   const llm = new StubLlmAdapter();
   const auth = createTestAuth();
+  const ledger = new MemorySpendLedger();
   app = await buildApp({
     config,
     vault,
     index,
     llm,
     auth,
-    ledger: new MemorySpendLedger(),
+    ledger,
     logger: createLogger('silent'),
+    ...options,
   });
   Object.assign(HOST, (await signInAs(auth)).headers);
   /** Bia, a member with the collections and features given. */
@@ -61,7 +65,7 @@ async function start() {
     );
     return { host: 'localhost', ...headers };
   };
-  return { app, llm, member };
+  return { app, llm, member, ledger };
 }
 
 const as = (
@@ -341,6 +345,61 @@ describe('review routes (KBC-203)', () => {
       ...(payload && { payload }),
     });
 
+  it('KBC-208 AC-3: the cost first, the audio made once and played with ranges; again, no new call or cost', async () => {
+    const tts = new FakeTts();
+    const { app, ledger } = await start({ tts });
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    const audio = '/lessons/lei-do-ritmo/audio';
+    const before = await inject(app, HOST, ['GET', audio]);
+    expect(before.json()).toMatchObject({
+      ready: false,
+      voice: 'fake',
+      url: null,
+    });
+    expect(before.json().estimateUsd).toBeGreaterThan(0);
+    const made = await inject(app, HOST, ['POST', audio]);
+    expect(made.statusCode).toBe(200);
+    expect(made.json()).toMatchObject({ ready: true });
+    const voice = () =>
+      ledger.entries.filter((entry) => entry.model === 'fake-tts');
+    expect(voice()).toHaveLength(1);
+    expect(voice()[0]?.usd).toBeCloseTo(before.json().estimateUsd);
+    const file = await app.inject({
+      method: 'GET',
+      url: made.json().url,
+      headers: { ...HOST, range: 'bytes=0-43' },
+    });
+    expect(file.statusCode).toBe(206);
+    expect(file.headers['content-type']).toBe('audio/wav');
+    expect(file.rawPayload.subarray(0, 4).toString()).toBe('RIFF');
+    await inject(app, HOST, ['POST', audio]);
+    expect(tts.calls).toBe(1);
+    expect(voice()).toHaveLength(1);
+    // Another person never reaches it.
+    const other = await app.inject({ method: 'GET', url: made.json().url });
+    expect(other.statusCode).toBe(401);
+  });
+
+  it('KBC-208 AC-7: with an AI that has no voice the audio explains it and charges nothing', async () => {
+    const { app, ledger } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    const before = ledger.entries.length;
+    const state = await inject(app, HOST, [
+      'GET',
+      '/lessons/lei-do-ritmo/audio',
+    ]);
+    expect(state.json()).toMatchObject({ voice: null, estimateUsd: null });
+    const made = await inject(app, HOST, [
+      'POST',
+      '/lessons/lei-do-ritmo/audio',
+    ]);
+    expect(made.statusCode).toBe(409);
+    expect(made.json()).toMatchObject({ error: { code: 'STUDY_NO_VOICE' } });
+    expect(ledger.entries).toHaveLength(before);
+  });
+
   it('KBC-208 AC-2, AC-4, AC-5: answers given offline apply in order, a resent id once, a deleted card skipped', async () => {
     const { app } = await start();
     await call(app, 'PUT', ['/goal', GOAL]);
@@ -354,7 +413,7 @@ describe('review routes (KBC-203)', () => {
       reps: number;
     }[];
     expect(cards.length).toBeGreaterThanOrEqual(3);
-    const [first, second, gone] = cards as [
+    const [first, second, gone] = cards as unknown as [
       { id: number },
       { id: number },
       { id: number },

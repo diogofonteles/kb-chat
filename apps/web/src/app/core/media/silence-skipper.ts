@@ -32,7 +32,7 @@ import {
   type Observable,
 } from 'rxjs';
 import { ListeningPreferences } from './listening-preferences.js';
-import { MediaEngine } from './media-engine.js';
+import { MediaEngine, libraryIdOf } from './media-engine.js';
 import { PlayerAnnouncer } from './player-announcer.js';
 import { SilencesApi } from './silences-api.js';
 
@@ -83,7 +83,7 @@ export class SilenceSkipper {
   private readonly announcer = inject(PlayerAnnouncer);
   private readonly api = inject(SilencesApi);
   private readonly rereadMs = inject(SILENCES_REREAD_MS);
-  private readonly mediaId = computed(() => this.engine.source()?.id ?? null);
+  private readonly mediaId = computed(() => libraryIdOf(this.engine.source()));
   private readonly loaded = toSignal(
     toObservable(this.mediaId).pipe(
       distinctUntilChanged(),

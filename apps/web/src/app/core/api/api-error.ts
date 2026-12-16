@@ -198,6 +198,8 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.studyCourseUnreadable:Não consegui ler disciplinas neste arquivo. Ele pode ser uma imagem digitalizada ou não ser uma matriz curricular; você pode digitar a grade.`,
   STUDY_DEADLINE_PAST: () =>
     $localize`:@@error.studyDeadlinePast:A data da prova ou da entrega já passou. Escolha hoje ou um dia depois.`,
+  STUDY_NO_VOICE: () =>
+    $localize`:@@error.studyNoVoice:A IA que você usa não tem voz. Para ouvir a aula, escolha OpenAI ou Gemini em ⚙ Configurações. Nada foi cobrado.`,
   STUDY_TUTOR_CHANGED: () =>
     $localize`:@@error.studyTutorChanged:A conversa com o tutor mudou em outra aba. Recarregamos para você continuar de onde ela está.`,
   EDIT_STALE: () =>

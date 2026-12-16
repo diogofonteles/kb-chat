@@ -156,7 +156,9 @@ export class ProgressSaver {
     });
   }
 
-  private follow(source: PlayableSource | null, playing: boolean): void {
+  private follow(given: PlayableSource | null, playing: boolean): void {
+    // A lesson's audio is not in the library: no position is saved for it there (KBC-208).
+    const source = given?.lesson ? null : given;
     const previous = this.followed;
     if (previous && previous.id !== source?.id) {
       // Another media (or none): the one left keeps its last position.

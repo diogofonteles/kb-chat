@@ -31,7 +31,7 @@ export class OfflineReviewSync {
   /** The signed-in person's key on this device, or null (not signed in, acting as someone). */
   readonly person = computed(() => {
     const me = this.session.me();
-    return me && !me.actingAs ? me.email.toLowerCase() : null;
+    return me?.email && !me.actingAs ? me.email.toLowerCase() : null;
   });
   /** "N respostas esperando a rede". */
   readonly waiting = signal(0);
