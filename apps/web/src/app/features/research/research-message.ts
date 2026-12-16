@@ -12,11 +12,13 @@ import {
   signal,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import type {
-  AnswerSource,
-  DocumentRef,
-  ResearchPlan,
-  SweepCoverage,
+import {
+  formatPages,
+  type AnswerSource,
+  type DocumentRef,
+  type PageSpan,
+  type ResearchPlan,
+  type SweepCoverage,
 } from '@kb-chat/contracts';
 import { AuthorshipBadge } from '@features/authorship/authorship-badge.js';
 import {
@@ -35,6 +37,7 @@ import {
   citedAt,
   citedSource,
   formatCost,
+  pagesOf,
   renderAnswer,
 } from '@features/answer/answer-format.js';
 import { trackChipOf, type TrackOpening } from './track-opening.js';
@@ -69,7 +72,25 @@ function leftText(coverage: SweepCoverage): string {
 /** A text source opened from the answer, and the citation or row that opened it. */
 export type OpenedSource = DocumentRef & {
   readonly trigger: HTMLElement | null;
+  /** The page or slide the citation names in a paged text (KBC-199 FR-3). */
+  readonly pages?: PageSpan;
 };
+
+/** A text source as it opens: from its citation, on the page that citation names. */
+function openedText(
+  source: AnswerSource,
+  { at, trigger }: { at: string; trigger: HTMLElement | null },
+): OpenedSource {
+  const page = pagesOf(source, at);
+  return {
+    id: source.id,
+    title: source.title,
+    trigger,
+    ...(page && {
+      pages: { kind: page.kind, from: page.from, to: page.to },
+    }),
+  };
+}
 
 type CopyState = 'idle' | 'copied' | 'failed';
 const FEEDBACK_MS = 2000;
@@ -404,7 +425,7 @@ export class ResearchMessage {
         trigger: link,
         ...this.answerSources(),
       });
-    else this.opened.emit({ id: source.id, title: source.title, trigger });
+    else this.opened.emit(openedText(source, { at: citedAt(link), trigger }));
   }
 
   /** A chip: a text opens in the document panel, a track on its first cited passage. */
@@ -418,7 +439,13 @@ export class ResearchMessage {
         trigger,
         ...this.answerSources(),
       });
-    else this.opened.emit({ id: source.id, title: source.title, trigger });
+    else this.opened.emit(openedText(source, { at: '', trigger }));
+  }
+
+  /** "p. 12" beside a paged text's title in the list (KBC-199 FR-3); every page cited. */
+  protected pagesLabel(source: AnswerSource): string {
+    const labels = (source.pages ?? []).map(formatPages);
+    return [...new Set(labels)].join(', ');
   }
 
   /** The answer's cited sources and question: "Fonte n de N" and ‹ › on a track (KBC-150). */

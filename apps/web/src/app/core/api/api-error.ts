@@ -170,6 +170,12 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.bookmarkLimit:Você chegou ao limite de 1.000 marcadores nesta mídia. Apague algum para marcar outro.`,
   VIEW_CHANGED: () =>
     $localize`:@@error.viewChanged:Esta aba estava em outra visão. Recarregando…`,
+  STUDY_PATH_CYCLE: () =>
+    $localize`:@@error.studyPathCycle:Essa dependência fecharia um ciclo no percurso.`,
+  STUDY_INTERLEAVING_UNAVAILABLE: () =>
+    $localize`:@@error.studyInterleaving:A lista intercalada aparece depois que você estudar dois assuntos relacionados.`,
+  STUDY_LESSON_FULL: () =>
+    $localize`:@@error.studyLessonFull:Esta aula já tem todas as atividades que cabem nela.`,
   NOT_WHILE_ACTING: () =>
     $localize`:@@error.notWhileActing:Isto só a própria pessoa pode fazer.`,
   TOPIC_EXISTS: () =>
@@ -184,6 +190,20 @@ const MESSAGES: Record<UiErrorCode, () => string> = {
     $localize`:@@error.voiceListNotWritten:O consentimento foi revogado e o perfil foi apagado, mas a lista de revogações não foi gravada. Veja "Perfis de voz".`,
   MEDIA_SPEND_CAP: () =>
     $localize`:@@error.mediaSpendCap:O limite de gasto da mídia foi atingido; a análise não rodou.`,
+  STUDY_DIAGNOSTIC_NO_PATH: () =>
+    $localize`:@@error.studyDiagnosticNoPath:Monte o percurso antes do diagnóstico: as perguntas saem dos assuntos dele.`,
+  STUDY_DIAGNOSTIC_MOVED: () =>
+    $localize`:@@error.studyDiagnosticMoved:O diagnóstico avançou em outra aba. Mostramos a pergunta em que ele está.`,
+  STUDY_COURSE_UNREADABLE: () =>
+    $localize`:@@error.studyCourseUnreadable:Não consegui ler disciplinas neste arquivo. Ele pode ser uma imagem digitalizada ou não ser uma matriz curricular; você pode digitar a grade.`,
+  STUDY_DEADLINE_PAST: () =>
+    $localize`:@@error.studyDeadlinePast:A data da prova ou da entrega já passou. Escolha hoje ou um dia depois.`,
+  STUDY_NO_VOICE: () =>
+    $localize`:@@error.studyNoVoice:A IA que você usa não tem voz. Para ouvir a aula, escolha OpenAI ou Gemini em ⚙ Configurações. Nada foi cobrado.`,
+  STUDY_SYNC_OTHER_PERSON: () =>
+    $localize`:@@error.studySyncOtherPerson:Estas respostas são de outra pessoa. Elas esperam até essa pessoa entrar de novo neste aparelho.`,
+  STUDY_TUTOR_CHANGED: () =>
+    $localize`:@@error.studyTutorChanged:A conversa com o tutor mudou em outra aba. Recarregamos para você continuar de onde ela está.`,
   EDIT_STALE: () =>
     $localize`:@@error.editStale:Outra pessoa mudou esta edição; recarregue para ver.`,
   EDIT_VERSION_REQUIRED: () =>

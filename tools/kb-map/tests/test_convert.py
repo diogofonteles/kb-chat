@@ -506,3 +506,51 @@ def test_what_the_description_spent_is_out_of_what_kb_may_spend(
     image = _pdf(tmp_path, "arvore.png", b"png")
     _run(vault, "convert", TOPIC, str(image), "--json", "--budget", "0.5")
     assert kb.budgets == [pytest.approx(0.2)]
+
+
+# ---- KBC-199: a presentation is cited by slide ---------------------------------------------
+
+THIRTY_SLIDES = "\n\n".join(
+    f"<!-- Slide number: {n} -->\n# Slide {n}\n\nGlicólise, etapa {n} do metabolismo da glicose."
+    for n in range(1, 31)
+)
+
+
+def test_a_presentation_gets_one_marker_per_slide(vault, tmp_path, kb, converters, capsys):
+    """AC-2, FR-1: MarkItDown's "Slide number" comments become `<!-- slide N -->`."""
+    converters["set"] = stub_set(office=StubConverter("markitdown", default=THIRTY_SLIDES))
+    pptx = _pdf(tmp_path, "Bioquímica aula 3.pptx", b"PK pptx")
+
+    assert _run(vault, "convert", TOPIC, str(pptx), "--json") == 0
+
+    result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    _, _, body = _doc(vault, result["document"])
+    assert "<!-- slide 7 -->\n# Slide 7" in body
+    assert "<!-- slide 30 -->" in body
+    assert "Slide number" not in body
+
+
+def test_markitdown_version_names_the_markers_so_reconvert_takes_older_ones():
+    """FR-5: documents converted before the slide markers are not `current`."""
+    from kb_map.convert.converters import MarkItDownConverter
+
+    assert MarkItDownConverter().version().endswith("+slides")
+
+
+def test_reconvert_gives_an_older_presentation_its_slide_markers(vault, converters, capsys):
+    """FR-5: the next reconversion writes the markers and keeps the document's id."""
+    doc_id = write_doc(
+        vault,
+        "raw/articles/bioquimica-aula-3.md",
+        PLAIN,
+        source_path="_convert/ready/Aulas/Bioquímica aula 3.pptx.txt",
+        genre="treatise",
+    )
+    _original(vault, "Aulas/Bioquímica aula 3.pptx", b"PK pptx")
+    older = THIRTY_SLIDES.replace("glicose", "glicose e frutose")
+    converters["set"] = stub_set(office=StubConverter("markitdown", default=older))
+
+    assert _run(vault, "reconvert", TOPIC) == 0
+
+    _, _, body = _doc(vault, doc_id)
+    assert "<!-- slide 7 -->" in body and "Slide number" not in body

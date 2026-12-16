@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { startOfAppDay, startOfAppMonth } from './app-calendar.js';
+import { appDayOf, startOfAppDay, startOfAppMonth } from './app-calendar.js';
 
 describe('the app calendar (KBC-061)', () => {
   it('starts the day at midnight in Recife (03:00 UTC), whatever the process zone', () => {
@@ -45,5 +45,12 @@ describe('the app calendar (KBC-061)', () => {
         'Europe/Lisbon',
       ).toISOString(),
     ).toBe('2026-07-09T23:00:00.000Z');
+  });
+});
+
+describe('appDayOf (KBC-207)', () => {
+  it('is the day in Recife, not in UTC', () => {
+    expect(appDayOf(new Date('2026-12-22T01:00:00.000Z'))).toBe('2026-12-21');
+    expect(appDayOf(new Date('2026-01-05T03:00:00.000Z'))).toBe('2026-01-05');
   });
 });

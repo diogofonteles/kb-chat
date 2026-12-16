@@ -1,0 +1,141 @@
+:host {
+  display: block;
+}
+
+.lesson {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.back,
+.ask-tutor {
+  justify-self: start;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
+.status {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.body {
+  line-height: 1.6;
+}
+
+.generate,
+.close,
+.closed,
+.more {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-lg, 0.75rem);
+}
+
+.generate p,
+.closed p,
+.more p {
+  margin: 0;
+}
+
+.generate button,
+.close button {
+  justify-self: start;
+}
+
+h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.close textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.next {
+  font-weight: 700;
+}
+
+.sources ol {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  width: 100%;
+  min-height: var(--target, 2.75rem);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md, 0.5rem);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.source:hover {
+  background: var(--overlay-2);
+}
+
+.n {
+  font-weight: 700;
+}
+
+.source-title {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.source-pages {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.skeleton {
+  height: 12rem;
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--overlay-2);
+}
+
+.payer {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.title:focus {
+  outline: none;
+}
+
+.more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* KBC-206: the lesson opened from the plan shows only what its kind promised. */
+.plan-cut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}

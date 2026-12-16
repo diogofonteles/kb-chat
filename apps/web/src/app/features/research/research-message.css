@@ -447,6 +447,14 @@ span.source-art {
   white-space: nowrap;
 }
 
+/* The cited page or slide of a paged text (KBC-199 FR-3): under the title, in the accent. */
+.source-pages {
+  color: var(--color-accent-text);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 /* "✦ Mestre Laércio · Texto/apostila": one line of words (v2 sourceCard), its parts inline. */
 .source-meta {
   display: inline-block;

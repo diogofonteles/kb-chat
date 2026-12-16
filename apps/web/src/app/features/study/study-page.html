@@ -1,0 +1,436 @@
+<div class="layout" [class.with-panel]="opened() || (tutor() && !phone())">
+  <section class="study" aria-labelledby="study-title">
+    <nav
+      class="top"
+      aria-label="Navegação do estudo"
+      i18n-aria-label="@@study.topNav"
+    >
+      <a class="back" routerLink="/" i18n="@@study.backHome">← Voltar</a>
+      <a class="course-link" routerLink="/estudar" i18n="@@study.myCourse"
+        >Meu curso: grade e provas</a
+      >
+    </nav>
+    <h1 id="study-title" class="heading" tabindex="-1">
+      <ng-container i18n="@@study.title">Estudar</ng-container>
+      <span class="collection">{{ title() }}</span>
+    </h1>
+
+    @if (failure()) {
+      <ui-banner tone="err" role="alert" [title]="failure()" />
+    }
+
+    @if (offlineReview()) {
+      <app-study-review
+        [topic]="slug()"
+        (opened)="opened.set($event)"
+        (back)="loaded.reload()"
+      />
+    } @else if (loaded.error() && !state()) {
+      <ui-banner
+        tone="err"
+        role="alert"
+        i18n-title="@@study.loadFailed"
+        title="Não consegui abrir o modo de estudo deste acervo."
+      >
+        <button
+          uiBannerAction
+          uiButton="white"
+          size="sm"
+          type="button"
+          (click)="loaded.reload()"
+          i18n="@@study.retry"
+        >
+          Tentar de novo
+        </button>
+      </ui-banner>
+    } @else if (!state()) {
+      <div class="skeleton" aria-busy="true">
+        <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+      </div>
+    } @else if (lesson(); as current) {
+      <app-study-lesson
+        [topic]="slug()"
+        [node]="current.node"
+        [name]="current.name"
+        (opened)="opened.set($event)"
+        [only]="planKind()"
+        (widened)="widened()"
+        (closedLesson)="lessonClosed()"
+        (back)="backToSubjects()"
+        (tutor)="tutor.set(true)"
+      />
+    } @else if (view() === 'review') {
+      <app-study-review
+        [topic]="slug()"
+        (opened)="opened.set($event)"
+        (back)="closeView($event)"
+      />
+    } @else if (view() === 'cards') {
+      <app-study-cards
+        [topic]="slug()"
+        (opened)="opened.set($event)"
+        (back)="closeView()"
+      />
+    } @else if (state()?.hidden && !master()) {
+      <ui-banner
+        tone="info"
+        i18n-title="@@study.hiddenTitle"
+        title="O modo de estudo está desligado neste acervo"
+      >
+        <p i18n="@@study.hiddenText">
+          Um master do acervo o desligou. Para estudar este material, fale com
+          ele.
+        </p>
+      </ui-banner>
+    } @else {
+      @let current = state()!;
+      @if (current.mapMissing) {
+        <ui-banner
+          tone="info"
+          i18n-title="@@study.noMapTitle"
+          title="Este acervo ainda não tem mapa de assuntos"
+        >
+          <p i18n="@@study.noMap">
+            O mapa é montado depois que o material entra no acervo. Quando ele
+            existir, os assuntos aparecem aqui.
+          </p>
+        </ui-banner>
+      }
+
+      @if (!current.goal || editing()) {
+        <section class="goal-form" aria-labelledby="goal-title">
+          <h2 id="goal-title" i18n="@@study.goalTitle">Seu objetivo</h2>
+          <label for="study-purpose" i18n="@@study.purpose"
+            >Para que você quer estudar este acervo?</label
+          >
+          <textarea
+            id="study-purpose"
+            class="ui-input"
+            rows="2"
+            maxlength="500"
+            required
+            placeholder="Ex.: passar na prova de Bioquímica"
+            i18n-placeholder="@@study.purposePlaceholder"
+            [value]="answers().purpose"
+            (input)="answer('purpose', $event)"
+          ></textarea>
+          <label for="study-deadline" i18n="@@study.deadline"
+            >Até quando?</label
+          >
+          <input
+            id="study-deadline"
+            class="ui-input"
+            maxlength="200"
+            placeholder="Ex.: prova em 20 de março"
+            i18n-placeholder="@@study.deadlinePlaceholder"
+            [value]="answers().deadline"
+            (input)="answer('deadline', $event)"
+          />
+          <label for="study-exam" i18n="@@study.examDate"
+            >Data da prova (opcional)</label
+          >
+          <input
+            id="study-exam"
+            class="ui-input"
+            type="date"
+            aria-describedby="study-exam-hint"
+            [value]="answers().examDate"
+            (input)="answer('examDate', $event)"
+          />
+          <p id="study-exam-hint" class="hint" i18n="@@study.examHint">
+            Com a data, a revisão traz cada cartão antes da prova.
+          </p>
+          <label for="study-start" i18n="@@study.start"
+            >De onde você parte?</label
+          >
+          <input
+            id="study-start"
+            class="ui-input"
+            maxlength="500"
+            placeholder="Ex.: já vi as aulas, mas não revisei"
+            i18n-placeholder="@@study.startPlaceholder"
+            [value]="answers().start"
+            (input)="answer('start', $event)"
+          />
+          <label for="study-materials" i18n="@@study.materials"
+            >Que materiais você tem?</label
+          >
+          <input
+            id="study-materials"
+            class="ui-input"
+            maxlength="500"
+            placeholder="Ex.: apostila, slides e provas antigas"
+            i18n-placeholder="@@study.materialsPlaceholder"
+            [value]="answers().materials"
+            (input)="answer('materials', $event)"
+          />
+          <button
+            uiButton="outline"
+            type="button"
+            [disabled]="busy() || !answers().purpose.trim()"
+            (click)="draft()"
+          >
+            <ui-icon name="sparkle" [size]="18" />
+            <span i18n="@@study.draft">Propor metas</span>
+          </button>
+
+          @if (card(); as lines) {
+            <fieldset class="card">
+              <legend i18n="@@study.cardTitle">
+                Quando aprender, vou conseguir…
+              </legend>
+              <p class="hint" i18n="@@study.cardHint">
+                Edite as metas: de {{ cardMin }} a {{ cardMax }} linhas.
+              </p>
+              @for (line of lines; track $index) {
+                <div class="card-line">
+                  <textarea
+                    class="ui-input"
+                    maxlength="300"
+                    rows="2"
+                    [attr.aria-label]="goalLabel($index)"
+                    [value]="line"
+                    (input)="editLine($index, $event)"
+                  ></textarea>
+                  <button
+                    uiButton="ghost"
+                    size="sm"
+                    type="button"
+                    [attr.aria-label]="removeLabel($index)"
+                    [disabled]="lines.length <= cardMin"
+                    (click)="removeLine($index)"
+                  >
+                    <ui-icon name="close" [size]="16" />
+                  </button>
+                </div>
+              }
+              @if (lines.length < cardMax) {
+                <button
+                  uiButton="ghost"
+                  size="sm"
+                  type="button"
+                  (click)="addLine()"
+                >
+                  <ui-icon name="plus" [size]="16" />
+                  <span i18n="@@study.addGoal">Adicionar meta</span>
+                </button>
+              }
+              <button
+                uiButton="primary"
+                type="button"
+                [disabled]="busy() || !cardValid()"
+                (click)="confirm()"
+                i18n="@@study.confirm"
+              >
+                Confirmar metas
+              </button>
+            </fieldset>
+          }
+        </section>
+      } @else {
+        @if (current.resume; as resume) {
+          <ui-banner
+            tone="ok"
+            class="resume"
+            i18n-title="@@study.resumeTitle"
+            title="Você parou em {{ resume.name }}"
+          >
+            <p>
+              <span i18n="@@study.resumeNext">Próximo passo:</span>
+              {{ resume.nextStep }}
+            </p>
+          </ui-banner>
+        }
+
+        @if (current.next; as next) {
+          <section class="next" aria-labelledby="next-title">
+            <h2 id="next-title" tabindex="-1" i18n="@@study.nextTitle">
+              Próxima atividade
+            </h2>
+            <p class="next-name">{{ next.name }}</p>
+            <p class="next-reason">{{ reason(next) }}</p>
+            <button
+              uiButton="primary"
+              type="button"
+              (click)="study(next.node, next.name)"
+            >
+              <ui-icon name="book" [size]="18" />
+              <span i18n="@@study.studyNow">Estudar agora</span>
+            </button>
+          </section>
+        }
+
+        <app-study-plan
+          [topic]="slug()"
+          [revision]="current"
+          [goals]="current.goal?.card ?? []"
+          (begin)="startPlanned($event.activity)"
+        />
+
+        <section class="review-today" aria-labelledby="review-today-title">
+          <h2 id="review-today-title" tabindex="-1" i18n="@@study.reviewTitle">
+            Revisão de hoje
+          </h2>
+          @if (current.review.due) {
+            <p class="review-count" i18n="@@study.reviewDue">
+              {current.review.due, plural,
+                =1 {1 cartão}
+                other {{{ current.review.due }} cartões}
+
+              }, cerca de {{ current.review.minutes }} min
+            </p>
+          } @else if (current.review.total) {
+            <p class="review-count" i18n="@@study.reviewNone">
+              Nada para revisar agora. Os cartões voltam no dia certo.
+            </p>
+          } @else {
+            <p class="review-count" i18n="@@study.reviewEmpty">
+              Os cartões de revisão nascem quando você conclui uma aula.
+            </p>
+          }
+          <div class="review-actions">
+            @if (current.review.due) {
+              <button
+                uiButton="primary"
+                type="button"
+                (click)="openView('review')"
+              >
+                <ui-icon name="refresh" [size]="18" />
+                <span i18n="@@study.reviewNow">Revisar agora</span>
+              </button>
+            }
+            <button uiButton="ghost" type="button" (click)="openView('cards')">
+              <ui-icon name="layers" [size]="18" />
+              <span i18n="@@study.cards">Cartões</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="goal" aria-labelledby="card-title">
+          <div class="goal-head">
+            <h2 id="card-title" i18n="@@study.cardKept">Suas metas</h2>
+            <button
+              uiButton="ghost"
+              size="sm"
+              type="button"
+              (click)="edit(current)"
+            >
+              <ui-icon name="edit" [size]="16" />
+              <span i18n="@@study.editGoal">Editar metas</span>
+            </button>
+          </div>
+          <ul>
+            @for (line of current.goal?.card ?? []; track $index) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        </section>
+
+        <app-study-progress
+          [topic]="slug()"
+          [revision]="current"
+          [hasPath]="!!current.path?.items?.length"
+          (changed)="refresh()"
+        />
+
+        <app-study-path
+          [topic]="slug()"
+          [path]="current.path"
+          (changed)="refresh()"
+          (study)="study($event.node, $event.name)"
+        />
+
+        @if (current.interleaved.offered) {
+          <app-study-interleaved
+            [topic]="slug()"
+            [list]="current.interleaved"
+            (opened)="opened.set($event)"
+            (changed)="refresh()"
+          />
+        }
+
+        @if (!current.path && current.subjects.length) {
+          <section class="subjects" aria-labelledby="subjects-title">
+            <h2 id="subjects-title" tabindex="-1" i18n="@@study.subjects">
+              Assuntos
+            </h2>
+            <ul>
+              @for (subject of current.subjects; track subject.node) {
+                <li [style.padding-inline-start.rem]="subject.depth * 1.25">
+                  <button
+                    type="button"
+                    class="subject"
+                    (click)="study(subject.node, subject.name)"
+                  >
+                    <span class="subject-name">{{ subject.name }}</span>
+                    @if (subject.studied) {
+                      <span class="studied">
+                        <ui-icon name="check" [size]="14" />
+                        <span i18n="@@study.studied">estudado</span>
+                      </span>
+                    }
+                  </button>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      }
+    }
+    @if (master() && state(); as shown) {
+      <div class="master">
+        @if (shown.hidden) {
+          <p i18n="@@study.hiddenForMembers">
+            O modo de estudo está escondido dos membros deste acervo.
+          </p>
+          <button
+            uiButton="outline"
+            size="sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="setHidden(false)"
+            i18n="@@study.show"
+          >
+            Mostrar o modo de estudo
+          </button>
+        } @else {
+          <button
+            uiButton="ghost"
+            size="sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="setHidden(true)"
+            i18n="@@study.hide"
+          >
+            Esconder o modo de estudo deste acervo
+          </button>
+        }
+      </div>
+    }
+  </section>
+
+  @if (opened(); as doc) {
+    <app-document-panel
+      class="panel"
+      [topic]="slug()"
+      [documentId]="doc.id"
+      [fallbackTitle]="doc.title"
+      [citedPages]="doc.pages"
+      [phone]="phone()"
+      (closed)="opened.set(null)"
+    />
+  } @else if (tutor()) {
+    @if (lesson(); as current) {
+      <app-study-tutor
+        class="panel"
+        [topic]="slug()"
+        [node]="current.node"
+        [name]="current.name"
+        [sheet]="phone()"
+        [(draft)]="tutorDraft"
+        (opened)="opened.set($event)"
+        (closed)="closeTutor()"
+      />
+    }
+  }
+</div>

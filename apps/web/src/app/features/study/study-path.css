@@ -1,0 +1,161 @@
+:host {
+  display: block;
+}
+
+.path {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.path-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+.path-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.path-head h2:focus {
+  outline: none;
+}
+
+.origin,
+.payer,
+.status,
+.needs {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.items {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.items li {
+  counter-increment: step;
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md);
+}
+
+.items li.done .item-name {
+  color: var(--color-text-muted);
+}
+
+.item {
+  display: flex;
+  align-items: stretch;
+}
+
+.item-main {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.item-main:hover {
+  background: var(--overlay-hover);
+}
+
+.item-name::before {
+  content: counter(step) '. ';
+  color: var(--color-text-muted);
+}
+
+.item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--overlay-hover);
+  font-size: var(--text-xs);
+}
+
+.badge.ok {
+  color: var(--color-accent-text);
+}
+
+.badge.locked {
+  color: var(--color-text-muted);
+}
+
+.more {
+  min-width: var(--target);
+  border: 0;
+  border-inline-start: 1px solid var(--overlay-line);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.edit {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-top: 1px solid var(--overlay-line);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-sm);
+}
+
+.field select {
+  max-width: 100%;
+  min-height: 36px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+
+.rebuild {
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.check input[type='checkbox'] {
+  accent-color: var(--color-accent);
+}

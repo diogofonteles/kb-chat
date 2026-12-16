@@ -4,6 +4,7 @@ import io
 import json
 import subprocess
 import urllib.error
+from collections.abc import Callable
 
 import pytest
 
@@ -11,9 +12,11 @@ from kb_map.providers import (
     BudgetExceeded,
     Ledger,
     ProviderError,
+    ProviderUnavailable,
     Reply,
     Request,
     TruncatedAnswer,
+    UsageLimit,
     build_provider,
     parse_json_object,
 )
@@ -164,18 +167,94 @@ def test_claude_gets_the_prompt_on_stdin_and_reports_its_cost():
 
     reply = ClaudeCliProvider(model="haiku", runner=runner).ask(REQUEST)
     assert reply.usd == 0.02
-    assert seen["command"] == [
-        "claude",
-        "-p",
-        "--output-format",
-        "json",
-        "--tools",
-        "",
-        "--model",
-        "haiku",
-    ]
+    command = seen["command"]
+    assert command[:6] == ["claude", "-p", "--output-format", "json", "--tools", ""]
+    assert command[-2:] == ["--model", "haiku"]
     assert '"blocks"' in seen["input"]
     assert "kb-map-claude-" in seen["cwd"]
+
+
+def test_claude_loads_nothing_the_map_does_not_use():
+    # Measured 2026-12-01: the CLI's own prompt, settings, plugins, MCP servers and skills took
+    # about 65,000 input tokens of the subscription per call; without them, 576 (KBC-200).
+    seen = {}
+
+    def runner(command, **kwargs):
+        file = command[command.index("--system-prompt-file") + 1]
+        seen["command"], seen["input"] = command, kwargs["input"]
+        with open(file, encoding="utf-8") as system:
+            seen["system"] = system.read()
+        envelope = {"result": "{}", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    ClaudeCliProvider(runner=runner).ask(Request("sections", "Split it.", "do it", {"a": 1}))
+    command = seen["command"]
+    assert command[command.index("--setting-sources") + 1] == ""
+    for flag in (
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--exclude-dynamic-system-prompt-sections",
+    ):
+        assert flag in command
+    # The request's instructions are the whole system prompt, read from a file, never argv.
+    assert seen["system"].startswith("Split it.")
+    assert "Split it." not in seen["input"]
+    assert not any("Split it." in part for part in command)
+    assert '"a": 1' in seen["input"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        '{"loggedIn": false, "authMethod": "none"}',
+        "not json",
+        "",
+    ],
+)
+def test_a_claude_cli_with_no_account_is_refused_before_any_step(monkeypatch, said):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/Users/owner/.claude-second")
+    asked = []
+
+    def runner(command, **kwargs):
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=said, stderr="")
+
+    with pytest.raises(ProviderError, match=r"no account signed in at /Users/owner/.claude-second"):
+        ClaudeCliProvider(runner=runner).ensure_signed_in()
+    assert asked == [["claude", "auth", "status"]]
+
+
+@pytest.mark.parametrize(
+    "failure", [FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 60)]
+)
+def test_a_claude_cli_that_cannot_say_its_account_is_refused(failure):
+    def runner(command, **kwargs):
+        raise failure
+
+    with pytest.raises(ProviderError, match=r"claude could not run"):
+        ClaudeCliProvider(runner=runner).ensure_signed_in()
+
+
+def test_a_signed_in_claude_cli_passes_the_check():
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, stdout='{"loggedIn": true}', stderr="")
+
+    ClaudeCliProvider(runner=runner).ensure_signed_in()
+
+
+def test_claude_runs_on_the_account_its_config_folder_names(monkeypatch):
+    # Another subscription is another CLAUDE_CONFIG_DIR, signed in once with `claude`.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/Users/owner/.claude-second")
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen["env"] = kwargs["env"]
+        envelope = {"result": "{}", "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    ClaudeCliProvider(runner=runner).ask(REQUEST)
+    assert seen["env"]["CLAUDE_CONFIG_DIR"] == "/Users/owner/.claude-second"
 
 
 def test_claude_answers_within_the_requests_token_budget(monkeypatch):
@@ -419,3 +498,68 @@ def test_the_call_ceiling_counts_an_invalid_answer_once():
     assert len(provider.calls) == 2  # both asked: one invalid answer is one call
     with pytest.raises(BudgetExceeded):
         ledger.ask_json(REQUEST)
+
+
+def _failed(envelope: dict) -> Callable[..., subprocess.CompletedProcess]:
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stdout=json.dumps(envelope), stderr="")
+
+    return runner
+
+
+def test_a_claude_answer_over_its_output_maximum_is_a_truncated_answer():
+    # Measured on claude 2.1.334 (2026-12-02): past its output limit the CLI exits 1 with
+    # is_error and says so in the result; it is a cut, not an outage.
+    said = (
+        "API Error: Claude's response exceeded the 8000 output token maximum. To configure "
+        "this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable."
+    )
+    runner = _failed({"result": said, "is_error": True, "total_cost_usd": 0.1, "num_turns": 4})
+    provider = ClaudeCliProvider(runner=runner)
+    assert provider.ask(REQUEST).truncated is True
+    with pytest.raises(TruncatedAnswer):
+        Ledger(provider).ask_json(REQUEST)
+
+
+def test_a_failed_claude_run_is_a_usage_limit_only_by_what_it_says_not_by_its_envelope():
+    # The envelope's own fields are no message: only its result says why the run failed.
+    envelope = {
+        "result": "API Error: 500 Internal server error",
+        "is_error": True,
+        "rate_limit_tier": "default_claude_max",
+        "note": "quota",
+    }
+    with pytest.raises(ProviderUnavailable) as err:
+        ClaudeCliProvider(runner=_failed(envelope)).ask(REQUEST)
+    assert not isinstance(err.value, UsageLimit)
+
+    limited = _failed({"result": "Claude AI usage limit reached|1763290800", "is_error": True})
+    with pytest.raises(UsageLimit, match="usage limit reached"):
+        ClaudeCliProvider(runner=limited).ask(REQUEST)
+
+
+@pytest.mark.parametrize(
+    "gone", [FileNotFoundError(2, "No such file"), OSError(8, "Exec format error")]
+)
+def test_a_claude_cli_being_updated_is_waited_for_and_asked_again(gone):
+    calls, slept = [], []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if len(calls) < 3:
+            raise gone
+        envelope = {"result": '{"ok": true}', "is_error": False, "num_turns": 1}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(envelope), stderr="")
+
+    provider = ClaudeCliProvider(runner=runner, pause=slept.append)
+    assert Ledger(provider).ask_json(REQUEST) == {"ok": True}
+    assert len(calls) == 3 and len(slept) == 2
+
+
+def test_a_claude_cli_gone_for_good_is_an_outage():
+    def runner(command, **kwargs):
+        raise FileNotFoundError(2, "No such file")
+
+    provider = ClaudeCliProvider(runner=runner, pause=lambda _s: None)
+    with pytest.raises(ProviderUnavailable, match="could not run"):
+        provider.ask(REQUEST)

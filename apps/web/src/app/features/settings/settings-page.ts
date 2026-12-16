@@ -19,8 +19,8 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import type { AiProvider, Preferences } from '@kb-chat/contracts';
 import { map } from 'rxjs';
-import { GoogleIdentity } from '@core/auth/google-identity.js';
 import { SessionStore } from '@core/auth/session-store.js';
+import { SignOut } from '@features/shell/sign-out.js';
 import { ActAsAudit } from '@features/acting/act-as-audit.js';
 import { MyAccesses } from '@features/acting/my-accesses.js';
 import { HouseAiPanel } from '@features/house-ai/house-ai-panel.js';
@@ -158,7 +158,7 @@ const isProvider = (id: string): id is AiProvider => id in PROVIDER_COPY;
 export class SettingsPage {
   private readonly store = inject(SettingsStore);
   private readonly session = inject(SessionStore);
-  private readonly google = inject(GoogleIdentity);
+  private readonly signOutAction = inject(SignOut);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
@@ -459,12 +459,7 @@ export class SettingsPage {
   }
 
   protected signOut(): void {
-    this.google.disableAutoSelect();
-    // The page starts over at the login screen once the session is gone (SessionStore).
-    this.session
-      .signOut()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe();
+    void this.signOutAction.run();
   }
 
   /** "Configurar a minha IA" (KBC-024): to the options, where one's own AI is chosen. */

@@ -3,6 +3,7 @@ import {
   citedAt,
   citedSource,
   formatCost,
+  pagesOf,
   renderAnswer,
 } from './answer-format.js';
 
@@ -222,5 +223,60 @@ describe('answer formatting', () => {
     ]);
     expect(citedSource(host.querySelector('a.cite'))).toBe(2);
     expect(citedSource(host)).toBeNull();
+  });
+
+  it('KBC-199 AC-1, AC-4: a paged text’s citation shows its page and keeps it in the link', () => {
+    const pdf: AnswerSource = {
+      n: 3,
+      id: 'raw/articles/lehninger.md',
+      title: 'Lehninger cap 5',
+      pages: [
+        { at: 'p.12', kind: 'page', from: 12, to: 12 },
+        { at: 'p.12-13', kind: 'page', from: 12, to: 13 },
+      ],
+    };
+    const html = renderAnswer('A glicólise [3@p.12] e o saldo [3@p.12-13].', [
+      pdf,
+    ]);
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const links = [...host.querySelectorAll('a.cite-page')];
+    expect(links.map((one) => one.getAttribute('aria-label'))).toEqual([
+      'Fonte 3: Lehninger cap 5, p. 12',
+      'Fonte 3: Lehninger cap 5, p. 12–13',
+    ]);
+    expect(links[1]?.querySelector('.cite-where')?.textContent).toBe(
+      'p. 12–13',
+    );
+    expect(citedSource(links[1] ?? null)).toBe(3);
+    expect(citedAt(links[1] ?? null)).toBe('p.12-13');
+    expect(pagesOf(pdf, 'p.99')?.from).toBe(12);
+  });
+
+  it('KBC-199 AC-2: "[4@slide 7]" keeps its slide through the link, and a broken link reads as plain', () => {
+    const deck: AnswerSource = {
+      n: 4,
+      id: 'raw/articles/aula-3.md',
+      title: 'Aula 3',
+      pages: [{ at: 'slide 7', kind: 'slide', from: 7, to: 7 }],
+    };
+    const host = document.createElement('div');
+    host.innerHTML = renderAnswer('A aula [4@slide 7].', [deck]);
+    const link = host.querySelector('a.cite-page');
+    expect(link?.getAttribute('aria-label')).toBe('Fonte 4: Aula 3, slide 7');
+    expect(link?.getAttribute('href')).toBe('#fonte-4@slide%207');
+    expect(citedAt(link)).toBe('slide 7');
+    const broken = document.createElement('a');
+    broken.className = 'cite';
+    broken.setAttribute('href', '#fonte-4@%E0%A4%A');
+    expect(citedAt(broken)).toBe('');
+  });
+
+  it('KBC-199 AC-5: a text without pages keeps its plain [n]', () => {
+    const html = renderAnswer('Texto [2@p.5].', [
+      { n: 2, id: 'raw/articles/x.md', title: 'Uma página da web' },
+    ]);
+    expect(html).toContain('href="#fonte-2"');
+    expect(html).not.toContain('cite-page');
   });
 });

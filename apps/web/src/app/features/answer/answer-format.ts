@@ -1,7 +1,9 @@
 import {
   SOURCE_CITATION,
+  formatPages,
   formatTrackClock,
   type AnswerSource,
+  type PageCitation,
   type TrackPassage,
 } from '@kb-chat/contracts';
 import { Marked } from 'marked';
@@ -42,6 +44,15 @@ export function passageOf(
 ): TrackPassage | null {
   const passages = source.passages ?? [];
   return passages.find((one) => one.at === at) ?? passages[0] ?? null;
+}
+
+/**
+ * The page a citation of a paged text names (KBC-199): the one resolved for what it wrote
+ * ("" for a plain [n]), else its first; null for a text without pages or an older answer.
+ */
+export function pagesOf(source: AnswerSource, at: string): PageCitation | null {
+  const pages = source.pages ?? [];
+  return pages.find((one) => one.at === at) ?? pages[0] ?? null;
 }
 
 /** "Fonte 1, faixa O que é o ritmo?, aos 41 segundos" (T22, read by a screen reader). */
@@ -134,8 +145,24 @@ function oneCitation({ match, n, at }: Cited, cites: Cites): string {
   const source = cites.sources.find((s) => s.n === Number(n));
   if (!source) return match;
   if (source.media) return audioCitation(source, at);
+  const page = pagesOf(source, at);
+  if (page) return pageCitation(source, { at, page });
   const label = escapeHtml(`Fonte ${n}: ${source.title}`);
   return `<a class="cite" href="#fonte-${n}" aria-label="${label}" title="${label}"><span class="cite-mark">[</span>${n}<span class="cite-mark">]</span></a>`;
+}
+
+/**
+ * A paged text's citation (KBC-199 FR-3): its number, then the page, "3 · p. 12"; the link
+ * keeps what it wrote, so the panel opens on that page.
+ */
+function pageCitation(
+  source: AnswerSource,
+  { at, page }: { at: string; page: PageCitation },
+): string {
+  const where = formatPages(page);
+  const label = escapeHtml(`Fonte ${source.n}: ${source.title}, ${where}`);
+  const href = `#fonte-${source.n}${at ? `@${encodeURIComponent(at)}` : ''}`;
+  return `<a class="cite cite-page" href="${href}" aria-label="${label}" title="${label}"><span class="cite-mark">[</span>${source.n}<span class="cite-mark">]</span><span class="cite-where">${escapeHtml(where)}</span></a>`;
 }
 
 /** Only spaces, commas or semicolons between two citations: they read as one run. */
@@ -228,7 +255,7 @@ export function renderAnswer(
 const citationLink = (target: EventTarget | null): Element | null =>
   target instanceof Element ? target.closest('a.cite') : null;
 
-const CITATION_HREF = /#fonte-(\d+)(?:@([\d:]+))?$/;
+const CITATION_HREF = /#fonte-(\d+)(?:@([^#\s]+))?$/;
 
 /** Source number of a citation link, or null when the click was elsewhere. */
 export function citedSource(target: EventTarget | null): number | null {
@@ -238,12 +265,18 @@ export function citedSource(target: EventTarget | null): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/** The time a clicked citation of a track wrote ("" for a plain [n]). */
+/** The time (a track) or page (a paged text) a clicked citation wrote ("" for a plain [n]). */
 export function citedAt(target: EventTarget | null): string {
   const match = CITATION_HREF.exec(
     citationLink(target)?.getAttribute('href') ?? '',
   );
-  return match?.[2] ?? '';
+  if (!match?.[2]) return '';
+  try {
+    return decodeURIComponent(match[2]);
+  } catch {
+    // A malformed "%" (not one of ours): read as a plain [n].
+    return '';
+  }
 }
 
 const usd = new Intl.NumberFormat('pt-BR', {

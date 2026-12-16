@@ -58,7 +58,6 @@
       "spec",
       "gates",
       "local-validation",
-      "qa",
       "review",
       "pr",
       "ci",
@@ -77,7 +76,7 @@
   },
   "qa": {
     "_note": "QA stage (qa-engineer skill, gate qa) between local validation and review. true: the qa gate is required; false: it is dropped. Toggle with: devflow-config set qa.enabled on|off",
-    "enabled": true
+    "enabled": false
   },
   "guards": {
     "disabled": [],

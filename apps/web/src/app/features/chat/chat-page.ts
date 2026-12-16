@@ -96,7 +96,7 @@ const isSettingsUrl = (url: string): boolean =>
   /^\/configuracoes(\/|\?|#|$)/.test(url);
 
 const isMediaUrl = (url: string): boolean =>
-  /^\/(midia|biblioteca|fila|adicionar|acervos|configuracoes|catalogo-ui)(\/|\?|#|$)/.test(
+  /^\/(midia|biblioteca|fila|adicionar|acervos|estudar|configuracoes|catalogo-ui)(\/|\?|#|$)/.test(
     url,
   );
 
@@ -725,9 +725,14 @@ export class ChatPage {
    * A cited source opens in the document panel beside the answer, on the answer's words,
    * with the answer's other sources at hand (KBC-127 FR-1).
    */
-  protected openSource({ doc, question, sources }: SourceOpening): void {
+  protected openSource({ doc, question, sources, pages }: SourceOpening): void {
     const topic = this.store.topicSlug();
-    if (topic) this.store.openSource(topic, doc, { question, sources });
+    if (topic)
+      this.store.openSource(topic, doc, {
+        question,
+        sources,
+        ...(pages && { pages }),
+      });
   }
 
   /**

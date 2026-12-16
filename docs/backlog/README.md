@@ -14,6 +14,31 @@ O esqueleto atravessa todos os componentes: SPA → API → QMD MCP → vault �
 
 ## Itens (ordem de execução)
 
+### Modo de estudo (Es.tudo), começando por Bioquímica (pedido de 2026-12-15)
+
+Pedido do dono: o Es.tudo, plataforma pessoal de estudo com IA, nasce como modo de estudo dentro do Nova Alexandria, e não como app separado. O primeiro uso é a disciplina de Bioquímica da faculdade, com os materiais enviados pelo próprio app (página Adicionar conteúdo, KBC-184). O Nova Alexandria já cobre a biblioteca (enviar, converter, buscar, citar, IA com teto); estes itens acrescentam a escola: objetivo, percurso, aulas e exercícios, revisão espaçada, tutor, progresso e plano. A ordem abaixo é a de execução: cada item deixa o estudo de Bioquímica utilizável um passo além do anterior.
+
+| Atividade → | Trazer o material | Definir o objetivo | Saber o que estudar | Estudar e praticar | Lembrar | Tirar dúvidas | Ver o progresso | Encaixar no tempo |
+|---|---|---|---|---|---|---|---|---|
+| **Esqueleto** | Citação pela página e pelo slide (KBC-199) | Objetivo e metas (KBC-200) | Assuntos do mapa (KBC-200) | Aula citada (KBC-200) | — | — | "Onde parei" (KBC-200) | — |
+| **Release 1 do estudo** | — | — | Percurso com pré-requisitos (KBC-201) | Exemplos e exercícios (KBC-202) | FSRS (KBC-203) | Tutor (KBC-204) | Domínio e painel (KBC-205) | Plano da semana (KBC-206) |
+| **Depois** | — | Grade do curso (KBC-207) | — | — | Revisão sem rede (KBC-208) | — | — | Áudio no celular (KBC-208) |
+
+| ID | Título | Fatia | Status | Depende de |
+|---|---|---|---|---|
+| [KBC-199](KBC-199-course-materials-cited-by-page.md) | **Prioridade 1.** Materiais da faculdade pelo app: PDF e slides citados pela página ou pelo slide, e "Ver original" abre nela | study-mode | ready | KBC-148, KBC-149, KBC-184 |
+| [KBC-200](KBC-200-study-mode-walking-skeleton.md) | **Prioridade 2.** Modo de estudo (esqueleto): objetivo com metas, aula citada de um assunto do mapa e "continuar de onde parei" | study-mode | ready | KBC-199, KBC-142 |
+| [KBC-201](KBC-201-study-path-with-prerequisites.md) | Percurso: pré-requisitos, ordem e profundidade pela finalidade, a partir da ementa e do mapa | study-mode | ready | KBC-200 |
+| [KBC-202](KBC-202-lessons-worked-examples-and-exercises.md) | Aulas com exemplo resolvido, prática guiada e exercícios corrigidos | study-mode | ready | KBC-201 |
+| [KBC-203](KBC-203-spaced-review-with-fsrs.md) | Revisão espaçada com FSRS: cartões e perguntas abertas | study-mode | ready | KBC-202 |
+| [KBC-204](KBC-204-tutor-mode-in-the-conversation.md) | Tutor na conversa: pistas, diagnóstico do erro, outra explicação e "já sei isso" | study-mode | ready | KBC-202 |
+| [KBC-205](KBC-205-mastery-diagnostic-and-progress.md) | Domínio e progresso: diagnóstico inicial, estado por assunto e painel por meta | study-mode | ready | KBC-203, KBC-204 |
+| [KBC-206](KBC-206-weekly-plan-by-time-and-device.md) | Plano da semana pelo tempo e pelo aparelho | study-mode | ready | KBC-205 |
+| [KBC-207](KBC-207-course-grid-and-several-goals.md) | Grade do curso e vários objetivos, com provas no calendário | study-mode | ready | KBC-206 |
+| [KBC-208](KBC-208-study-on-the-phone-installable-and-audio.md) | Estudar no celular: instalável, revisão sem rede e aulas em áudio | study-mode | ready | KBC-203, KBC-206 |
+
+Decisões assumidas (o dono pode mudar): D1, o estado de estudo fica num `study.db` próprio no diretório de estado, nunca no vault (ADR a escrever na spec do KBC-200); D2, o modo é ligado por pessoa e por acervo, sem permissão nova; D3, a IA é a que a pessoa já usa (Sua IA ou a IA da aplicação), com o mesmo teto e a mesma cota; D4, estes itens vêm antes dos demais `ready`, porque o dono começa a estudar Bioquímica agora.
+
 ### Prioridade máxima: redesign v2 (pedido de 2026-11-15)
 
 Pedido do dono: levar o app inteiro para a UI/UX v2 desenhada no Figma ("Nova Alexandria — UI", páginas `v2 ·`) e criar itens para as funcionalidades que a v2 idealizou e ainda não existem. O plano, o conceito, os tokens, a regra de áudio, a estratégia e a barra de qualidade estão em [`docs/design/redesign-v2.md`](../design/redesign-v2.md). Estes itens vêm antes de todos os outros `ready`, na ordem abaixo: primeiro a fundação e a casca, depois as áreas, depois as funcionalidades novas.

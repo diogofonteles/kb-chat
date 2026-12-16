@@ -1,0 +1,245 @@
+<section class="path" aria-labelledby="path-title">
+  <div class="path-head">
+    <h2 id="path-title" tabindex="-1" i18n="@@study.pathTitle">Percurso</h2>
+    @if (path(); as shown) {
+      <span class="origin">{{ originLabel() }}</span>
+    }
+  </div>
+
+  @if (failure()) {
+    <ui-banner tone="err" role="alert" [title]="failure()" />
+  }
+
+  @if (path()?.changes; as changes) {
+    <ui-banner
+      tone="info"
+      i18n-title="@@study.pathChangesTitle"
+      title="O acervo mudou desde que o percurso foi montado"
+    >
+      <p i18n="@@study.pathChangesText">
+        {{ changes.newDocs }} documento(s) novo(s) que você pode ler.
+      </p>
+      @if (changes.suggestions.length) {
+        <p>
+          <span i18n="@@study.pathSuggestions">Assuntos novos no mapa:</span>
+          @for (one of changes.suggestions; track one.node; let last = $last) {
+            {{ one.name }}{{ last ? '.' : ',' }}
+          }
+        </p>
+      }
+      <div class="row">
+        <button
+          uiButton="primary"
+          size="sm"
+          type="button"
+          [disabled]="busy()"
+          (click)="settle('accept')"
+          i18n="@@study.pathAccept"
+        >
+          Aceitar
+        </button>
+        <button
+          uiButton="ghost"
+          size="sm"
+          type="button"
+          [disabled]="busy()"
+          (click)="settle('ignore')"
+          i18n="@@study.pathIgnore"
+        >
+          Ignorar
+        </button>
+      </div>
+    </ui-banner>
+  }
+
+  @if (building()) {
+    <p class="status" role="status" i18n="@@study.pathBuilding">
+      Montando o percurso com a sua IA…
+    </p>
+  } @else if (!path()) {
+    <p i18n="@@study.pathHelp">
+      A sua IA ordena os assuntos do objetivo: o que cada um precisa antes, a
+      profundidade e as metas que ele serve. Você pode mudar tudo depois.
+    </p>
+    <p class="payer">{{ payer() }}</p>
+    <button
+      uiButton="primary"
+      type="button"
+      (click)="build()"
+      i18n="@@study.pathBuild"
+    >
+      Montar percurso
+    </button>
+  }
+
+  @if (path(); as shown) {
+    <ol class="items">
+      @for (entry of shown.items; track entry.node) {
+        <li [class.done]="entry.studied || entry.known">
+          <div class="item">
+            <button
+              type="button"
+              class="item-main"
+              (click)="study.emit({ node: entry.node, name: entry.name })"
+            >
+              <span class="item-name">{{ entry.name }}</span>
+              <span class="badges">
+                <span class="badge depth" [attr.data-depth]="entry.depth">{{
+                  depthLabel(entry.depth)
+                }}</span>
+                @if (entry.studied) {
+                  <span class="badge ok">
+                    <ui-icon name="check" [size]="12" />
+                    <span i18n="@@study.studied">estudado</span>
+                  </span>
+                } @else if (entry.known) {
+                  <span class="badge ok" i18n="@@study.pathKnownBadge"
+                    >já sei</span
+                  >
+                } @else if (!entry.unlocked) {
+                  <span class="badge locked" i18n="@@study.pathLocked"
+                    >bloqueado</span
+                  >
+                }
+              </span>
+              @if (entry.requires.length) {
+                <span class="needs">
+                  <span i18n="@@study.pathNeeds">precisa de:</span>
+                  {{ needs(entry) }}
+                </span>
+              }
+            </button>
+            <button
+              type="button"
+              class="more"
+              [attr.aria-expanded]="editing() === entry.node"
+              [attr.aria-controls]="'path-edit-' + entry.node"
+              (click)="toggle(entry.node)"
+            >
+              <ui-icon name="more" [size]="16" />
+              <span class="visually-hidden" i18n="@@study.pathEditOf"
+                >Mudar {{ entry.name }}</span
+              >
+            </button>
+          </div>
+
+          @if (editing() === entry.node) {
+            <div class="edit" [id]="'path-edit-' + entry.node">
+              <div class="row">
+                <button
+                  uiButton="outline"
+                  size="sm"
+                  type="button"
+                  [disabled]="busy() || !canMove(entry, -1)"
+                  (click)="move(entry, -1)"
+                  i18n="@@study.pathUp"
+                >
+                  Subir
+                </button>
+                <button
+                  uiButton="outline"
+                  size="sm"
+                  type="button"
+                  [disabled]="busy() || !canMove(entry, 1)"
+                  (click)="move(entry, 1)"
+                  i18n="@@study.pathDown"
+                >
+                  Descer
+                </button>
+                <button
+                  uiButton="outline"
+                  size="sm"
+                  type="button"
+                  [disabled]="busy()"
+                  (click)="
+                    edit({
+                      kind: 'known',
+                      node: entry.node,
+                      value: !entry.known,
+                    })
+                  "
+                >
+                  @if (entry.known) {
+                    <ng-container i18n="@@study.pathNotKnown"
+                      >Ainda não sei</ng-container
+                    >
+                  } @else {
+                    <ng-container i18n="@@study.pathKnown">Já sei</ng-container>
+                  }
+                </button>
+                <button
+                  uiButton="ghost"
+                  size="sm"
+                  type="button"
+                  [disabled]="busy()"
+                  (click)="drop({ kind: 'remove', node: entry.node })"
+                  i18n="@@study.pathRemove"
+                >
+                  Remover
+                </button>
+              </div>
+              <label class="field">
+                <span i18n="@@study.pathDepth">Profundidade</span>
+                <select
+                  class="ui-input"
+                  [disabled]="busy()"
+                  (change)="depth(entry, $event)"
+                >
+                  @for (one of depths; track one) {
+                    <option [value]="one" [selected]="one === entry.depth">
+                      {{ depthLabel(one) }}
+                    </option>
+                  }
+                </select>
+              </label>
+              @if (others(entry).length) {
+                <fieldset class="field">
+                  <legend i18n="@@study.pathRequires">Precisa de</legend>
+                  @for (other of others(entry); track other.node) {
+                    <label class="check">
+                      <input
+                        type="checkbox"
+                        [disabled]="busy()"
+                        [checked]="entry.requires.includes(other.node)"
+                        (change)="need(entry, other.node, $event)"
+                      />
+                      {{ other.name }}
+                    </label>
+                  }
+                </fieldset>
+                <label class="field">
+                  <span i18n="@@study.pathMerge">Juntar com</span>
+                  <select
+                    class="ui-input"
+                    [disabled]="busy()"
+                    (change)="merge(entry, $event)"
+                  >
+                    <option value="" selected i18n="@@study.pathMergeNone">
+                      Escolha um assunto
+                    </option>
+                    @for (other of others(entry); track other.node) {
+                      <option [value]="other.node">{{ other.name }}</option>
+                    }
+                  </select>
+                </label>
+              }
+            </div>
+          }
+        </li>
+      }
+    </ol>
+    <div class="row rebuild">
+      <p class="payer">{{ payer() }}</p>
+      <button
+        uiButton="ghost"
+        size="sm"
+        type="button"
+        [disabled]="building() || busy()"
+        (click)="build()"
+        i18n="@@study.pathRebuild"
+      >
+        Gerar de novo (suas mudanças ficam)
+      </button>
+    </div>
+  }
+</section>

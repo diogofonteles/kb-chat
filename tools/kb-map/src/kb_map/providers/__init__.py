@@ -83,9 +83,11 @@ class UsageLimit(ProviderError):
 
 # What Claude Code and Codex print when the subscription's window is used up (seen in their
 # output: "Claude AI usage limit reached|1763290800", "5-hour limit reached ∙ resets 3pm",
-# "You've hit your usage limit ... try again in 2 hours", `usage_limit_reached`).
+# "You've hit your usage limit ... try again in 2 hours", `usage_limit_reached`, and since
+# claude 2.1.334 "You've hit your 5-hour limit · resets 12:50pm" or "your weekly limit").
 _LIMIT = re.compile(
-    r"usage[ _]limit|limit reached|hit your (?:usage )?limit|rate[ _]limit|quota|too many requests",
+    r"usage[ _]limit|limit reached|hit your (?:[\w-]+ )?limit|rate[ _]limit|quota"
+    r"|too many requests",
     re.IGNORECASE,
 )
 _RESET_EPOCH = re.compile(r"\|(\d{10})\b")
@@ -148,7 +150,8 @@ class Ledger:
     # (the tree retries, the dossier queues) can still be told it ran without the model.
     failures: list[str] = field(default_factory=list)
     # Workers share one ledger (`backfill --workers`): the check and the charge are atomic, the
-    # call itself is not, so n calls in flight may pass the ceiling by at most n calls.
+    # call itself is not, so n calls in flight (workers x window workers) may pass the ceiling
+    # by at most n calls.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def _projected(self, chars: int) -> float:
@@ -250,5 +253,9 @@ def build_provider(name: str, kb_config: dict[str, Any], model: str | None = Non
     if name in ("claude", "codex"):
         from .cli_agents import ClaudeCliProvider, CodexCliProvider
 
-        return ClaudeCliProvider(model=model) if name == "claude" else CodexCliProvider(model=model)
+        if name == "codex":
+            return CodexCliProvider(model=model)
+        claude = ClaudeCliProvider(model=model)
+        claude.ensure_signed_in()
+        return claude
     raise ProviderError(f"unknown provider {name!r} (one of {', '.join(PROVIDER_NAMES)})")

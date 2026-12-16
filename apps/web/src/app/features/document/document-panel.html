@@ -119,6 +119,12 @@
           <p class="kicker">{{ facets() }}</p>
         }
         <h2 [id]="titleId" #heading tabindex="-1">{{ title() }}</h2>
+        @if (citedPagesLabel(); as pages) {
+          <!-- KBC-199 FR-3: the page or slide the answer cited, beside the title. -->
+          <p class="cited-pages">
+            <span i18n="@@panel.citedPages">Citado em</span> {{ pages }}
+          </p>
+        }
         @if (subject() && loaded()?.criterion) {
           <!-- A subject's page header: what the subject gathers, under its name. -->
           <p class="byline criterion-line">
@@ -197,7 +203,7 @@
           [uiButton]="inSource() ? 'outline' : 'ghost'"
           size="sm"
           class="original"
-          [href]="originalUrl()"
+          [href]="originalHref(original.name)"
           target="_blank"
           rel="noopener"
           [attr.title]="original.name"

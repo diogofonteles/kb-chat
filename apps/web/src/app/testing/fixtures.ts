@@ -121,6 +121,7 @@ export const aTopic = (
   description: '',
   canOpen: true,
   canRename: false,
+  studyHidden: false,
   mainAuthor: null,
   ...topic,
 });

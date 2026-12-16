@@ -4,6 +4,18 @@ import {
   CONDENSE_PROMPT_START,
   PLAN_SWEEP_TOOL,
 } from '../modules/research/index.js';
+import {
+  COMMENT_START,
+  CORRECTION_START,
+  DRAFT_START,
+  INTERLEAVED_START,
+  LESSON_START,
+  MORE_START,
+  PATH_START,
+} from '../modules/study/study-prompts.js';
+import { DIAGNOSTIC_START } from '../modules/study/progress-prompts.js';
+import { COURSE_READ_START } from '../modules/study/course-prompts.js';
+import { CHECK_START, TUTOR_START } from '../modules/study/tutor-prompts.js';
 import type {
   AgentChunk,
   AgentLlmPort,
@@ -98,6 +110,25 @@ function defaultBatchReply(user: string): string {
 const DEFAULT_ANSWER = 'Segundo o acervo, a natureza é sétupla [1].';
 
 /**
+ * A curriculum read by the stub (KBC-207): "Nº semestre" opens a semester, each line after it
+ * is a discipline, "(pré-requisito: X; Y)" its prerequisites. No semester: not a curriculum.
+ */
+function stubCourse(text: string): string {
+  let semester = 0;
+  const lines: string[] = [];
+  for (const raw of text.split('\n')) {
+    const header = /^(\d{1,2})\s*[ºo°]\s*semestre/iu.exec(raw.trim());
+    if (header) semester = Number(header[1]);
+    else if (semester > 0 && raw.trim()) {
+      const needs = /\(pré-requisitos?:\s*([^)]*)\)/iu.exec(raw)?.[1] ?? '';
+      const name = raw.replace(/\(.*\)/u, '').trim();
+      lines.push(`${semester} | ${name} | ${needs}`);
+    }
+  }
+  return lines.length > 0 ? lines.join('\n') : 'NENHUMA';
+}
+
+/**
  * E2E hooks of the stub (KBC-029), in the question: "[lento]" makes each agent call wait
  * STUB_SLOW_CALL_MS (a turn long enough to reload or stop), "[falha]" makes the call fail.
  */
@@ -153,7 +184,7 @@ function defaultReply(messages: AgentHistory): StubReply {
   const call = callsInTurn(messages);
   const question = messages[lastUserIndex(messages)]?.content ?? '';
   if (call === 0) return search(STUB_NONSENSE_QUERY, 'exact');
-  if (call === 1) return search(question, 'all');
+  if (call === 1) return search(studySubject(question) ?? question, 'all');
   const first = firstReference(messages);
   if (call === 2 && first)
     return {
@@ -161,7 +192,10 @@ function defaultReply(messages: AgentHistory): StubReply {
       toolCalls: [
         {
           name: 'read_document',
-          arguments: { document: first.n, around: question },
+          arguments: {
+            document: first.n,
+            around: studySubject(question) ?? question,
+          },
         },
       ],
     };
@@ -193,16 +227,288 @@ function trackAnchor(output: string, question: string): string | null {
   return null;
 }
 
+/**
+ * KBC-199: when the document read is paged, the page (or slide) of the marker before the
+ * first line that says a word of the question, for a citation "[n@p.12]"; a photo is
+ * "[n@p.1]"; else null.
+ */
+function pageAnchor(output: string, question: string): string | null {
+  if (output.includes('Como citar: é a foto')) return 'p.1';
+  if (!output.includes('Como citar: o texto traz o marcador')) return null;
+  const words = fold(question)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 3);
+  let page: string | null = null;
+  for (const line of output.split('\n')) {
+    const marker = /<!-- (página|slide) (\d+) -->/u.exec(line);
+    if (marker)
+      page = marker[1] === 'slide' ? `slide ${marker[2]}` : `p.${marker[2]}`;
+    else if (page && words.some((word) => fold(line).includes(word)))
+      return page;
+  }
+  return null;
+}
+
+/**
+ * KBC-200: a study question (lesson, goal card, tutor's comment) names its subject on the
+ * first line; the stub searches and reads with that, not with the whole prompt.
+ */
+function studySubject(question: string): string | null {
+  const first = question.split('\n', 1)[0] ?? '';
+  for (const start of [
+    LESSON_START,
+    DRAFT_START,
+    COMMENT_START,
+    PATH_START,
+    CORRECTION_START,
+    MORE_START,
+    INTERLEAVED_START,
+    TUTOR_START,
+    CHECK_START,
+    DIAGNOSTIC_START,
+  ])
+    if (first.startsWith(start)) {
+      const rest = first.slice(start.length).trim();
+      // An interleaved list or a diagnostic names several subjects: the stub looks up the first.
+      return start === INTERLEAVED_START || start === DIAGNOSTIC_START
+        ? (rest.split(';')[0] ?? rest).trim()
+        : rest;
+    }
+  return null;
+}
+
+/** What the stub writes for a study question (KBC-200), around the citation it found. */
+function studyText(question: string, cited: string): string | null {
+  const subject = studySubject(question);
+  if (subject === null) return null;
+  if (question.startsWith(DRAFT_START))
+    return [
+      `Vou conseguir explicar ${subject} com as minhas palavras ${cited}`,
+      `Vou conseguir dizer em que página do material está cada assunto`,
+      `Vou conseguir resolver as questões do material sem consultar`,
+    ].join('\n');
+  if (question.startsWith(COMMENT_START))
+    return `A síntese acerta o essencial ${cited}. Reveja os números do material. Depois siga para o próximo assunto.`;
+  if (question.startsWith(TUTOR_START))
+    return tutorText(question, subject, cited);
+  if (question.startsWith(CHECK_START)) return checkText(cited);
+  if (question.startsWith(DIAGNOSTIC_START))
+    return diagnosticText(question, cited);
+  return activityText(question, subject, cited) ?? lessonText(subject, cited);
+}
+
+/** KBC-202: a lesson in sections, each exercise keyed in "## Gabarito". */
+function lessonText(subject: string, cited: string): string {
+  return [
+    '## Explicação',
+    `${subject}: segundo o material, o assunto é tratado assim ${cited}.`,
+    '> **Explicação do tutor:** pense nisso como uma linha de produção, em que cada etapa prepara a seguinte.',
+    '## Exemplo resolvido',
+    `Uma glicose dá 4 ATP na fase de pagamento e gasta 2 na de investimento: saldo de 2 ATP ${cited}.`,
+    '## Exercício com passos faltando',
+    'Investimento: ___ ATP gastos. Pagamento: 4 ATP. Saldo: ___ ATP.',
+    '## Exercício aberto',
+    `Qual é o saldo de ATP de ${subject}? Explique a conta.`,
+    '## Pergunta sem consulta',
+    `Sem olhar o material: o que acontece em ${subject}?`,
+    '## Gabarito',
+    `3: 2 gastos; saldo de 2 ATP ${cited}`,
+    `4: saldo de 2 ATP: 4 produzidos menos 2 gastos ${cited}`,
+    `5: a ideia central do material sobre ${subject} ${cited}`,
+  ].join('\n\n');
+}
+
+/** KBC-204: the tutor's reply in its format; the reply's fields as one line each. */
+const tutorReply = (fields: {
+  kind: string;
+  strategy: string;
+  detour?: string;
+  reason?: string;
+  message: string;
+}): string =>
+  [
+    `Tipo de erro: ${fields.kind}`,
+    `Estratégia: ${fields.strategy}`,
+    `Desvio: ${fields.detour ?? 'nada'}`,
+    ...(fields.reason ? [`Motivo: ${fields.reason}`] : []),
+    'Mensagem:',
+    fields.message,
+  ].join('\n');
+
+/**
+ * KBC-204: the tutor as the stub plays it: the solution when it is due, back from a detour on
+ * "entendi", a detour to the first prerequisite on "não sei o que é", right on a "2", else a hint.
+ */
+function tutorText(question: string, subject: string, cited: string): string {
+  const said =
+    /Última mensagem do estudante: «([\s\S]*)»/u.exec(question)?.[1] ?? '';
+  const detour = /desvio curto sobre ([^.]+)\./u.exec(question)?.[1];
+  const need = /Pré-requisitos no percurso: ([^.;]+)/u.exec(question)?.[1];
+  if (question.includes('Agora mostre a solução'))
+    return tutorReply({
+      kind: 'nenhum',
+      strategy: 'solução',
+      message: `Solução comentada: 4 ATP produzidos menos 2 gastos dão saldo de 2 ATP ${cited}.`,
+    });
+  if (detour && /entendi/iu.test(said))
+    return tutorReply({
+      kind: 'nenhum',
+      strategy: 'explicação',
+      detour: 'fim',
+      reason: `${detour} ficou claro, então voltamos ao assunto.`,
+      message: `De volta a ${subject}: com ${detour} claro, refaça a conta ${cited}.`,
+    });
+  return tutorAttempt({ said, need, cited });
+}
+
+/** KBC-204: the stub's reading of an attempt: a gap, a right "2", else a slip. */
+function tutorAttempt(at: {
+  said: string;
+  need: string | undefined;
+  cited: string;
+}): string {
+  const { said, need, cited } = at;
+  if (/não sei o que é/iu.test(said) && need && need !== 'nenhum')
+    return tutorReply({
+      kind: 'lacuna conceitual',
+      strategy: 'desvio',
+      detour: need,
+      message: `Vamos dar um passo atrás e ver ${need} ${cited}.`,
+    });
+  if (/\b2\b/u.test(said))
+    return tutorReply({
+      kind: 'certo',
+      strategy: 'resposta',
+      message: `Isso mesmo ${cited}.`,
+    });
+  return tutorReply({
+    kind: 'distração',
+    strategy: 'pista',
+    message: `Pista: confira quantos ATP a fase de investimento gasta ${cited}.`,
+  });
+}
+
+/** KBC-204: three check questions; "2", "4" and "10" answer them. */
+function checkText(cited: string): string {
+  return [
+    '## Pergunta sem consulta',
+    'Quantos ATP de saldo uma glicose dá?',
+    '## Pergunta sem consulta',
+    'Quantos ATP a fase de pagamento produz?',
+    '## Pergunta sem consulta',
+    'Em quantas etapas a via acontece?',
+    '## Gabarito',
+    `1: 2 ATP ${cited}`,
+    `2: 4 ATP ${cited}`,
+    `3: 10 etapas ${cited}`,
+  ].join('\n\n');
+}
+
+/** KBC-205: ten questions over the subjects named, in turn; every key is 2 (stub). */
+function diagnosticText(question: string, cited: string): string {
+  const first = question.split('\n', 1)[0] ?? '';
+  const names = first
+    .slice(DIAGNOSTIC_START.length)
+    .split(';')
+    .map((name) => name.trim())
+    .filter(Boolean);
+  return Array.from({ length: 10 }, (_, n) => {
+    const name = names[n % names.length] ?? 'o assunto';
+    return [
+      `## Pergunta ${n + 1}`,
+      `Assunto: ${name}`,
+      `Sobre ${name}: quantos ATP de saldo uma glicose dá? (${n + 1})`,
+      `Gabarito: 2 ATP ${cited}`,
+    ].join('\n');
+  }).join('\n\n');
+}
+
+/** KBC-202: right when the answer has the key's first number. */
+function correctionText(question: string, cited: string): string {
+  const key = /Gabarito e critério: (.*)/u.exec(question)?.[1] ?? '';
+  const answer =
+    /Resposta do estudante: «([\s\S]*)»/u.exec(question)?.[1] ?? '';
+  const number = /\d+/u.exec(key)?.[0];
+  const right =
+    number !== undefined && new RegExp(`\\b${number}\\b`, 'u').test(answer);
+  return right
+    ? `Nota: 1\nTipo de erro: nenhum\nComentário: Certo: é o que o material diz ${cited}.`
+    : `Nota: 0\nTipo de erro: lacuna conceitual\nComentário: O saldo não é esse: o material conta ${number ?? 'outro valor'} ${cited}.`;
+}
+
+/** KBC-202: a correction, one more activity, or an interleaved list. */
+function activityText(
+  question: string,
+  subject: string,
+  cited: string,
+): string | null {
+  if (question.startsWith(CORRECTION_START))
+    return correctionText(question, cited);
+  if (question.startsWith(MORE_START))
+    return /mais difícil/u.test(question)
+      ? `## Exercício aberto\n\nCalcule o saldo de ${subject} a partir de duas glicoses.\n\n## Gabarito\n\n1: saldo de 4 ATP ${cited}`
+      : `## Explicação\n\nOutro jeito de ver ${subject}: como um orçamento, em que se gasta antes de ganhar ${cited}.`;
+  if (question.startsWith(INTERLEAVED_START))
+    return [
+      '## Exercício aberto',
+      'Quantos ATP de saldo uma glicose dá?',
+      '## Exercício aberto',
+      'O que uma enzima muda numa reação?',
+      '## Gabarito',
+      `1: 2 ATP ${cited}`,
+      `2: a energia de ativação ${cited}`,
+    ].join('\n\n');
+  return null;
+}
+
+/**
+ * A study path (KBC-201) as the stub writes it: the syllabus's units, else the map's subjects,
+ * else two subjects of its own; each needs the one before; "curiosidade" makes all optional.
+ */
+function pathText(question: string): string {
+  const units = [...question.matchAll(/Unidade \d+: ([^.]+)\./gu)].map(
+    (unit) => unit[1] ?? '',
+  );
+  const mapLine = question
+    .split('\n')
+    .find((line) => line.startsWith('Assuntos do mapa do acervo: '));
+  const subjects = units.length
+    ? units
+    : mapLine
+      ? mapLine.slice('Assuntos do mapa do acervo: '.length).split('; ')
+      : ['Fundamentos', 'Aplicações'];
+  const depth = /curiosidade/iu.test(question) ? 'opcional' : 'essencial';
+  return subjects
+    .map(
+      (name, at) =>
+        `- ${name} | ${depth} | precisa: ${subjects[at - 1] ?? ''} | metas: ${(at % 3) + 1}`,
+    )
+    .join('\n');
+}
+
 function finalText(messages: AgentHistory): string {
-  const question = messages[lastUserIndex(messages)]?.content ?? '';
+  const asked = messages[lastUserIndex(messages)]?.content ?? '';
+  if (asked.startsWith(PATH_START)) return pathText(asked);
+  const question = studySubject(asked) ?? asked;
   const found = FOUND.exec(question);
   if (found)
     return `Segundo o acervo, “${found[2]}” trata do assunto [${found[1]}].`;
   const read = firstReference(messages);
+  // A correction reads the key it is given, and a diagnostic names the path's subjects: both
+  // are written even when the search found nothing for their first line (KBC-205).
+  if (!read && asked.startsWith(CORRECTION_START))
+    return correctionText(asked, '');
+  if (!read && asked.startsWith(DIAGNOSTIC_START))
+    return diagnosticText(asked, '');
   if (!read) return 'Procurei no acervo e não encontrei documentos sobre isso.';
-  const anchor = trackAnchor(lastToolOutput(messages), question);
+  const anchor =
+    trackAnchor(lastToolOutput(messages), question) ??
+    pageAnchor(lastToolOutput(messages), question);
   const cite = anchor ? `${read.n}@${anchor}` : `${read.n}`;
-  return `Segundo o acervo, “${read.title}” trata do assunto [${cite}].`;
+  return (
+    studyText(asked, `[${cite}]`) ??
+    `Segundo o acervo, “${read.title}” trata do assunto [${cite}].`
+  );
 }
 
 /**
@@ -258,7 +564,14 @@ export class StubLlmAdapter implements AgentLlmPort {
   ): AsyncIterable<LlmChunk> {
     this.lastMessages = [...messages];
     this.calls += 1;
-    yield* this.words(this.options.answer ?? DEFAULT_ANSWER, messages, options);
+    const course = messages[0]?.content.startsWith(COURSE_READ_START)
+      ? stubCourse(messages[1]?.content ?? '')
+      : null;
+    yield* this.words(
+      course ?? this.options.answer ?? DEFAULT_ANSWER,
+      messages,
+      options,
+    );
   }
 
   async *streamAgent(

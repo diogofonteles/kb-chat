@@ -4,7 +4,7 @@
 |-----------------|-------------------------------------------------------------|
 | pdf             | Docling: reading order, headings, tables, OCR, page markers |
 | image           | Docling OCR + a short description marked as generated (BR-4)|
-| office/epub/html| MarkItDown                                                  |
+| office/epub/html| MarkItDown (a presentation gets one marker per slide)       |
 | url             | Firecrawl (the key in the Keychain), Jina Reader otherwise  |
 | data (csv/json) | none: a short page that describes the file, the file kept   |
 | text            | none: the text as it is                                     |
@@ -16,11 +16,12 @@ tests replace the whole set through `pipeline.converter_factory`, so none runs i
 import csv
 import io
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path
 from typing import Protocol
@@ -30,6 +31,13 @@ from .sources import Source
 # A page break in a converted PDF: an HTML comment, invisible in the app and to the splitter's
 # headings, kept so a citation can name its page.
 PAGE_MARKER = "<!-- página {n} -->"
+# A slide of a presentation (KBC-199 FR-1), the same way: the API cites it as "slide N".
+SLIDE_MARKER = "<!-- slide {n} -->"
+# What MarkItDown writes before each slide of a .pptx.
+MARKITDOWN_SLIDE = re.compile(r"<!--\s*Slide number:\s*(\d+)\s*-->", re.IGNORECASE)
+# Bumped when the markers MarkItDown's output gets change, so `kb-map reconvert` takes the
+# documents converted before them (KBC-199 FR-5).
+MARKITDOWN_MARKERS = "slides"
 GENERATED_HEADING = "Descrição gerada"
 GENERATED_NOTE = (
     "> Descrição gerada por um modelo de visão a partir da imagem; não é texto do autor."
@@ -178,7 +186,7 @@ class MarkItDownConverter:
     name: str = "markitdown"
 
     def version(self) -> str:
-        return package_version("markitdown")
+        return f"{package_version('markitdown')}+{MARKITDOWN_MARKERS}"
 
     def convert(self, source: Source) -> Conversion:
         if source.path is None:
@@ -333,6 +341,11 @@ class ImageConverter:
         )
 
 
+def with_slide_markers(markdown: str) -> str:
+    """MarkItDown's "Slide number: N" comments as the collection's own slide markers."""
+    return MARKITDOWN_SLIDE.sub(lambda found: SLIDE_MARKER.format(n=int(found[1])), markdown)
+
+
 @dataclass
 class ConverterSet:
     """The converter of each kind; a link tries Firecrawl, then Jina."""
@@ -360,7 +373,11 @@ class ConverterSet:
 
     def convert(self, source: Source) -> Conversion:
         if source.kind != "url":
-            return self.for_kind(source.kind).convert(source)
+            conversion = self.for_kind(source.kind).convert(source)
+            markdown = with_slide_markers(conversion.markdown)
+            if markdown == conversion.markdown:
+                return conversion
+            return replace(conversion, markdown=markdown)
         problems = []
         for converter in self.links:
             try:

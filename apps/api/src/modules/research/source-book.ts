@@ -1,4 +1,5 @@
 import type {
+  PageSpan,
   AnswerMedia,
   AnswerSource,
   Authorship,
@@ -25,6 +26,18 @@ export interface ShownPassages {
   readonly last: number | null;
 }
 
+/** What the tools showed of one paged text this turn (KBC-199): its pages may be cited. */
+export interface ShownPages {
+  /** Every page (or slide) shown, as "page:12" or "slide:7". */
+  readonly pages: ReadonlySet<string>;
+  /** The passage the tools showed last; null while only the title was. */
+  readonly last: PageSpan | null;
+}
+
+/** "page:12": one page of a kind, as ShownPages keeps it. */
+export const pageKey = (kind: PageSpan['kind'], n: number): string =>
+  `${kind}:${n}`;
+
 const toAnswerMedia = (media: CatalogMedia): AnswerMedia => ({
   mediaId: media.mediaId,
   kind: media.kind,
@@ -46,6 +59,10 @@ export class SourceBook {
   private readonly shown = new Map<
     number,
     { anchors: Set<number>; last: number | null }
+  >();
+  private readonly shownPages = new Map<
+    number,
+    { pages: Set<string>; last: PageSpan | null }
   >();
 
   number(ref: SourceRef): number {
@@ -82,6 +99,32 @@ export class SourceBook {
     if (focus !== null) memory.anchors.add(focus);
     memory.last = focus ?? anchors[0] ?? memory.last;
     this.shown.set(n, memory);
+  }
+
+  /**
+   * A paged text's passage shown to the model (KBC-199): every page in `spans` may be cited,
+   * and `focus` (the read's match, the hit) becomes the last one shown.
+   */
+  showPages(
+    n: number,
+    { spans, focus }: { spans: readonly PageSpan[]; focus: PageSpan | null },
+  ): void {
+    const source = this.byNumber.get(n);
+    if (!source || source.media) return;
+    const memory = this.shownPages.get(n) ?? {
+      pages: new Set<string>(),
+      last: null,
+    };
+    for (const span of focus ? [...spans, focus] : spans)
+      for (let page = span.from; page <= span.to; page += 1)
+        memory.pages.add(pageKey(span.kind, page));
+    memory.last = focus ?? spans[0] ?? memory.last;
+    this.shownPages.set(n, memory);
+  }
+
+  /** What the tools showed of a paged text; undefined for a track or a text without pages. */
+  pagesShownOf(n: number): ShownPages | undefined {
+    return this.shownPages.get(n);
   }
 
   /** What the tools showed of a track source; undefined for a text or an unseen track. */

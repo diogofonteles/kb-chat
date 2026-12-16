@@ -1,0 +1,168 @@
+<section class="review" aria-labelledby="review-title">
+  <button
+    uiButton="ghost"
+    type="button"
+    (click)="back.emit(done())"
+    i18n="@@review.stop"
+  >
+    ← Parar por hoje
+  </button>
+  <h2 id="review-title" tabindex="-1" i18n="@@review.title">Revisão</h2>
+  <p class="visually-hidden" role="status">{{ announcement() }}</p>
+
+  @if (failure()) {
+    <ui-banner tone="err" role="alert" [title]="failure()" />
+  }
+  @if (offline.notice(); as notice) {
+    <ui-banner tone="warn" role="status" [title]="notice" />
+  }
+  @if (fromDevice()) {
+    <p class="offline" role="status" i18n="@@review.offline.device">
+      Sem rede: revisando a fila guardada neste aparelho. As respostas são
+      enviadas quando a rede voltar.
+    </p>
+  }
+  @if (offline.waiting() > 0) {
+    <p class="offline" role="status" i18n="@@review.offline.waiting">
+      {offline.waiting(), plural,
+        =1 {1 resposta esperando a rede}
+        other {{{ offline.waiting() }} respostas esperando a rede}
+      }
+    </p>
+  }
+
+  @if (loaded.error() && !kept()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@review.loadFailed"
+      title="Não consegui abrir a revisão de hoje."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        type="button"
+        (click)="loaded.reload()"
+        i18n="@@review.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  } @else if (loaded.isLoading() && !loaded.hasValue() && !kept()) {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@review.loading">Carregando…</span>
+    </div>
+  } @else if (card(); as current) {
+    <p class="progress" i18n="@@review.left">
+      {left(), plural, =1 {Falta 1 cartão} other {Faltam {{ left() }} cartões}}
+    </p>
+    <article class="card" [attr.data-card]="current.id">
+      <p class="meta">
+        <span class="kind">{{ kindLabels[current.kind] }}</span>
+        @if (current.subject) {
+          <span class="subject">{{ current.subject }}</span>
+        }
+      </p>
+      <div
+        id="review-front"
+        class="front answer"
+        tabindex="-1"
+        [innerHTML]="html(current.front)"
+      ></div>
+
+      @if (isOpen(current) && !revealed()) {
+        <label for="review-answer" i18n="@@review.answerLabel"
+          >Sua resposta</label
+        >
+        <textarea
+          id="review-answer"
+          class="ui-input"
+          rows="4"
+          maxlength="4000"
+          [value]="draft()"
+          (input)="typed($event)"
+        ></textarea>
+        <div class="actions">
+          <button
+            uiButton="primary"
+            type="button"
+            [disabled]="busy() || !draft().trim()"
+            (click)="correct(current)"
+            i18n="@@review.correct"
+          >
+            Corrigir
+          </button>
+          <button
+            uiButton="ghost"
+            type="button"
+            [disabled]="busy()"
+            (click)="reveal()"
+            i18n="@@review.showWithout"
+          >
+            Ver resposta sem corrigir
+          </button>
+        </div>
+      } @else if (!revealed()) {
+        <button
+          uiButton="primary"
+          type="button"
+          class="reveal"
+          (click)="reveal()"
+          i18n="@@review.show"
+        >
+          Mostrar resposta
+        </button>
+      } @else {
+        <section class="back" aria-labelledby="review-back">
+          <h3 id="review-back" tabindex="-1" i18n="@@review.backTitle">
+            Resposta
+          </h3>
+          <div class="answer" [innerHTML]="html(current.back)"></div>
+          @if (check(); as read) {
+            <div class="tutor" aria-labelledby="review-tutor">
+              <h3 id="review-tutor" i18n="@@review.tutorTitle">
+                Leitura do tutor
+              </h3>
+              <div class="answer" [innerHTML]="html(read.comment)"></div>
+            </div>
+          }
+          @if (current.source) {
+            <button type="button" class="source" (click)="openSource(current)">
+              <ui-icon name="book" [size]="16" />
+              <span i18n="@@review.source">Ver fonte</span>
+              <span class="source-label">{{ sourceLabel(current) }}</span>
+            </button>
+          }
+        </section>
+        <fieldset class="grades">
+          <legend i18n="@@review.gradeLegend">Como foi?</legend>
+          @for (one of grades; track one) {
+            <button
+              type="button"
+              class="grade"
+              [attr.data-grade]="one"
+              [class.suggested]="check()?.suggested === one"
+              [disabled]="busy()"
+              (click)="grade(current, one)"
+            >
+              {{ gradeLabels[one] }}
+              @if (check()?.suggested === one) {
+                <span class="hint" i18n="@@review.suggested">sugerida</span>
+              }
+            </button>
+          }
+        </fieldset>
+      }
+    </article>
+  } @else {
+    <ui-banner
+      tone="ok"
+      i18n-title="@@review.emptyTitle"
+      title="Nada para revisar agora"
+    >
+      <p i18n="@@review.empty">
+        Os cartões voltam no dia em que você precisa revê-los.
+      </p>
+    </ui-banner>
+  }
+</section>

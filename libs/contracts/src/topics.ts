@@ -31,6 +31,8 @@ export const topicSchema = z.object({
   canOpen: z.boolean().default(true),
   /** The person may rename it: a master any, others what they created (KBC-048). */
   canRename: z.boolean().default(false),
+  /** A master hid study mode here (KBC-200 D2): members are not offered it. */
+  studyHidden: z.boolean().optional(),
   /** Its main author (KBC-049 BR-2); a sub-collection shows its parent's. */
   mainAuthor: z
     .object({ slug: authorSlugSchema, name: z.string() })

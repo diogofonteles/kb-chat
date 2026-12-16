@@ -216,6 +216,46 @@ describe('DocumentPanel reading tools (KBC-003)', () => {
     expect(screen.queryByText('Contém uma descrição gerada')).toBeNull();
   });
 
+  it('KBC-199 AC-3: opened from "p. 12", shows the page and opens the PDF there', async () => {
+    await renderWith(
+      { citedPages: { kind: 'page', from: 12, to: 12 } },
+      aDocument({
+        original: { name: 'Lehninger cap 5.pdf', generatedDescription: false },
+      }),
+    );
+    expect(document.querySelector('.cited-pages')?.textContent).toMatch(
+      /Citado em\s+p\. 12/,
+    );
+    const link = screen.getByRole('link', { name: 'Ver original' });
+    expect(link.getAttribute('href')).toBe(`${URL}/original#page=12`);
+  });
+
+  it('KBC-199 AC-6: a photo cited as "p. 1" opens as it is, with no page in the link', async () => {
+    await renderWith(
+      { citedPages: { kind: 'page', from: 1, to: 1 } },
+      aDocument({
+        original: { name: 'quadro.jpg', generatedDescription: false },
+      }),
+    );
+    expect(screen.getByText(/p\. 1/)).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Ver original' }).getAttribute('href'),
+    ).toBe(`${URL}/original`);
+  });
+
+  it('KBC-199: a slide is named, and the presentation opens without a page', async () => {
+    await renderWith(
+      { citedPages: { kind: 'slide', from: 7, to: 7 } },
+      aDocument({
+        original: { name: 'aula 3.pptx', generatedDescription: false },
+      }),
+    );
+    expect(screen.getByText(/slide 7/)).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Ver original' }).getAttribute('href'),
+    ).toBe(`${URL}/original`);
+  });
+
   it('has no "Ver original" without one', async () => {
     await renderWith({});
     expect(screen.queryByRole('link', { name: 'Ver original' })).toBeNull();

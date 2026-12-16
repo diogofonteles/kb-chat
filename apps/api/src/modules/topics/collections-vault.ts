@@ -47,6 +47,16 @@ export class CollectionsVault implements VaultReaderPort {
     return this.vault.readDocument(topic, id);
   }
 
+  /** The collection map's status (KBC-142), read through: a wrapper never hides the map. */
+  readMapStatus(topic: string): Promise<string | null> {
+    return this.vault.readMapStatus?.(topic) ?? Promise.resolve(null);
+  }
+
+  /** A file of the collection map, for study mode (KBC-200). */
+  readMapFile(topic: string, path: string): Promise<string | null> {
+    return this.vault.readMapFile?.(topic, path) ?? Promise.resolve(null);
+  }
+
   findOriginal(
     topic: string,
     original: { readonly sha256: string; readonly extension: string },

@@ -1,13 +1,21 @@
 import {
   SOURCE_CITATION,
   clockSeconds,
+  parsePageCitation,
+  type PageCitation,
+  type PageSpan,
   snapToSegment,
   wholeSentences,
   type AnswerSource,
   type TrackPassage,
 } from '@kb-chat/contracts';
 import type { ShelfSegment, TrackShelf } from '../../ports/track-shelf.js';
-import type { ShownPassages, SourceBook } from './source-book.js';
+import {
+  pageKey,
+  type ShownPages,
+  type ShownPassages,
+  type SourceBook,
+} from './source-book.js';
 
 interface Citation {
   readonly n: number;
@@ -70,21 +78,78 @@ export function resolvePassages(input: PassageInput): AnswerSource[] {
 }
 
 /**
- * The turn's sources with their passages, once the answer is written; null when no track
- * is cited (nothing to send again).
+ * Which pages a citation of a paged text stands for (KBC-199): the written page or range only
+ * when every page of it was shown to the model for that source in this turn; else the last
+ * passage shown of it (a plain [n] too); else none.
+ */
+function pagesOf(at: string, shown: ShownPages): PageSpan | null {
+  const written = parsePageCitation(at);
+  if (written) {
+    let seen = true;
+    for (let page = written.from; page <= written.to && seen; page += 1)
+      seen = shown.pages.has(pageKey(written.kind, page));
+    if (seen) return written;
+  }
+  return shown.last;
+}
+
+export interface PageInput {
+  readonly answer: string;
+  readonly sources: readonly AnswerSource[];
+  readonly shownOf: (n: number) => ShownPages | undefined;
+}
+
+/**
+ * Every "[n@p.12]", "[n@slide 7]" and "[n]" of a paged text becomes its cited pages, once
+ * each, in the answer's order (KBC-199 FR-3). Tracks, texts without pages and texts whose
+ * pages were never shown are left as they are.
+ */
+export function resolvePages(input: PageInput): AnswerSource[] {
+  const citations = citationsOf(input.answer);
+  return input.sources.map((source) => {
+    if (source.media) return source;
+    const shown = input.shownOf(source.n);
+    if (!shown) return source;
+    const pages: PageCitation[] = [];
+    for (const citation of citations.filter((one) => one.n === source.n)) {
+      if (pages.some((one) => one.at === citation.at)) continue;
+      const span = pagesOf(citation.at, shown);
+      if (span) pages.push({ at: citation.at, ...span });
+    }
+    return pages.length > 0 ? { ...source, pages } : source;
+  });
+}
+
+/**
+ * The turn's sources with the cited tracks' passages and the paged texts' pages, once the
+ * answer is written; null when neither is cited (nothing to send again).
  */
 export function resolveTurnPassages(
   answer: string,
   { book, tracks }: { readonly book: SourceBook; readonly tracks?: TrackShelf },
 ): AnswerSource[] | null {
-  if (!tracks) return null;
-  const sources = book.list();
-  if (!sources.some((source) => source.media)) return null;
-  const resolved = resolvePassages({
+  let sources = book.list();
+  let changed = false;
+  if (tracks && sources.some((source) => source.media)) {
+    const resolved = resolvePassages({
+      answer,
+      sources,
+      shownOf: (n) => book.shownOf(n),
+      segmentsOf: (mediaId) => tracks.segmentsOf(mediaId),
+    });
+    if (resolved.some((source) => source.passages)) {
+      sources = resolved;
+      changed = true;
+    }
+  }
+  const paged = resolvePages({
     answer,
     sources,
-    shownOf: (n) => book.shownOf(n),
-    segmentsOf: (mediaId) => tracks.segmentsOf(mediaId),
+    shownOf: (n) => book.pagesShownOf(n),
   });
-  return resolved.some((source) => source.passages) ? resolved : null;
+  if (paged.some((source) => source.pages)) {
+    sources = paged;
+    changed = true;
+  }
+  return changed ? sources : null;
 }

@@ -1,0 +1,64 @@
+<section class="panel" aria-labelledby="import-title">
+  <h2 id="import-title" i18n="@@course.import.title">
+    Importar a matriz curricular
+  </h2>
+  <p class="muted" i18n="@@course.import.lead">
+    Envie o PDF da matriz do seu curso. A sua IA lê as disciplinas e você
+    confere tudo antes de salvar.
+  </p>
+  <label class="field">
+    <span i18n="@@course.import.semester">Em que semestre você está?</span>
+    <input
+      class="ui-input"
+      type="number"
+      min="1"
+      max="20"
+      [value]="semester()"
+      (change)="setSemester($event)"
+    />
+  </label>
+  <label class="field">
+    <span i18n="@@course.import.file">PDF da matriz (até 5 MB)</span>
+    <input
+      type="file"
+      accept="application/pdf"
+      [disabled]="busy()"
+      (change)="choose($event)"
+    />
+  </label>
+
+  @if (reading(); as current) {
+    <p class="estimate" role="status">
+      <span i18n="@@course.import.pages"
+        >{current.pages, plural,
+          =1 {1 página}
+          other {{{ current.pages }} páginas}
+
+        }.</span
+      >&ngsp;{{ cost(current) }}
+    </p>
+    <button
+      uiButton="primary"
+      type="button"
+      [disabled]="busy()"
+      (click)="readIt()"
+      i18n="@@course.import.read"
+    >
+      Ler as disciplinas
+    </button>
+  }
+  @if (busy()) {
+    <p class="muted" role="status" i18n="@@course.import.busy">Lendo…</p>
+  }
+  @if (failure()) {
+    <p class="uncovered" role="alert">{{ failure() }}</p>
+  }
+  <button
+    uiButton="ghost"
+    type="button"
+    (click)="typeInstead.emit(semester())"
+    i18n="@@course.import.type"
+  >
+    Digitar a grade
+  </button>
+</section>

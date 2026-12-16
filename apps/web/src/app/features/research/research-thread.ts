@@ -13,7 +13,7 @@ import {
   viewChild,
   viewChildren,
 } from '@angular/core';
-import type { AnswerSource, DocumentRef } from '@kb-chat/contracts';
+import type { AnswerSource, DocumentRef, PageSpan } from '@kb-chat/contracts';
 import { ChatStore, type CitedSource } from '@features/chat/chat-store.js';
 import { DocumentPanel } from '@features/document/document-panel.js';
 import { TrackPassagePanel } from '@features/media/track-passage/track-passage-panel.js';
@@ -29,6 +29,21 @@ export interface SourceOpening {
   readonly sources: readonly CitedSource[];
   /** The citation or row that opened it: the focus goes back there (FR-2). */
   readonly trigger: HTMLElement | null;
+  /** The page or slide its citation names in a paged text (KBC-199 FR-3). */
+  readonly pages?: PageSpan;
+}
+
+/** A text source of an answer, with the first page it cites (KBC-199): "Fonte ‹ ›" keeps it. */
+function citedText({ n, id, title, pages }: AnswerSource): CitedSource {
+  const [first] = pages ?? [];
+  return first
+    ? {
+        n,
+        id,
+        title,
+        pages: { kind: first.kind, from: first.from, to: first.to },
+      }
+    : { n, id, title };
 }
 
 /** Below this width a source opens in the reading sheet over the answer (FR-2). */
@@ -67,6 +82,8 @@ interface Reading {
   readonly at: string;
   /** The citation or chip that opened it: the focus goes back there. */
   readonly trigger: HTMLElement | null;
+  /** A paged text's page its citation named (KBC-199); a tab chosen shows its first one. */
+  readonly pages?: PageSpan;
 }
 
 /**
@@ -190,6 +207,7 @@ interface Reading {
             [documentId]="open.current.id"
             [fallbackTitle]="open.current.title"
             [highlight]="open.question"
+            [citedPages]="open.pages ?? null"
             [inSheet]="true"
             [sourceMode]="true"
             (closed)="closeSheet()"
@@ -282,12 +300,13 @@ export class ResearchThread {
   protected openSource(turn: ResearchTurn, opened: OpenedSource): void {
     const sources = citedSources(turn)
       .filter((source) => !source.media)
-      .map(({ n, id, title }) => ({ n, id, title }));
+      .map(citedText);
     const opening: SourceOpening = {
       doc: { id: opened.id, title: opened.title },
       question: turn.question,
       sources,
       trigger: opened.trigger,
+      ...(opened.pages && { pages: opened.pages }),
     };
     const tabs = citedSources(turn);
     const current = tabs.find((source) => source.id === opened.id);
@@ -301,6 +320,7 @@ export class ResearchThread {
       current,
       at: '',
       trigger: opened.trigger,
+      ...(opened.pages && { pages: opened.pages }),
     });
   }
 
@@ -345,6 +365,7 @@ export class ResearchThread {
           ...open,
           current: source,
           at: source.passages?.[0]?.at ?? '',
+          pages: citedText(source).pages,
         },
     );
   }

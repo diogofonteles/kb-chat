@@ -15,6 +15,7 @@ import {
   type AnswerSource,
   type DocumentRef,
   type MediaHit,
+  type PageSpan,
   type SearchConversation,
   type SearchKind,
   type SearchFilters,
@@ -79,11 +80,14 @@ export interface OpenDocument {
   readonly sources?: readonly CitedSource[];
   /** Near-identical copies of the result that opened it ("Cópias" in its right panel). */
   readonly copies?: readonly DocumentRef[];
+  /** The cited page or slide of a paged text (KBC-199 FR-3): "p. 12" beside its title. */
+  readonly pages?: PageSpan;
 }
 
-/** A text source of an AI answer, by its citation number. */
+/** A text source of an AI answer, by its citation number, with its first cited page. */
 export interface CitedSource extends DocumentRef {
   readonly n: number;
+  readonly pages?: PageSpan;
 }
 
 /** A cited track open in the reading panel on its passage (KBC-099, T22). */
@@ -490,6 +494,7 @@ export class ChatStore {
     cited: {
       readonly question: string;
       readonly sources: readonly CitedSource[];
+      readonly pages?: PageSpan;
     },
   ): void {
     this.open(topic, doc);
@@ -499,15 +504,21 @@ export class ChatStore {
           ...current,
           question: cited.question,
           sources: cited.sources,
+          ...(cited.pages && { pages: cited.pages }),
         },
     );
   }
 
   /** "Fonte ‹ ›": another source of the same answer, in the same place (no way back). */
-  switchSource(doc: DocumentRef): void {
+  switchSource(doc: DocumentRef & { readonly pages?: PageSpan }): void {
     const current = this.openState();
     if (!current?.sources) return;
-    this.openState.set({ ...current, id: doc.id, title: doc.title });
+    this.openState.set({
+      ...current,
+      id: doc.id,
+      title: doc.title,
+      pages: doc.pages,
+    });
   }
 
   /** "Abrir documento": the source becomes the document page, without the answer's list. */

@@ -29,7 +29,7 @@ import {
   type Observable,
 } from 'rxjs';
 import { BookmarksApi } from './bookmarks-api.js';
-import { MediaEngine } from './media-engine.js';
+import { MediaEngine, libraryIdOf } from './media-engine.js';
 import { PlayerAnnouncer } from './player-announcer.js';
 
 /** How long "Desfazer" stays after a bookmark is deleted (FR-4). */
@@ -129,7 +129,7 @@ export class BookmarksStore {
         takeUntilDestroyed(),
       )
       .subscribe();
-    toObservable(computed(() => this.engine.source()?.id ?? null))
+    toObservable(computed(() => libraryIdOf(this.engine.source())))
       .pipe(
         distinctUntilChanged(),
         tap(() => this.leave()),

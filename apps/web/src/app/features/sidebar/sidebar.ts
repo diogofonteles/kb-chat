@@ -38,6 +38,7 @@ import { AccessRequestsStore } from '@core/auth/access-requests-store.js';
 import { SettingsButton } from '@features/settings/settings-button.js';
 import { SettingsStore } from '@features/settings/settings-store.js';
 import { SessionStore } from '@core/auth/session-store.js';
+import { studyPagePath } from '@core/api/study-api.js';
 import {
   ALL_COLLECTIONS_PARAM,
   ALL_COLLECTIONS_VALUE,
@@ -567,6 +568,24 @@ export class Sidebar {
     this.acted.emit('media');
   }
 
+  /** Study mode (KBC-200 FR-1): for whoever has "Pesquisa com IA" (D2). */
+  protected readonly canStudy = computed(() => this.session.can('research'));
+  /** Study mode is offered in `topic` (D2: not where a master hid it, to members). */
+  protected studyOffered(topic: string): boolean {
+    if (!this.canStudy()) return false;
+    if (this.session.me()?.role === 'master') return true;
+    return !this.chat.topicList().find((one) => one.slug === topic)
+      ?.studyHidden;
+  }
+  protected readonly studyLabel = $localize`:@@library.study:Estudar este acervo`;
+  protected readonly studyPath = studyPagePath;
+
+  /** "Estudar este acervo" from a collection's ⋯ (KBC-200 FR-1). */
+  protected studyIn(topic: Topic): void {
+    this.acted.emit('media');
+    void this.router.navigate([studyPagePath(topic.slug)]);
+  }
+
   /** "Criar e adicionar conteúdo" (KBC-184): the new collection's page of content. */
   protected addTo(topic: Topic): void {
     this.acted.emit('media');
@@ -628,7 +647,7 @@ export class Sidebar {
   }
 
   protected signOut(): void {
-    this.signOutAction.run();
+    void this.signOutAction.run();
   }
 
   private readFolded(): ReadonlySet<string> {

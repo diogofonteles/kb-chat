@@ -79,6 +79,17 @@ of every section (BR-4). YouTube links are refused: they go through the transcri
   `nova-alexandria-transcriber-kb`). It is never printed, logged or put in argv.
 - `--provider claude` or `--provider codex` use the owner's subscription through the CLI. The
   prompt goes on stdin, and the CLI runs in an empty temporary folder.
+- `claude -p` runs lean: the request's instructions are the whole system prompt (from a file),
+  and the CLI loads no settings, plugins, hooks, MCP servers, skills or saved session. One real
+  sections window took about 8,000 input tokens this way and 150,000 before (KBC-200).
+- Another Claude account: sign it in once in its own folder, then give the run that folder.
+  `kb-map` refuses to start when that folder has no account signed in, before any call.
+
+  ```bash
+  CLAUDE_CONFIG_DIR=~/.claude-map claude        # once: /login with the other account, then /exit
+  CLAUDE_CONFIG_DIR=~/.claude-map kb-map --vault <vault> backfill <topic> --provider claude ...
+  ```
+
 - `--max-usd <n>` is a hard budget. The run stops before a call that would pass it, keeps what
   it saved, and exits 3. Run the command again to resume, since every step is incremental.
   Codex reports no cost, so `--max-usd` cannot limit it.

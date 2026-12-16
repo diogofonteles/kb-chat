@@ -85,3 +85,10 @@ export function startOfAppMonth(now: Date, timeZone = APP_TIME_ZONE): Date {
   const { year, month } = partsIn(now, timeZone);
   return midnightOf({ year, month, day: 1 }, timeZone);
 }
+
+/** The day `now` falls in, in the app's zone, as AAAA-MM-DD (KBC-207: deadlines). */
+export function appDayOf(now: Date, timeZone = APP_TIME_ZONE): string {
+  const { year, month, day } = partsIn(now, timeZone);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${year}-${pad(month)}-${pad(day)}`;
+}

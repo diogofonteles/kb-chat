@@ -1,5 +1,6 @@
 import type {
   SearchHit,
+  PageSpan,
   SearchHitMedia,
   SearchKind,
   SearchRequest,
@@ -41,7 +42,7 @@ import {
   type Candidate,
   type CopyGroup,
 } from './refine.js';
-import { cleanSnippet } from './snippet.js';
+import { cleanSnippet, snippetPages } from './snippet.js';
 import { trackSnippet } from './track-snippet.js';
 import type { LevelView } from '../access-levels/index.js';
 import {
@@ -432,7 +433,9 @@ export class SearchService {
       snippet: track?.snippet ?? cleanSnippet(hit.snippet, source),
       score: rankScore(rank),
       copies: copies.map((copy) => ({ id: copy.id, title: copy.title })),
-      ...(track && { media: track.media }),
+      ...(track
+        ? { media: track.media }
+        : pagesOf(hit.snippet, { ...source, original: entry.original })),
       ...levelOf(view, topic, entry.id),
     };
   }
@@ -457,6 +460,15 @@ export class SearchService {
     const text = await this.deps.vault.readDocument(topic, id);
     return text === null ? '' : splitFrontmatter(text).body;
   }
+}
+
+/** A paged text's hit names the snippet's page (KBC-199 FR-2); a track's never does. */
+function pagesOf(
+  raw: string,
+  source: Parameters<typeof snippetPages>[1],
+): { pages?: PageSpan } {
+  const pages = snippetPages(raw, source);
+  return pages ? { pages } : {};
 }
 
 /**

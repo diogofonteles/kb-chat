@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "nodes": [
+    {
+      "id": "principios",
+      "name": "Princípios Herméticos",
+      "description": "",
+      "parent": null
+    },
+    {
+      "id": "lei-do-ritmo",
+      "name": "Lei do Ritmo",
+      "description": "O fluxo e refluxo em todas as coisas.",
+      "parent": "principios"
+    },
+    { "id": "cabala", "name": "Cabala", "description": "", "parent": null }
+  ],
+  "assignments": {}
+}

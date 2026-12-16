@@ -65,6 +65,25 @@ snapshot_media() {
 }
 snapshot_media
 
+# Study mode's database (KBC-200, ADR 0043): the same consistent snapshot, kept in
+# state/backup/study.db; the live file (and its WAL) stays out of the archive.
+snapshot_study() {
+  [ -f "$ROOT/state/study.db" ] || return 0
+  local api
+  api="$(docker ps -q -f label=com.docker.compose.project=kb-chat -f label=com.docker.compose.service=api | head -n 1)"
+  [ -n "$api" ] || die "the study database exists but the api container is not running"
+  docker exec "$api" node --disable-warning=ExperimentalWarning -e "
+    const fs = require('node:fs');
+    const { DatabaseSync } = require('node:sqlite');
+    fs.mkdirSync('/data/state/backup', { recursive: true });
+    fs.rmSync('/data/state/backup/study.db', { force: true });
+    const db = new DatabaseSync('/data/state/study.db', { readOnly: true });
+    db.exec(\"VACUUM INTO '/data/state/backup/study.db'\");
+    db.close();
+  " || die "could not snapshot the study database"
+}
+snapshot_study
+
 # Paths relative to ROOT, so a restore lands in the same place; missing ones are skipped.
 paths=()
 for path in state claude codex media/backup/media.db deploy/.env deploy/release.env deploy/releases.log board/data board/hub.env; do
@@ -74,7 +93,7 @@ done
 # Streamed straight into age: the plaintext archive (with .env) never touches the disk.
 # State files are written atomically (temp + rename); a .jsonl may end in a partial line,
 # which the readers skip.
-tar -C "$ROOT" --create --zstd --file - "${paths[@]}" |
+tar -C "$ROOT" --create --zstd --exclude='state/study.db' --exclude='state/study.db-*' --file - "${paths[@]}" |
   age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$work/state.age"
 size="$(du -h "$work/state.age" | cut -f1)"
 

@@ -64,3 +64,7 @@ Platform constraints (benchmark §4): no Background Fetch in Safari or Firefox; 
 - E2E (Playwright, Google Chrome and WebKit): download audio and video, go offline (`context.setOffline(true)`), reload, play and seek; interrupt a download and resume; revoke the permission and see the copy deleted on the next start.
 - Real devices before production (owner): iPhone Safari and Home Screen app, Android Chrome, airplane mode.
 - `KB_CHAT_OFFLINE=off` (default until KBC-056 ships) registers no grant route and serves the self-unregistering worker.
+
+## Note (KBC-208)
+
+The app now registers a service worker for its shell (ADR 0043 §15). It keeps no media and no API answer: downloads for offline listening still follow this record.

@@ -142,6 +142,8 @@ export const BODIES: Readonly<Record<string, readonly object[]>> = {
  */
 export const WRITE_BODIES: Readonly<Record<string, (ids: BodyIds) => object>> =
   {
+    // A card patch must change something (KBC-203).
+    'PATCH /api/v1/topics/:topic/study/cards/:id': () => ({ suspended: true }),
     'POST /api/v1/topics/:topic/document-levels': (ids) => ({
       ids: [{ topic: 'hermetismo', id: ids.document }],
       level: 'qs',
@@ -155,6 +157,15 @@ export const WRITE_BODIES: Readonly<Record<string, (ids: BodyIds) => object>> =
       into: 2,
     }),
     'PUT /api/v1/media/preferences': () => ({ speed: 1 }),
+    // A goal card has 3 to 8 lines (KBC-200).
+    'PUT /api/v1/topics/:topic/study/goal': () => ({
+      answers: { purpose: 'lua' },
+      card: [
+        'Vou conseguir a lua',
+        'Vou conseguir o sol',
+        'Vou conseguir a tábua',
+      ],
+    }),
     'POST /api/v1/topics/:topic/media': (ids) => ({
       title: 'Envio da Ana',
       author: null,
@@ -231,6 +242,20 @@ export const NO_CONTENT: Readonly<Record<string, string>> = {
   'GET /api/v1/media-worker/jobs/:id/audio': WORKER,
   'GET /api/v1/media-worker/jobs/:id/audio/:mediaId': WORKER,
   'GET /api/v1/media-worker/jobs/:id/voice-profiles': WORKER,
+  'GET /api/v1/topics/:topic/study/lessons/:node':
+    "a subject of the collection map, and this world has no map; a lesson's sources are held to the level in the study tests (KBC-200)",
+  'GET /api/v1/topics/:topic/study/lessons/:node/audio':
+    "a stored lesson's audio, and this world has no map, so no lesson; it reads the lesson through the same level check, and the file is served to its person only, in the study tests (KBC-208)",
+  'GET /api/v1/topics/:topic/study/lessons/:node/audio/file':
+    "a stored lesson's audio file, and this world has no map, so no lesson; served to its person only, in the study tests (KBC-208)",
+  'GET /api/v1/topics/:topic/study/plan':
+    "a person's plan over the path of a collection map, and this world has no map; subjects above the level are left out with the path in the study tests (KBC-206)",
+  'GET /api/v1/study/course/plan':
+    "a person's plan across the goals of their own course grid, which the probe never saves; a collection the person stops seeing leaves it as removed, with no title, in the course tests (KBC-207 BR-5)",
+  'GET /api/v1/topics/:topic/study/progress':
+    "a person's progress over the path of a collection map, and this world has no map; subjects above the level are left out in the study tests (KBC-205)",
+  'GET /api/v1/topics/:topic/study/tutor/:node':
+    "a lesson's tutor conversation, and this world has no map; a message citing a source above the level is left out in the study tests (KBC-204 BR-5)",
   'GET /mcp/turn':
     'a lent model by the turn token on loopback only; its tools are the research tools, probed through the research stream',
   'GET /mcp/turns/:token':
@@ -261,6 +286,8 @@ const paramValues = (
   if (route.includes('/documents/:id')) return candidates.documents;
   if (route.includes('/media/:id')) return candidates.media;
   if (route.includes('/conversations/:id')) return candidates.conversations;
+  // A review card's id is a number (KBC-203): one nobody has, so the handler answers.
+  if (route.includes('/study/cards/:id')) return ['999999'];
   return [UNKNOWN_MEDIA];
 };
 
