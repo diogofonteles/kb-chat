@@ -14,7 +14,7 @@ import {
   formatPages,
   studyLessonSchema,
   type AnswerSource,
-  type PageSpan,
+  type StudyMoreKind,
   type ResearchEvent,
   type StudyClose,
 } from '@kb-chat/contracts';
@@ -33,13 +33,10 @@ import {
 import { SpendStore } from '@core/spend/spend-store.js';
 import { UiBanner, UiButton, UiIcon } from '@ui/index.js';
 import { studyPayer } from './study-payer.js';
+import { StudyActivities } from './study-activities.js';
+import type { LessonOpening } from './study-lesson-opening.js';
 
-/** A source of the lesson opened beside it, at the page it was cited (KBC-199). */
-export interface LessonOpening {
-  readonly id: string;
-  readonly title: string;
-  readonly pages: PageSpan | null;
-}
+export type { LessonOpening } from './study-lesson-opening.js';
 
 interface Segment {
   readonly segment: number;
@@ -53,7 +50,7 @@ interface Segment {
  */
 @Component({
   selector: 'app-study-lesson',
-  imports: [UiBanner, UiButton, UiIcon],
+  imports: [UiBanner, UiButton, UiIcon, StudyActivities],
   templateUrl: './study-lesson.html',
   styleUrl: './study-lesson.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -107,6 +104,11 @@ export class StudyLesson {
   /** Who pays for the lesson and how much is left today (BR-4), before "Gerar aula". */
   protected readonly payer = studyPayer();
 
+  /** A lesson holds at most this many activities (the contract's cap). */
+  protected readonly maxActivities = 40;
+  /** "Explique de outro jeito", "Mais um exemplo", "Mais difícil" (BR-5), streamed below. */
+  protected readonly adding = signal<StudyMoreKind | null>(null);
+
   protected readonly summary = signal('');
   protected readonly closing = signal(false);
   protected readonly closed = signal<StudyClose | null>(null);
@@ -138,11 +140,37 @@ export class StudyLesson {
       });
   }
 
+  /** BR-5: one more activity of the kind asked, kept with the lesson. */
+  protected more(kind: StudyMoreKind): void {
+    if (this.adding()) return;
+    this.adding.set(kind);
+    this.failure.set('');
+    this.segments.set([]);
+    this.liveSources.set([]);
+    this.api
+      .more(this.topic(), this.node(), kind)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (event) => this.take(event),
+        error: (err: unknown) => this.fail(errorMessage(toUiErrorCode(err))),
+        complete: () => {
+          this.adding.set(null);
+          this.spend.refresh(1000);
+          if (!this.failure())
+            this.announcement.set(
+              $localize`:@@study.moreReady:Nova atividade no fim da aula, depois das que já estavam.`,
+            );
+          this.lesson.reload();
+        },
+      });
+  }
+
   /** A citation of the lesson opens its source at the page it names. */
   protected cite(event: MouseEvent): void {
     const n = citedSource(event.target);
     if (n === null) return;
-    const sources = this.writing() ? this.liveSources() : this.sources();
+    const live = this.writing() || this.adding() !== null;
+    const sources = live ? this.liveSources() : this.sources();
     const source = sources.find((s) => s.n === n);
     if (!source) return;
     event.preventDefault();
@@ -206,6 +234,7 @@ export class StudyLesson {
 
   private fail(message: string): void {
     this.writing.set(false);
+    this.adding.set(null);
     this.failure.set(message);
   }
 }

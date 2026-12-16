@@ -243,6 +243,15 @@
           (study)="study($event.node, $event.name)"
         />
 
+        @if (current.interleaved.offered) {
+          <app-study-interleaved
+            [topic]="slug()"
+            [list]="current.interleaved"
+            (opened)="opened.set($event)"
+            (changed)="refresh()"
+          />
+        }
+
         @if (!current.path && current.subjects.length) {
           <section class="subjects" aria-labelledby="subjects-title">
             <h2 id="subjects-title" tabindex="-1" i18n="@@study.subjects">

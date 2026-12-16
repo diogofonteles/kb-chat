@@ -6,8 +6,11 @@ import {
 } from '../modules/research/index.js';
 import {
   COMMENT_START,
+  CORRECTION_START,
   DRAFT_START,
+  INTERLEAVED_START,
   LESSON_START,
+  MORE_START,
   PATH_START,
 } from '../modules/study/study-prompts.js';
 import type {
@@ -230,8 +233,22 @@ function pageAnchor(output: string, question: string): string | null {
  */
 function studySubject(question: string): string | null {
   const first = question.split('\n', 1)[0] ?? '';
-  for (const start of [LESSON_START, DRAFT_START, COMMENT_START, PATH_START])
-    if (first.startsWith(start)) return first.slice(start.length).trim();
+  for (const start of [
+    LESSON_START,
+    DRAFT_START,
+    COMMENT_START,
+    PATH_START,
+    CORRECTION_START,
+    MORE_START,
+    INTERLEAVED_START,
+  ])
+    if (first.startsWith(start)) {
+      const rest = first.slice(start.length).trim();
+      // An interleaved list names several subjects: the stub looks up the first.
+      return start === INTERLEAVED_START
+        ? (rest.split(';')[0] ?? rest).trim()
+        : rest;
+    }
   return null;
 }
 
@@ -247,10 +264,66 @@ function studyText(question: string, cited: string): string | null {
     ].join('\n');
   if (question.startsWith(COMMENT_START))
     return `A síntese acerta o essencial ${cited}. Reveja os números do material. Depois siga para o próximo assunto.`;
+  return activityText(question, subject, cited) ?? lessonText(subject, cited);
+}
+
+/** KBC-202: a lesson in sections, each exercise keyed in "## Gabarito". */
+function lessonText(subject: string, cited: string): string {
   return [
+    '## Explicação',
     `${subject}: segundo o material, o assunto é tratado assim ${cited}.`,
     '> **Explicação do tutor:** pense nisso como uma linha de produção, em que cada etapa prepara a seguinte.',
+    '## Exemplo resolvido',
+    `Uma glicose dá 4 ATP na fase de pagamento e gasta 2 na de investimento: saldo de 2 ATP ${cited}.`,
+    '## Exercício com passos faltando',
+    'Investimento: ___ ATP gastos. Pagamento: 4 ATP. Saldo: ___ ATP.',
+    '## Exercício aberto',
+    `Qual é o saldo de ATP de ${subject}? Explique a conta.`,
+    '## Pergunta sem consulta',
+    `Sem olhar o material: o que acontece em ${subject}?`,
+    '## Gabarito',
+    `3: 2 gastos; saldo de 2 ATP ${cited}`,
+    `4: saldo de 2 ATP: 4 produzidos menos 2 gastos ${cited}`,
+    `5: a ideia central do material sobre ${subject} ${cited}`,
   ].join('\n\n');
+}
+
+/** KBC-202: right when the answer has the key's first number. */
+function correctionText(question: string, cited: string): string {
+  const key = /Gabarito e critério: (.*)/u.exec(question)?.[1] ?? '';
+  const answer =
+    /Resposta do estudante: «([\s\S]*)»/u.exec(question)?.[1] ?? '';
+  const number = /\d+/u.exec(key)?.[0];
+  const right =
+    number !== undefined && new RegExp(`\\b${number}\\b`, 'u').test(answer);
+  return right
+    ? `Nota: 1\nTipo de erro: nenhum\nComentário: Certo: é o que o material diz ${cited}.`
+    : `Nota: 0\nTipo de erro: lacuna conceitual\nComentário: O saldo não é esse: o material conta ${number ?? 'outro valor'} ${cited}.`;
+}
+
+/** KBC-202: a correction, one more activity, or an interleaved list. */
+function activityText(
+  question: string,
+  subject: string,
+  cited: string,
+): string | null {
+  if (question.startsWith(CORRECTION_START))
+    return correctionText(question, cited);
+  if (question.startsWith(MORE_START))
+    return /mais difícil/u.test(question)
+      ? `## Exercício aberto\n\nCalcule o saldo de ${subject} a partir de duas glicoses.\n\n## Gabarito\n\n1: saldo de 4 ATP ${cited}`
+      : `## Explicação\n\nOutro jeito de ver ${subject}: como um orçamento, em que se gasta antes de ganhar ${cited}.`;
+  if (question.startsWith(INTERLEAVED_START))
+    return [
+      '## Exercício aberto',
+      'Quantos ATP de saldo uma glicose dá?',
+      '## Exercício aberto',
+      'O que uma enzima muda numa reação?',
+      '## Gabarito',
+      `1: 2 ATP ${cited}`,
+      `2: a energia de ativação ${cited}`,
+    ].join('\n\n');
+  return null;
 }
 
 /**

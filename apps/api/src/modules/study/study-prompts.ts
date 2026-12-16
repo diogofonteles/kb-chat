@@ -17,6 +17,9 @@ export const LESSON_START = 'Aula de estudo sobre:';
 export const DRAFT_START = 'Cartão de metas de estudo para:';
 export const COMMENT_START = 'Comentário do tutor sobre a síntese de:';
 export const PATH_START = 'Percurso de estudo para:';
+export const CORRECTION_START = 'Correção de exercício sobre:';
+export const MORE_START = 'Mais uma atividade sobre:';
+export const INTERLEAVED_START = 'Lista intercalada sobre:';
 
 /** A source of the subject's dossier the person may see, where the dossier places it. */
 export interface LessonSource {
@@ -24,7 +27,7 @@ export interface LessonSource {
   readonly pages: PageSpan | null;
 }
 
-const MAX_LESSON_WORDS = 600;
+const MAX_LESSON_WORDS = 900;
 
 export function lessonQuestion(input: {
   readonly name: string;
@@ -48,6 +51,84 @@ export function lessonQuestion(input: {
     '- Toda afirmação que vem do acervo leva a citação da fonte com a página, como [1@p.12].',
     `- Exemplos e analogias que você criar vão num parágrafo à parte que começa com "> **${TUTOR_MARK}**", sem citação.`,
     '- Se o acervo não trouxer trechos suficientes, diga o que falta consultar e não invente.',
+    '',
+    ...ACTIVITIES_FORMAT,
+  ].join('\n');
+}
+
+/** KBC-202 BR-1, BR-2, BR-3: the lesson's sections, each exercise with its key from the sources. */
+const ACTIVITIES_FORMAT = [
+  'Organize a aula nestas seções, nesta ordem, cada uma com o título exatamente assim:',
+  '## Explicação — curta, com as citações.',
+  '## Exemplo resolvido — um problema resolvido passo a passo, comentado, com as citações.',
+  '## Exercício com passos faltando — o mesmo tipo de problema com dois ou três passos em branco (___).',
+  '## Exercício aberto — um problema parecido, sem apoio.',
+  '## Pergunta sem consulta — uma pergunta curta para responder de memória.',
+  'Quando o assunto pedir, acrescente "## Múltipla escolha" (alternativas a) a d), pedindo a justificativa) ou "## Caso" (um caso aplicado).',
+  'Por último, "## Gabarito": uma linha por seção de exercício, com o número da seção contando todas desde a primeira (por exemplo "3: …"), com a resposta esperada, o critério de correção e a citação da fonte. O estudante não vê o gabarito.',
+];
+
+/** A correction (FR-2): the activity, its key, the answer; the grade, the error kind and the source. */
+export function correctionQuestion(input: {
+  readonly name: string;
+  readonly activity: string;
+  readonly key: string;
+  readonly answer: string;
+}): string {
+  return [
+    `${CORRECTION_START} ${input.name}`,
+    '',
+    'Atividade:',
+    input.activity,
+    '',
+    `Gabarito e critério: ${input.key || 'não há; corrija pelo acervo.'}`,
+    `Resposta do estudante: «${input.answer}»`,
+    '',
+    'Corrija a resposta pelo acervo e responda só com estas três linhas:',
+    'Nota: <de 0 a 1, como 0,5>',
+    'Tipo de erro: <nenhum, distração, lacuna conceitual ou falha de transferência>',
+    'Comentário: <até 3 frases: o que está certo, o que falta e onde está no acervo, com a citação da fonte com a página, como [1@p.12]>',
+    'Distração é um erro de conta ou de leitura de quem sabe o conceito; lacuna conceitual é não saber o conceito; falha de transferência é saber o conceito e não aplicá-lo a um caso novo.',
+  ].join('\n');
+}
+
+const MORE_ASKS: Readonly<Record<string, string>> = {
+  another_way:
+    'Explique o assunto de outro jeito: outro caminho, outra comparação, sem repetir a explicação da aula. Título: "## Explicação".',
+  another_example:
+    'Escreva mais um exemplo resolvido, diferente do da aula. Título: "## Exemplo resolvido".',
+  harder:
+    'Escreva um exercício mais difícil que os da aula. Título: "## Exercício aberto", e depois "## Gabarito" com "1: <resposta e critério, com a citação>".',
+};
+
+/** BR-5: one more activity of the kind asked, from the same sources. */
+export function moreQuestion(input: {
+  readonly name: string;
+  readonly kind: string;
+  readonly lesson: string;
+}): string {
+  return [
+    `${MORE_START} ${input.name}`,
+    '',
+    MORE_ASKS[input.kind] ?? MORE_ASKS['another_way'] ?? '',
+    'Use só o acervo e cite a fonte com a página, como [1@p.12].',
+    '',
+    'A aula que o estudante já leu (não repita):',
+    input.lesson.slice(0, 6000),
+  ].join('\n');
+}
+
+/** FR-4: exercises that mix the subjects studied, with no label saying which is which. */
+export function interleavedQuestion(input: {
+  readonly topicTitle: string;
+  readonly subjects: readonly string[];
+}): string {
+  return [
+    `${INTERLEAVED_START} ${input.subjects.join('; ')}`,
+    `Acervo: ${input.topicTitle}`,
+    '',
+    'Escreva de 4 a 6 exercícios que misturem esses assuntos, em ordem embaralhada, sem dizer de qual assunto é cada um. Cada um com o título "## Exercício aberto" ou "## Múltipla escolha".',
+    'Por último, "## Gabarito": uma linha por exercício ("1: …"), com a resposta, o critério e a citação da fonte com a página, como [1@p.12].',
   ].join('\n');
 }
 

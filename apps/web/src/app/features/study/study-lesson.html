@@ -47,7 +47,64 @@
       />
     }
     <!-- Its citations are links: the host's click opens their source (as research does). -->
-    <div class="answer body" [innerHTML]="html()"></div>
+    @if (current.activities.length) {
+      <app-study-activities
+        [topic]="topic()"
+        [node]="node()"
+        [activities]="current.activities"
+        [corrections]="current.corrections"
+        [sources]="current.sources"
+        (opened)="opened.emit($event)"
+      />
+    } @else {
+      <div class="answer body" [innerHTML]="html()"></div>
+    }
+
+    @if (
+      current.status === 'ready' && current.activities.length < maxActivities
+    ) {
+      <section class="more" aria-labelledby="more-title">
+        <h3 id="more-title" i18n="@@study.moreTitle">Quer mais?</h3>
+        @if (adding()) {
+          <p class="status" role="status" i18n="@@study.adding">
+            Preparando a atividade com a sua IA…
+          </p>
+          <div
+            class="answer body"
+            aria-busy="true"
+            [innerHTML]="liveHtml()"
+          ></div>
+        } @else {
+          <p class="payer">{{ payer() }}</p>
+          <div class="more-actions">
+            <button
+              uiButton="outline"
+              size="sm"
+              type="button"
+              (click)="more('another_way')"
+            >
+              <span i18n="@@study.anotherWay">Explique de outro jeito</span>
+            </button>
+            <button
+              uiButton="outline"
+              size="sm"
+              type="button"
+              (click)="more('another_example')"
+            >
+              <span i18n="@@study.anotherExample">Mais um exemplo</span>
+            </button>
+            <button
+              uiButton="outline"
+              size="sm"
+              type="button"
+              (click)="more('harder')"
+            >
+              <span i18n="@@study.harder">Mais difícil</span>
+            </button>
+          </div>
+        }
+      </section>
+    }
 
     @if (sources().length) {
       <section class="sources" aria-labelledby="lesson-sources">

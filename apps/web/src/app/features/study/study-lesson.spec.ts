@@ -6,7 +6,7 @@ import {
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { ResearchEvent, StudyLesson as Lesson } from '@kb-chat/contracts';
-import { fireEvent, render, screen } from '@testing-library/angular';
+import { fireEvent, render, screen, within } from '@testing-library/angular';
 import { Subject, of, throwError } from 'rxjs';
 import { StudyApi } from '@core/api/study-api.js';
 import { SpendStore } from '@core/spend/spend-store.js';
@@ -29,6 +29,8 @@ const ready = (over: Partial<Lesson> = {}): Lesson => ({
   sources: [SOURCE],
   costUsd: 0,
   createdAt: '2026-12-15T00:00:00.000Z',
+  activities: [],
+  corrections: [],
   ...over,
 });
 
@@ -226,6 +228,116 @@ describe('StudyLesson (KBC-200)', () => {
     await open(404, {}, { source: 'app', remainingToday: null });
     expect(
       screen.getByText('Usa a IA da aplicação, sem custo para você.'),
+    ).toBeTruthy();
+  });
+
+  it('KBC-202 AC-1: the activities show in the order given, with an answer box only for exercises', async () => {
+    await open(
+      ready({
+        activities: [
+          {
+            id: 1,
+            kind: 'worked_example',
+            body: 'Saldo: 4 − 2 = 2 ATP [1@p.12].',
+          },
+          { id: 2, kind: 'faded_exercise', body: 'Saldo: 4 − ___ = ___ ATP.' },
+        ],
+      }),
+    );
+    const headings = screen
+      .getAllByRole('heading', { level: 3 })
+      .map((h) => h.textContent?.trim());
+    expect(headings.slice(0, 2)).toEqual([
+      'Exemplo resolvido',
+      'Complete os passos',
+    ]);
+    expect(screen.getAllByLabelText('Sua resposta')).toHaveLength(1);
+  });
+
+  it('KBC-202 AC-3: a wrong answer shows the grade, the kind of error and the source with its page', async () => {
+    const answer = vi.fn(() =>
+      of({
+        activity: 2,
+        answer: '4 ATP',
+        score: 0,
+        comment: 'O saldo é 2 ATP [1@p.12].',
+        errorKind: 'concept_gap' as const,
+        sources: [SOURCE],
+        at: '2026-12-15T00:00:00.000Z',
+      }),
+    );
+    const { fixture } = await open(
+      ready({
+        activities: [
+          { id: 2, kind: 'open_exercise', body: 'Qual o saldo de ATP?' },
+        ],
+      }),
+      { answer },
+    );
+    fireEvent.input(screen.getByLabelText('Sua resposta'), {
+      target: { value: '4 ATP' },
+    });
+    await fixture.whenStable();
+    fireEvent.click(screen.getByRole('button', { name: 'Corrigir' }));
+    await fixture.whenStable();
+    expect(answer).toHaveBeenCalledWith('bioquimica', 'glicolise', {
+      activity: 2,
+      answer: '4 ATP',
+    });
+    expect(screen.getByText('Nota 0 de 10')).toBeTruthy();
+    expect(screen.getByText('Lacuna de conceito')).toBeTruthy();
+    expect(screen.getByText('Correção pronta: Nota 0 de 10.')).toBeTruthy();
+    const correction = screen.getByRole('region', {
+      name: 'Correção do tutor',
+    });
+    expect(
+      within(correction).getByRole('button', { name: /Apostila\s*p\. 12/u }),
+    ).toBeTruthy();
+    const opened: unknown[] = [];
+    fixture.componentInstance.opened.subscribe((one) => opened.push(one));
+    fireEvent.click(
+      within(correction).getByRole('link', { name: /Fonte 1: Apostila/ }),
+    );
+    expect(opened).toHaveLength(1);
+  });
+
+  it('BR-5: a lesson with all the activities it can hold offers no more', async () => {
+    await open(
+      ready({
+        activities: Array.from({ length: 40 }, (_, id) => ({
+          id,
+          kind: 'explanation' as const,
+          body: `Parte ${id}`,
+        })),
+      }),
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Mais um exemplo' }),
+    ).toBeNull();
+  });
+
+  it('KBC-202 AC-4: "Explique de outro jeito" says who pays, streams and reads the lesson back', async () => {
+    const events = new Subject<ResearchEvent>();
+    const more = vi.fn(() => events);
+    const { fixture, http } = await open(ready(), { more });
+    expect(
+      screen.getAllByText(/Usa a sua IA, como uma pesquisa rápida/u).length,
+    ).toBeGreaterThan(0);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Explique de outro jeito' }),
+    );
+    events.next({ type: 'token', text: 'Como um orçamento', segment: 0 });
+    await fixture.whenStable();
+    expect(more).toHaveBeenCalledWith('bioquimica', 'glicolise', 'another_way');
+    expect(screen.getByText('Como um orçamento')).toBeTruthy();
+    events.complete();
+    TestBed.tick();
+    http.expectOne(URL).flush(ready());
+    await fixture.whenStable();
+    expect(
+      screen.getByText(
+        'Nova atividade no fim da aula, depois das que já estavam.',
+      ),
     ).toBeTruthy();
   });
 });

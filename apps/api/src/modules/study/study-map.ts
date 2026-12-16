@@ -49,6 +49,8 @@ export interface MapSubject {
   readonly name: string;
   readonly description: string;
   readonly depth: number;
+  /** The subject above it in the map's tree (KBC-202: subjects with one parent are related). */
+  readonly parent?: string | null;
 }
 
 /** A section of a source, as the map addresses it: its body offsets in read_document's count. */
@@ -239,7 +241,7 @@ export function orderedSubjects(nodes: readonly TreeNode[]): MapSubject[] {
       if (seen.has(node.id)) continue;
       seen.add(node.id);
       const { id, name, description } = node;
-      out.push({ node: id, name, description, depth });
+      out.push({ node: id, name, description, depth, parent });
       walk(id, depth + 1);
     }
   };

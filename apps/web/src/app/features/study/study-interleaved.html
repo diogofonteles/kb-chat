@@ -1,0 +1,40 @@
+<section class="interleaved" aria-labelledby="interleaved-title">
+  <p class="visually-hidden" role="status">{{ announcement() }}</p>
+  <h2 id="interleaved-title" i18n="@@study.interleavedTitle">
+    Lista intercalada
+  </h2>
+  <p class="help" i18n="@@study.interleavedHelp">
+    Exercícios misturados dos assuntos relacionados que você já estudou, sem
+    dizer de qual assunto é cada um: assim você treina reconhecer o que cada
+    problema pede.
+  </p>
+  @if (failure()) {
+    <ui-banner tone="err" role="alert" [title]="failure()" />
+  }
+  @if (list().activities.length) {
+    <app-study-activities
+      [topic]="topic()"
+      [node]="null"
+      [activities]="list().activities"
+      [corrections]="list().corrections"
+      [sources]="list().sources"
+      (opened)="opened.emit($event)"
+    />
+  }
+  <p class="payer">{{ payer() }}</p>
+  <button
+    uiButton="outline"
+    type="button"
+    [disabled]="making()"
+    (click)="make()"
+  >
+    <ui-icon name="sparkle" [size]="18" />
+    @if (making()) {
+      <span i18n="@@study.listMaking">Montando a lista…</span>
+    } @else if (list().activities.length) {
+      <span i18n="@@study.listAgain">Montar outra lista</span>
+    } @else {
+      <span i18n="@@study.listMake">Montar lista intercalada</span>
+    }
+  </button>
+</section>

@@ -160,6 +160,51 @@ describe('study routes (KBC-200)', () => {
     expect(llm.calls).toBe(calls);
   });
 
+  it('KBC-202 AC-1, AC-3, AC-4, AC-5: activities, a corrected answer, one more, and no list yet', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    const stream = await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    // The answer key is never streamed (BR-3).
+    expect(stream.body).not.toContain('Gabarito');
+    const lesson = studyLessonSchema.parse(
+      (await call(app, 'GET', ['/lessons/lei-do-ritmo'])).json(),
+    );
+    expect(lesson.activities[0]?.kind).toBe('worked_example');
+    const open = lesson.activities.find((one) => one.kind === 'open_exercise');
+    const corrected = await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/answers',
+      { activity: open?.id, answer: 'O saldo é de 4 ATP.' },
+    ]);
+    expect(corrected.statusCode).toBe(200);
+    expect(corrected.json()).toMatchObject({
+      score: 0,
+      errorKind: 'concept_gap',
+    });
+    const more = await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/more',
+      { kind: 'another_way' },
+    ]);
+    expect(events(more.body).at(-1)?.type).toBe('done');
+    const after = studyLessonSchema.parse(
+      (await call(app, 'GET', ['/lessons/lei-do-ritmo'])).json(),
+    );
+    expect(after.activities).toHaveLength(lesson.activities.length + 1);
+    expect(after.corrections).toHaveLength(1);
+    const state = studyStateSchema.parse((await call(app, 'GET', [''])).json());
+    expect(state.interleaved.offered).toBe(false);
+    const list = await call(app, 'POST', ['/interleaved']);
+    expect(list.statusCode).toBe(409);
+    expect(list.json()).toMatchObject({
+      error: { code: 'STUDY_INTERLEAVING_UNAVAILABLE' },
+    });
+    for (const route of [
+      '/api/v1/topics/:topic/study/lessons/:node/answers',
+      '/api/v1/topics/:topic/study/lessons/:node/more',
+      '/api/v1/topics/:topic/study/interleaved',
+    ])
+      expect(STUDY_AI_ROUTES).toContain(route);
+  });
+
   it('AC-4: a subject with no sections answers what is missing, with no AI call', async () => {
     const { app, llm } = await start();
     await call(app, 'PUT', ['/goal', GOAL]);
