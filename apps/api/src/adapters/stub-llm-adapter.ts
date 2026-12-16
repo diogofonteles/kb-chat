@@ -13,6 +13,7 @@ import {
   MORE_START,
   PATH_START,
 } from '../modules/study/study-prompts.js';
+import { CHECK_START, TUTOR_START } from '../modules/study/tutor-prompts.js';
 import type {
   AgentChunk,
   AgentLlmPort,
@@ -241,6 +242,8 @@ function studySubject(question: string): string | null {
     CORRECTION_START,
     MORE_START,
     INTERLEAVED_START,
+    TUTOR_START,
+    CHECK_START,
   ])
     if (first.startsWith(start)) {
       const rest = first.slice(start.length).trim();
@@ -264,6 +267,9 @@ function studyText(question: string, cited: string): string | null {
     ].join('\n');
   if (question.startsWith(COMMENT_START))
     return `A síntese acerta o essencial ${cited}. Reveja os números do material. Depois siga para o próximo assunto.`;
+  if (question.startsWith(TUTOR_START))
+    return tutorText(question, subject, cited);
+  if (question.startsWith(CHECK_START)) return checkText(cited);
   return activityText(question, subject, cited) ?? lessonText(subject, cited);
 }
 
@@ -285,6 +291,92 @@ function lessonText(subject: string, cited: string): string {
     `3: 2 gastos; saldo de 2 ATP ${cited}`,
     `4: saldo de 2 ATP: 4 produzidos menos 2 gastos ${cited}`,
     `5: a ideia central do material sobre ${subject} ${cited}`,
+  ].join('\n\n');
+}
+
+/** KBC-204: the tutor's reply in its format; the reply's fields as one line each. */
+const tutorReply = (fields: {
+  kind: string;
+  strategy: string;
+  detour?: string;
+  reason?: string;
+  message: string;
+}): string =>
+  [
+    `Tipo de erro: ${fields.kind}`,
+    `Estratégia: ${fields.strategy}`,
+    `Desvio: ${fields.detour ?? 'nada'}`,
+    ...(fields.reason ? [`Motivo: ${fields.reason}`] : []),
+    'Mensagem:',
+    fields.message,
+  ].join('\n');
+
+/**
+ * KBC-204: the tutor as the stub plays it: the solution when it is due, back from a detour on
+ * "entendi", a detour to the first prerequisite on "não sei o que é", right on a "2", else a hint.
+ */
+function tutorText(question: string, subject: string, cited: string): string {
+  const said =
+    /Última mensagem do estudante: «([\s\S]*)»/u.exec(question)?.[1] ?? '';
+  const detour = /desvio curto sobre ([^.]+)\./u.exec(question)?.[1];
+  const need = /Pré-requisitos no percurso: ([^.;]+)/u.exec(question)?.[1];
+  if (question.includes('Agora mostre a solução'))
+    return tutorReply({
+      kind: 'nenhum',
+      strategy: 'solução',
+      message: `Solução comentada: 4 ATP produzidos menos 2 gastos dão saldo de 2 ATP ${cited}.`,
+    });
+  if (detour && /entendi/iu.test(said))
+    return tutorReply({
+      kind: 'nenhum',
+      strategy: 'explicação',
+      detour: 'fim',
+      reason: `${detour} ficou claro, então voltamos ao assunto.`,
+      message: `De volta a ${subject}: com ${detour} claro, refaça a conta ${cited}.`,
+    });
+  return tutorAttempt({ said, need, cited });
+}
+
+/** KBC-204: the stub's reading of an attempt: a gap, a right "2", else a slip. */
+function tutorAttempt(at: {
+  said: string;
+  need: string | undefined;
+  cited: string;
+}): string {
+  const { said, need, cited } = at;
+  if (/não sei o que é/iu.test(said) && need && need !== 'nenhum')
+    return tutorReply({
+      kind: 'lacuna conceitual',
+      strategy: 'desvio',
+      detour: need,
+      message: `Vamos dar um passo atrás e ver ${need} ${cited}.`,
+    });
+  if (/\b2\b/u.test(said))
+    return tutorReply({
+      kind: 'nenhum',
+      strategy: 'resposta',
+      message: `Isso mesmo ${cited}.`,
+    });
+  return tutorReply({
+    kind: 'distração',
+    strategy: 'pista',
+    message: `Pista: confira quantos ATP a fase de investimento gasta ${cited}.`,
+  });
+}
+
+/** KBC-204: three check questions; "2", "4" and "10" answer them. */
+function checkText(cited: string): string {
+  return [
+    '## Pergunta sem consulta',
+    'Quantos ATP de saldo uma glicose dá?',
+    '## Pergunta sem consulta',
+    'Quantos ATP a fase de pagamento produz?',
+    '## Pergunta sem consulta',
+    'Em quantas etapas a via acontece?',
+    '## Gabarito',
+    `1: 2 ATP ${cited}`,
+    `2: 4 ATP ${cited}`,
+    `3: 10 etapas ${cited}`,
   ].join('\n\n');
 }
 

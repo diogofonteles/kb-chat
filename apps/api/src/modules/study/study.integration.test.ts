@@ -482,3 +482,77 @@ describe('study path routes (KBC-201)', () => {
     ).toBe(403);
   });
 });
+
+describe('tutor routes (KBC-204)', () => {
+  const inject = (
+    server: FastifyInstance,
+    headers: Record<string, string>,
+    [method, path, payload]: ['GET' | 'POST', string, object?],
+  ) =>
+    server.inject({
+      method,
+      url: `${STUDY}${path}`,
+      headers,
+      ...(payload && { payload }),
+    });
+  const TUTOR = '/tutor/lei-do-ritmo';
+
+  it('the tutor hints, "Já sei isso" proves the subject, and another person reaches nothing', async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    expect((await inject(app, HOST, ['GET', TUTOR])).json().messages).toEqual(
+      [],
+    );
+    const hinted = await inject(app, HOST, [
+      'POST',
+      TUTOR,
+      { text: 'O saldo é 4', mode: 'tutor' },
+    ]);
+    expect(hinted.statusCode).toBe(200);
+    expect(hinted.json().messages.at(-1)).toMatchObject({
+      strategy: 'hint',
+      errorKind: 'distraction',
+    });
+    const opened = await inject(app, HOST, ['POST', `${TUTOR}/know`]);
+    expect(opened.json().check).toEqual({ total: 3, current: 1 });
+    for (const text of ['2', '4', '10'])
+      await inject(app, HOST, ['POST', TUTOR, { text, mode: 'tutor' }]);
+    expect((await inject(app, HOST, ['GET', TUTOR])).json().mastered).toBe(
+      true,
+    );
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    expect((await inject(app, bia, ['GET', TUTOR])).statusCode).toBe(404);
+    expect(
+      (await inject(app, bia, ['POST', TUTOR, { text: 'oi', mode: 'tutor' }]))
+        .statusCode,
+    ).toBe(404);
+  });
+
+  it('with study mode hidden, a member reaches no tutor', async () => {
+    const { app, member } = await start();
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    await call(app, 'PUT', ['/hidden', { hidden: true }]);
+    expect((await inject(app, bia, ['GET', TUTOR])).statusCode).toBe(403);
+    expect(
+      (await inject(app, bia, ['POST', TUTOR, { text: 'oi', mode: 'tutor' }]))
+        .statusCode,
+    ).toBe(403);
+    expect((await inject(app, bia, ['POST', `${TUTOR}/know`])).statusCode).toBe(
+      403,
+    );
+  });
+
+  it('an empty message is refused', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    const refused = await inject(app, HOST, [
+      'POST',
+      TUTOR,
+      { text: '  ', mode: 'tutor' },
+    ]);
+    expect(refused.statusCode).toBe(400);
+  });
+});

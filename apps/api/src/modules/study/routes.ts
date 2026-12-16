@@ -19,6 +19,7 @@ import { principalOf, viewerOf, type RouteAccess } from '../auth/index.js';
 import { registerPath } from './path-routes.js';
 import { registerPractice } from './practice-routes.js';
 import { registerReview } from './review-routes.js';
+import { registerTutor } from './tutor-routes.js';
 import {
   abortOnDisconnect,
   keyOf,
@@ -57,6 +58,8 @@ export const STUDY_AI_ROUTES = [
   '/api/v1/topics/:topic/study/interleaved',
   '/api/v1/topics/:topic/study/interleaved/answers',
   '/api/v1/topics/:topic/study/cards/:id/check',
+  '/api/v1/topics/:topic/study/tutor/:node',
+  '/api/v1/topics/:topic/study/tutor/:node/know',
 ] as const;
 
 /** Study mode (KBC-200, ADR 0043): a goal, the map's subjects, lessons and where one stopped. */
@@ -84,6 +87,7 @@ export const studyRoutes =
     registerPath(typed, wiring);
     registerPractice(typed, wiring);
     registerReview(typed, wiring);
+    registerTutor(typed, wiring);
     await Promise.resolve();
   };
 

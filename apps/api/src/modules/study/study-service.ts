@@ -10,6 +10,7 @@ import {
   type StudyNext,
   type StudyPath,
   type StudyState,
+  type StudyTutorDetour,
   type StudySubject,
 } from '@kb-chat/contracts';
 import { AppError } from '../../app-error.js';
@@ -23,7 +24,8 @@ import type { VaultReaderPort } from '../../ports/vault-reader.js';
 import { splitFrontmatter, type CatalogEntry } from '../catalog/index.js';
 import type { MapSection, MapSubject, StudyMap } from './study-map.js';
 import { StudyPaths } from './study-paths.js';
-import { StudyPractice, hideKey } from './study-practice.js';
+import { StudyPractice, hideKey, type PracticeHost } from './study-practice.js';
+import { StudyTutor, type TutorHost } from './study-tutor.js';
 import { StudyReviews } from './study-reviews.js';
 import { parseActivities, splitKey } from './study-activities.js';
 import { runTurn, succeeded, type StudyTurn } from './study-turn.js';
@@ -82,6 +84,8 @@ export class StudyService {
   readonly practice: StudyPractice;
   /** Spaced review (KBC-203). */
   readonly reviews: StudyReviews;
+  /** The tutor beside a lesson (KBC-204). */
+  readonly tutor: StudyTutor;
 
   constructor(private readonly deps: StudyServiceDeps) {
     this.paths = new StudyPaths({
@@ -99,18 +103,58 @@ export class StudyService {
       visible: (topic, doc, view) => this.visible(topic, doc, view),
       subjects: (topic, view) => this.visibleNodes(topic, view),
     });
-    this.practice = new StudyPractice({
+    this.practice = new StudyPractice(this.practiceHost());
+    this.tutor = new StudyTutor(this.tutorHost());
+  }
+
+  private practiceHost(): PracticeHost {
+    return {
       corrected: (key, node, correction) =>
         this.reviews.fromError(key, { node, correction }),
-      store: deps.store,
-      now: deps.now,
-      titleOf: deps.titleOf,
+      store: this.deps.store,
+      now: this.deps.now,
+      titleOf: this.deps.titleOf,
       lesson: (key, node, view) => this.visibleLesson(key, node, view),
       studied: (key, view) => this.studiedVisible(key, view),
       related: (key, view) => this.related(key, view),
       seesAll: (topic, sources, view) =>
         sources.every((source) => this.visible(topic, source.id, view)),
-    });
+    };
+  }
+
+  private tutorHost(): TutorHost {
+    return {
+      store: this.deps.store,
+      now: this.deps.now,
+      lesson: (key, node, view) => this.visibleLesson(key, node, view),
+      prerequisites: (key, node, view) => this.prerequisites(key, node, view),
+      visible: (topic, doc, view) => this.visible(topic, doc, view),
+      passed: (key, node) => this.passed(key, node),
+    };
+  }
+
+  /** KBC-204 BR-2: the subject's prerequisites on the path that the person sees. */
+  private async prerequisites(
+    key: StudyKey,
+    node: string,
+    view: LevelView,
+  ): Promise<StudyTutorDetour[]> {
+    const path = await this.paths.view(key, view, this.studied(key));
+    const items = new Map((path?.items ?? []).map((item) => [item.node, item]));
+    const seen = await this.visibleNodes(key.topic, view);
+    return (items.get(node)?.requires ?? [])
+      .filter((need) => seen === null || seen.has(need))
+      .flatMap((need) => {
+        const item = items.get(need);
+        return item ? [{ node: item.node, name: item.name }] : [];
+      });
+  }
+
+  /** KBC-204 BR-4: a subject proved known passes on the path, so the next one unlocks. */
+  private passed(key: StudyKey, node: string): void {
+    const path = this.deps.store.path(key);
+    if (!path?.items.some((item) => item.node === node)) return;
+    this.paths.edit(key, { kind: 'known', node, value: true });
   }
 
   /** The person's goal in the collection, or null. */
