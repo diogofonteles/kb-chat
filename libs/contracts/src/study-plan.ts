@@ -4,8 +4,8 @@ import { z } from 'zod';
 export const STUDY_DEVICES = ['phone', 'desktop'] as const;
 export type StudyDevice = (typeof STUDY_DEVICES)[number];
 
-/** BR-2: the time chosen at the start of a session; `null` is "livre". */
-export const STUDY_SESSION_MINUTES = [5, 15, 30, 60] as const;
+/** BR-2 (with AC-1's 10 min): the times offered at the start of a session; none is "livre". */
+export const STUDY_SESSION_MINUTES = [5, 10, 15, 30, 60] as const;
 
 /** BR-1: one block of the week, as "seg a sex, 30 min no celular". Days: 0 = Sunday … 6. */
 export const studyBlockSchema = z.object({

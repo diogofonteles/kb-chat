@@ -243,6 +243,13 @@
           </section>
         }
 
+        <app-study-plan
+          [topic]="slug()"
+          [revision]="current"
+          [goals]="current.goal?.card ?? []"
+          (begin)="startPlanned($event.activity)"
+        />
+
         <section class="review-today" aria-labelledby="review-today-title">
           <h2 id="review-today-title" tabindex="-1" i18n="@@study.reviewTitle">
             Revisão de hoje

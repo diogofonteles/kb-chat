@@ -1,0 +1,290 @@
+<section class="plan" aria-labelledby="plan-title">
+  <h2 id="plan-title" tabindex="-1" i18n="@@study.plan.title">
+    Quanto tempo você tem agora?
+  </h2>
+
+  <div
+    class="choices"
+    role="radiogroup"
+    i18n-aria-label="@@study.plan.timeGroup"
+    aria-label="Tempo de agora"
+  >
+    @for (choice of sessions; track $index) {
+      <label class="chip" [class.on]="minutes() === choice">
+        <input
+          type="radio"
+          name="plan-minutes"
+          [checked]="minutes() === choice"
+          (change)="minutes.set(choice)"
+        />
+        {{ minutesLabel(choice) }}
+      </label>
+    }
+  </div>
+  <div
+    class="choices"
+    role="radiogroup"
+    i18n-aria-label="@@study.plan.deviceGroup"
+    aria-label="Onde você está"
+  >
+    @for (one of devices; track one) {
+      <label class="chip" [class.on]="device() === one">
+        <input
+          type="radio"
+          name="plan-device"
+          [checked]="device() === one"
+          (change)="device.set(one)"
+        />
+        {{ deviceLabels[one] }}
+      </label>
+    }
+  </div>
+
+  @if (loaded.error() && !plan()) {
+    <ui-banner
+      tone="err"
+      role="alert"
+      i18n-title="@@study.plan.loadFailed"
+      title="Não consegui montar o plano."
+    >
+      <button
+        uiBannerAction
+        uiButton="white"
+        size="sm"
+        type="button"
+        (click)="loaded.reload()"
+        i18n="@@study.retry"
+      >
+        Tentar de novo
+      </button>
+    </ui-banner>
+  } @else if (!plan()) {
+    <div class="skeleton" aria-busy="true">
+      <span class="visually-hidden" i18n="@@study.loading">Carregando…</span>
+    </div>
+  } @else if (plan(); as current) {
+    <div class="activity" aria-live="polite">
+      @if (current.activity; as activity) {
+        <p class="kind">
+          {{ kindLabels[activity.kind] }}
+          @if (activity.name) {
+            · {{ activity.name }}
+          }
+          @if (activity.cards) {
+            <span i18n="@@study.plan.cardCount"
+              >·
+              {activity.cards, plural,
+                =1 {1 cartão}
+                other {{{ activity.cards }} cartões}
+              }</span
+            >
+          }
+        </p>
+        <p class="estimate" i18n="@@study.plan.estimate">
+          Cerca de {{ activity.minutes }} min
+        </p>
+        <p class="reason">{{ reasons[activity.reason] }}</p>
+        <button
+          uiButton="primary"
+          type="button"
+          (click)="begin.emit({ activity })"
+          i18n="@@study.plan.start"
+        >
+          Começar
+        </button>
+      } @else {
+        <p class="reason" i18n="@@study.plan.nothing">
+          Nada pendente agora: nenhum cartão vencido e nenhum assunto liberado.
+        </p>
+      }
+    </div>
+
+    <div class="week" role="group" aria-labelledby="week-title">
+      <h3 id="week-title" i18n="@@study.plan.weekTitle">Sua semana</h3>
+      @if (hasBlocks()) {
+        <ul class="blocks">
+          @for (block of current.availability.blocks; track $index) {
+            <li>{{ blockText(block) }}</li>
+          }
+        </ul>
+        <p class="muted" i18n="@@study.plan.available">
+          {{ current.week.available }} min disponíveis nesta semana.
+        </p>
+        @if (current.week.done.length) {
+          <p>
+            <span i18n="@@study.plan.done">Feito:</span>&ngsp;{{
+              current.week.done.join(', ')
+            }}.
+          </p>
+        }
+        @if (current.week.postponed.length) {
+          <p>
+            <span i18n="@@study.plan.postponed">Adiado:</span>&ngsp;{{
+              current.week.postponed.join(', ')
+            }}.
+          </p>
+        }
+        @if (current.week.cut.length) {
+          <p>
+            <span i18n="@@study.plan.cut"
+              >Cortado, não cabe antes da prova:</span
+            >&ngsp;{{ current.week.cut.join(', ') }}.
+          </p>
+        }
+        @if (current.week.examDate; as exam) {
+          @if (current.week.examCovered) {
+            <p class="covered" i18n="@@study.plan.covered">
+              A prova de {{ examDay(exam) }} continua coberta.
+            </p>
+          } @else {
+            <p class="uncovered" i18n="@@study.plan.uncovered">
+              A prova de {{ examDay(exam) }} não está coberta: o que falta passa
+              do tempo que você tem até lá.
+            </p>
+          }
+        }
+      } @else if (!editing()) {
+        <p class="muted" i18n="@@study.plan.noWeek">
+          Diga quanto tempo você tem na semana para o plano saber o que cabe.
+        </p>
+      }
+      @if (saved() && !editing()) {
+        <p class="visually-hidden" role="status" i18n="@@study.plan.saved">
+          Semana salva.
+        </p>
+      }
+
+      @if (editing()) {
+        <form class="editor" (submit)="$event.preventDefault(); save()">
+          @for (block of draft().blocks; track $index; let index = $index) {
+            <fieldset class="block">
+              <legend i18n="@@study.plan.blockLegend">
+                Bloco {{ index + 1 }}
+              </legend>
+              <div class="days">
+                @for (label of days; track $index; let day = $index) {
+                  <label class="day">
+                    <input
+                      type="checkbox"
+                      [checked]="block.days.includes(day)"
+                      (change)="toggleDay(index, day)"
+                    />
+                    {{ label }}
+                  </label>
+                }
+              </div>
+              <div class="row">
+                <label class="field">
+                  <span i18n="@@study.plan.blockMinutes">Minutos por dia</span>
+                  <input
+                    class="ui-input"
+                    type="number"
+                    min="5"
+                    max="600"
+                    step="5"
+                    [value]="block.minutes"
+                    (input)="setBlockMinutes(index, $event)"
+                  />
+                </label>
+                <label class="field">
+                  <span i18n="@@study.plan.blockDevice">Aparelho</span>
+                  <select
+                    class="ui-input"
+                    (change)="setBlockDevice(index, $event)"
+                  >
+                    @for (one of devices; track one) {
+                      <option [value]="one" [selected]="block.device === one">
+                        {{ deviceLabels[one] }}
+                      </option>
+                    }
+                  </select>
+                </label>
+                <button
+                  uiButton="ghost"
+                  size="sm"
+                  type="button"
+                  (click)="removeBlock(index)"
+                  i18n="@@study.plan.removeBlock"
+                >
+                  Remover bloco
+                </button>
+              </div>
+            </fieldset>
+          }
+          <button
+            uiButton="outline"
+            size="sm"
+            type="button"
+            (click)="addBlock()"
+            i18n="@@study.plan.addBlock"
+          >
+            Adicionar bloco
+          </button>
+
+          @if (goals().length > 1) {
+            <fieldset class="weights">
+              <legend i18n="@@study.plan.weights">Peso de cada meta</legend>
+              @for (goal of goals(); track $index; let index = $index) {
+                <label class="field">
+                  <span>{{ goal }}</span>
+                  <select
+                    class="ui-input"
+                    (change)="setWeight(index + 1, $event)"
+                  >
+                    @for (weight of [1, 2, 3]; track weight) {
+                      <option
+                        [value]="weight"
+                        [selected]="weightOf(index + 1) === weight"
+                      >
+                        {{ weight }}
+                      </option>
+                    }
+                  </select>
+                </label>
+              }
+            </fieldset>
+          }
+
+          @if (failure()) {
+            <ui-banner tone="err" role="alert" [title]="failure()" />
+          }
+          @if (!valid()) {
+            <p class="uncovered" i18n="@@study.plan.invalid">
+              Cada bloco precisa de pelo menos um dia e de 5 a 600 minutos.
+            </p>
+          }
+          <div class="row">
+            <button
+              uiButton="primary"
+              size="sm"
+              type="submit"
+              [disabled]="busy() || !valid()"
+              i18n="@@study.plan.saveWeek"
+            >
+              Salvar semana
+            </button>
+            <button
+              uiButton="ghost"
+              size="sm"
+              type="button"
+              (click)="cancel()"
+              i18n="@@study.cancel"
+            >
+              Cancelar
+            </button>
+          </div>
+        </form>
+      } @else {
+        <button
+          uiButton="outline"
+          size="sm"
+          type="button"
+          (click)="editing.set(true)"
+          i18n="@@study.plan.editWeek"
+        >
+          Editar semana
+        </button>
+      }
+    </div>
+  }
+</section>

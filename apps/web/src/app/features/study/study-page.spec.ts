@@ -27,16 +27,38 @@ import { StudyPage } from './study-page.js';
 
 const URL = '/api/v1/topics/bioquimica/study';
 
-/** The progress panel (KBC-205) reads its own endpoint: answered here with an empty one. */
-const progressAnswered: HttpInterceptorFn = (request, next) =>
-  request.url.endsWith('/study/progress')
-    ? of(
-        new HttpResponse({
-          status: 200,
-          body: { goals: [], subjects: [], diagnostic: null },
-        }),
-      )
+/** The progress (KBC-205) and plan (KBC-206) panels read their own endpoints: answered empty. */
+const PANELS: Readonly<Record<string, unknown>> = {
+  progress: { goals: [], subjects: [], diagnostic: null },
+  plan: {
+    activity: null,
+    week: {
+      available: 0,
+      planned: [],
+      done: [],
+      postponed: [],
+      cut: [],
+      examCovered: null,
+      examDate: null,
+    },
+    availability: { blocks: [], weights: {} },
+    estimates: {
+      cards: 0.5,
+      quick: 3,
+      short_lesson: 12,
+      exercise: 8,
+      lesson: 15,
+      interleaved: 20,
+      case: 15,
+    },
+  },
+};
+const progressAnswered: HttpInterceptorFn = (request, next) => {
+  const panel = /\/study\/(progress|plan)(\?|$)/u.exec(request.url)?.[1];
+  return panel
+    ? of(new HttpResponse({ status: 200, body: PANELS[panel] }))
     : next(request);
+};
 const ANSWERS = {
   purpose: 'passar na prova',
   deadline: '',

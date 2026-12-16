@@ -20,10 +20,13 @@ import {
   studyStateSchema,
   type StudyAnswers,
   type StudyNext,
+  type StudyPlanKind,
+  type StudyPlanned,
   type StudyState,
 } from '@kb-chat/contracts';
 import { errorMessage, toUiErrorCode } from '@core/api/api-error.js';
 import { StudyApi, studyUrl } from '@core/api/study-api.js';
+import { StudyPlanApi } from '@core/api/study-plan-api.js';
 import { SessionStore } from '@core/auth/session-store.js';
 import { ChatStore } from '@features/chat/chat-store.js';
 import { CollectionHeading } from '@features/chat/collection-heading.js';
@@ -35,6 +38,7 @@ import { StudyInterleavedList } from './study-interleaved.js';
 import { StudyCards } from './study-cards.js';
 import { StudyLesson, type LessonOpening } from './study-lesson.js';
 import { StudyReview } from './study-review.js';
+import { StudyPlanPanel } from './study-plan.js';
 import { StudyProgressPanel } from './study-progress.js';
 import { StudyTutor } from './study-tutor.js';
 
@@ -79,6 +83,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
     StudyCards,
     StudyTutor,
     StudyProgressPanel,
+    StudyPlanPanel,
   ],
   templateUrl: './study-page.html',
   styleUrl: './study-page.css',
@@ -86,6 +91,7 @@ const EMPTY_ANSWERS: StudyAnswers = {
 })
 export class StudyPage {
   private readonly api = inject(StudyApi);
+  private readonly planApi = inject(StudyPlanApi);
   private readonly chat = inject(ChatStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly session = inject(SessionStore);
@@ -261,6 +267,7 @@ export class StudyPage {
 
   /** Back from the review: the count is read again (BR-5). */
   protected closeView(): void {
+    this.measured();
     this.view.set(null);
     this.opened.set(null);
     this.refresh();
@@ -322,8 +329,35 @@ export class StudyPage {
 
   /** A lesson was closed: the state is read again, with where the person stopped (FR-6). */
   protected lessonClosed(): void {
+    this.measured();
     this.written.set(null);
     this.loaded.reload();
+  }
+
+  /** KBC-206: the planned activity, started; its time is measured until it ends (BR-6). */
+  private started: { kind: StudyPlanKind; at: number } | null = null;
+
+  protected startPlanned(activity: StudyPlanned): void {
+    this.started = { kind: activity.kind, at: Date.now() };
+    if (activity.kind === 'cards') this.openView('review');
+    else if (activity.node && activity.name)
+      this.study(activity.node, activity.name);
+  }
+
+  /** BR-6: how long the started activity took, sent once it ends (between 15 s and 4 h). */
+  private measured(): void {
+    const started = this.started;
+    this.started = null;
+    if (!started) return;
+    const minutes = (Date.now() - started.at) / 60_000;
+    if (minutes < 0.25 || minutes > 240) return;
+    this.planApi
+      .timing(this.slug(), {
+        kind: started.kind,
+        minutes: Math.round(minutes * 100) / 100,
+      })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({ error: () => undefined });
   }
 
   private run<T>(call: Observable<T>, done: (value: T) => void): void {

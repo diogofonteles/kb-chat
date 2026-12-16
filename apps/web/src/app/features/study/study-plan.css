@@ -1,0 +1,144 @@
+:host {
+  display: block;
+}
+
+.plan {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-lg);
+}
+
+.plan h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.plan h2:focus {
+  outline: none;
+}
+
+.choices,
+.days,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+
+.chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chip.on {
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.chip:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.activity,
+.week,
+.editor,
+.block,
+.weights {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.activity,
+.week {
+  padding: var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md);
+}
+
+.activity > button,
+.week > button,
+.editor > button {
+  justify-self: start;
+}
+
+.kind,
+.week h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.estimate,
+.reason,
+.muted,
+.week p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.reason,
+.muted {
+  color: var(--color-text-muted);
+}
+
+.covered {
+  color: var(--color-accent-text);
+}
+
+.uncovered {
+  color: var(--color-warn);
+}
+
+.blocks {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.block,
+.weights {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--overlay-line);
+  border-radius: var(--radius-md);
+}
+
+.day {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--target);
+  font-size: var(--text-sm);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.field input {
+  width: 7rem;
+}
+
+.skeleton {
+  min-height: 5rem;
+  border-radius: var(--radius-md);
+  background: var(--overlay-hover);
+}
