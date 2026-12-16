@@ -87,11 +87,13 @@
               Nenhum (só os prazos)
             </option>
             @for (topic of topics(); track topic.slug) {
+              @let taken = linkedTo(topic.slug, one.key);
               <option
                 [value]="topic.slug"
                 [selected]="one.topic === topic.slug"
+                [disabled]="!!taken"
               >
-                {{ topic.title }}
+                {{ topic.title }}{{ taken ? labels.linkedTo(taken) : '' }}
               </option>
             }
             @if (one.topic && !hasTopic(one.topic)) {

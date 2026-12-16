@@ -30,6 +30,8 @@ export const COURSE_LABELS = {
     $localize`:@@course.edit.removeDeadlineOf:Remover o prazo de ${name}:name:`,
   removeDiscipline: (name: string) =>
     $localize`:@@course.edit.removeDisciplineOf:Tirar da grade: ${name}:name:`,
+  linkedTo: (name: string) =>
+    $localize`:@@course.edit.linkedTo: (já ligado a ${name}:name:)`,
   review: (name: string) =>
     $localize`:@@course.grid.reviewOf:Revisar esta disciplina: ${name}:name:`,
 };

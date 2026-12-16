@@ -81,6 +81,11 @@
           i18n="@@study.plan.start"
           >Começar</a
         >
+      } @else if (hasLinked(current)) {
+        <p class="reason" i18n="@@course.plan.nothingFits">
+          Nada cabe neste tempo e aparelho agora. Escolha mais minutos ou outro
+          aparelho.
+        </p>
       } @else {
         <p class="reason" i18n="@@course.plan.nothing">
           Nada pendente agora: ligue uma disciplina a um acervo para o plano ter

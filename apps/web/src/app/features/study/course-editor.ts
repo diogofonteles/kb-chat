@@ -77,13 +77,34 @@ export class CourseEditor {
   protected readonly today = todayOnDevice();
 
   /** A name for each discipline, and no date before today (AC-6, the API checks it too). */
-  protected readonly valid = computed(() =>
-    this.draft().disciplines.every(
-      (one) =>
-        one.name.trim().length > 0 &&
-        one.deadlines.every((deadline) => deadline.date.length === 10),
-    ),
+  /** Each collection's discipline: one collection studies one discipline (ADR 0043 §14). */
+  private readonly links = computed(
+    () =>
+      new Map(
+        this.draft()
+          .disciplines.filter((one) => one.topic !== null)
+          .map((one) => [one.topic, one] as const),
+      ),
   );
+
+  protected readonly valid = computed(() => {
+    const { disciplines } = this.draft();
+    const linked = disciplines.filter((one) => one.topic !== null);
+    return (
+      this.links().size === linked.length &&
+      disciplines.every(
+        (one) =>
+          one.name.trim().length > 0 &&
+          one.deadlines.every((deadline) => deadline.date.length === 10),
+      )
+    );
+  });
+
+  /** The name of another discipline already linked to this collection, if any. */
+  protected linkedTo(topic: string, key: string): string | null {
+    const other = this.links().get(topic);
+    return other && other.key !== key ? other.name || other.key : null;
+  }
 
   constructor() {
     this.focusOn('#course-editor-title');

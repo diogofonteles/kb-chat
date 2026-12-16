@@ -56,9 +56,27 @@ function ahead(goal: CourseGoal, today: number): StudyDeadline[] {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** E6: the goal for now: an exam within 7 days first, else the least time per weight. */
-export function chooseGoal(input: CourseInput): CourseGoal | null {
+/**
+ * E6: the goal for now. When the deadlines have no time to spare (the least slack of the
+ * date-order reservation fits in today's blocks), the goal of the nearest deadline still owed
+ * goes first: following that every day is what makes "coberta" true (AC-4). Otherwise an exam
+ * within 7 days first, else the least time per weight. `fits`: has an activity now (R1-06).
+ */
+export function chooseGoal(
+  input: CourseInput,
+  fits: (goal: CourseGoal) => boolean = () => true,
+): CourseGoal | null {
   const today = todayOf(input.now);
+  const open = (goal: CourseGoal) => active(goal) && fits(goal);
+  const plan = reserve(input, today);
+  if (plan.slack <= minutesBetween(input.blocks, today, today + DAY)) {
+    const owed = plan.owed.find(open);
+    if (owed) return owed;
+  }
+  return input.goals.filter(open).sort(byUrgency(today))[0] ?? null;
+}
+
+function byUrgency(today: number) {
   const days = (goal: CourseGoal) => {
     const next = ahead(goal, today)[0];
     return next
@@ -71,20 +89,19 @@ export function chooseGoal(input: CourseInput): CourseGoal | null {
         one.kind === 'exam' &&
         dayOf(one.date) - today <= COURSE_URGENT_DAYS * DAY,
     );
-  const ranked = input.goals
-    .filter(active)
-    .sort(
-      (a, b) =>
-        Number(exam(b)) - Number(exam(a)) ||
-        (exam(a) && exam(b) ? days(a) - days(b) : 0) ||
-        days(a) / a.weight - days(b) / b.weight ||
-        b.weight - a.weight ||
-        a.name.localeCompare(b.name, 'pt-BR'),
-    );
-  return ranked[0] ?? null;
+  return (a: CourseGoal, b: CourseGoal) =>
+    Number(exam(b)) - Number(exam(a)) ||
+    (exam(a) && exam(b) ? days(a) - days(b) : 0) ||
+    days(a) / a.weight - days(b) / b.weight ||
+    b.weight - a.weight ||
+    a.name.localeCompare(b.name, 'pt-BR');
 }
 
-/** BR-4: this week's minutes, each goal's share by weight and its deadlines' coverage. */
+/**
+ * BR-4: this week's minutes and each deadline's coverage. What the deadlines need from this
+ * week (what is left of it beyond their slack) goes to their goals in date order; the rest is
+ * split by weight, so the week shown is the one that covers what it says is covered.
+ */
 export function courseWeek(input: CourseInput): {
   available: number;
   goals: GoalPlan[];
@@ -92,10 +109,11 @@ export function courseWeek(input: CourseInput): {
   const today = todayOf(input.now);
   const monday = mondayOf(input.now);
   const available = minutesBetween(input.blocks, monday, monday + 7 * DAY);
-  const weights = input.goals
-    .filter(active)
-    .reduce((sum, goal) => sum + goal.weight, 0);
-  const coverage = coverageOf(input, today);
+  const plan = reserve(input, today);
+  const minutesOf = weekShare(input, plan, {
+    available,
+    left: minutesBetween(input.blocks, today, monday + 7 * DAY),
+  });
   return {
     available,
     goals: input.goals.map((goal) => ({
@@ -104,11 +122,9 @@ export function courseWeek(input: CourseInput): {
       topic: goal.topic,
       weight: goal.weight,
       access: goal.access,
-      minutes: Math.round(
-        active(goal) && weights > 0 ? (available * goal.weight) / weights : 0,
-      ),
+      minutes: minutesOf(goal),
       deadlines: ahead(goal, today).map(
-        (deadline) => coverage.get(deadline) ?? unmeasured(deadline),
+        (deadline) => plan.coverage.get(deadline) ?? unmeasured(deadline),
       ),
     })),
   };
@@ -138,31 +154,73 @@ function deadlinesInOrder(goals: readonly CourseGoal[], today: number) {
     );
 }
 
+interface Reservation {
+  readonly coverage: Map<StudyDeadline, Covered>;
+  /** Goals with a deadline still owed time, nearest deadline first. */
+  readonly owed: CourseGoal[];
+  /** What each owed goal needs, in the same order. */
+  readonly needs: Map<CourseGoal, number>;
+  /** The least time to spare before a deadline (negative: one is not covered). */
+  readonly slack: number;
+}
+
 /**
  * BR-4, AC-4: the deadlines in date order (the heavier goal first on the same day) take the
  * blocks' minutes until their day; a goal's later deadlines need only what is still left.
  * What does not fit is said with how much is missing, never dropped.
  */
-function coverageOf(
-  input: CourseInput,
-  today: number,
-): Map<StudyDeadline, Covered> {
-  const queue = deadlinesInOrder(input.goals, today);
-  const given = new Map<CourseGoal, number>();
+function reserve(input: CourseInput, today: number): Reservation {
+  const coverage = new Map<StudyDeadline, Covered>();
+  const needs = new Map<CourseGoal, number>();
   let used = 0;
-  const out = new Map<StudyDeadline, Covered>();
-  for (const { goal, deadline } of queue) {
+  let slack = Number.POSITIVE_INFINITY;
+  for (const { goal, deadline } of deadlinesInOrder(input.goals, today)) {
     const until = minutesBetween(input.blocks, today, dayOf(deadline.date));
-    const need = Math.max(0, goal.left * goal.lesson - (given.get(goal) ?? 0));
+    const need = Math.max(0, goal.left * goal.lesson - (needs.get(goal) ?? 0));
     const taken = Math.max(0, Math.min(need, until - used));
+    slack = Math.min(slack, until - used - need);
     used += taken;
-    given.set(goal, (given.get(goal) ?? 0) + taken);
+    if (need > 0) needs.set(goal, (needs.get(goal) ?? 0) + need);
     const missing = Math.ceil(need - taken);
-    out.set(deadline, {
+    coverage.set(deadline, {
       ...deadline,
       covered: missing === 0,
       missingMinutes: missing,
     });
+  }
+  return { coverage, owed: [...needs.keys()], needs, slack };
+}
+
+/** A goal's minutes this week: what its deadlines cannot spare, then its weight's share. */
+function weekShare(
+  input: CourseInput,
+  plan: Reservation,
+  week: { readonly available: number; readonly left: number },
+): (goal: CourseGoal) => number {
+  const forced = forcedThisWeek(plan, week.left);
+  const free =
+    week.available - [...forced.values()].reduce((sum, one) => sum + one, 0);
+  const weights = input.goals
+    .filter(active)
+    .reduce((sum, goal) => sum + goal.weight, 0);
+  return (goal) =>
+    Math.round(
+      (forced.get(goal) ?? 0) +
+        (active(goal) && weights > 0 ? (free * goal.weight) / weights : 0),
+    );
+}
+
+/** This week's minutes the deadlines cannot spare, given to their goals in date order. */
+function forcedThisWeek(
+  plan: Reservation,
+  weekLeft: number,
+): Map<CourseGoal, number> {
+  let left = Math.min(weekLeft, Math.max(0, weekLeft - plan.slack));
+  const out = new Map<CourseGoal, number>();
+  for (const goal of plan.owed) {
+    const given = Math.min(left, plan.needs.get(goal) ?? 0);
+    if (given > 0) out.set(goal, given);
+    left -= given;
   }
   return out;
 }

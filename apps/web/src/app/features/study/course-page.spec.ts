@@ -225,6 +225,8 @@ describe('CoursePage (KBC-207)', () => {
 
   it('AC-4: the plan says which exam is not covered and how much is missing', async () => {
     await open(GRID);
+    // R2-03: with a collection linked, an empty "Estudar agora" is about the time chosen.
+    expect(screen.getByText(/Nada cabe neste tempo e aparelho/u)).toBeTruthy();
     expect(screen.getByText(/não coberta, faltam 30 min/)).toBeTruthy();
     expect(screen.getByText(/120 min disponíveis/)).toBeTruthy();
   });
@@ -262,5 +264,35 @@ describe('CoursePage (KBC-207)', () => {
     ).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Salvar grade' }));
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('R2-02: a collection linked to one discipline cannot be chosen for another', async () => {
+    const linked: StudyCourse = {
+      ...GRID,
+      course: GRID.course && {
+        ...GRID.course,
+        disciplines: [
+          discipline({
+            key: 'bioquimica',
+            name: 'Bioquímica',
+            topic: 'bioquimica',
+            topicTitle: 'Bioquímica',
+            access: 'ok',
+          }),
+          discipline({ key: 'anatomia', name: 'Anatomia' }),
+        ],
+      },
+    };
+    const { fixture } = await open(linked);
+    fireEvent.click(screen.getByRole('button', { name: 'Editar a grade' }));
+    await fixture.whenStable();
+    const taken = screen.getByRole('option', {
+      name: 'Bioquímica (já ligado a Bioquímica)',
+    }) as HTMLOptionElement;
+    expect(taken.disabled).toBe(true);
+    const own = screen
+      .getAllByRole('option', { name: 'Bioquímica' })
+      .map((one) => (one as HTMLOptionElement).disabled);
+    expect(own).toContain(false);
   });
 });

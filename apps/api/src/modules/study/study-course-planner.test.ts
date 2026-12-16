@@ -171,4 +171,88 @@ describe('the plan across goals (KBC-207)', () => {
     courseWeek(input(goals));
     expect(performance.now() - started).toBeLessThan(150);
   });
+
+  it('R2-01: an exam shown as covered is covered by following the plan day by day', () => {
+    // A: weight 1, 400 min, exam 30 Dec; B: weight 3, 600 min, exam 15 Jan.
+    const goals = new Map([
+      [
+        'a',
+        goal('a', {
+          lesson: 20,
+          left: 20,
+          deadlines: [{ kind: 'exam', date: '2026-12-30', title: '' }],
+        }),
+      ],
+      [
+        'b',
+        goal('b', {
+          lesson: 20,
+          left: 30,
+          weight: 3,
+          deadlines: [{ kind: 'exam', date: '2027-01-15', title: '' }],
+        }),
+      ],
+    ]);
+    const first = courseWeek(input([...goals.values()]));
+    expect(first.goals.map((one) => one.deadlines[0]?.covered)).toEqual([
+      true,
+      true,
+    ]);
+    let toA = 0;
+    for (let day = 16; day <= 29; day += 1) {
+      const now = `2026-12-${String(day).padStart(2, '0')}T13:00:00.000Z`;
+      const weekday = new Date(now).getUTCDay();
+      if (weekday === 0 || weekday === 6) continue;
+      const chosen = chooseGoal(input([...goals.values()], { now }));
+      if (!chosen) break;
+      // One day's block (60 min) is three lessons of 20.
+      goals.set(chosen.key, { ...chosen, left: Math.max(0, chosen.left - 3) });
+      if (chosen.key === 'a') toA += 60;
+    }
+    expect(toA).toBeGreaterThanOrEqual(400);
+    // While there is time to spare, the heavier goal is studied first.
+    expect(
+      chooseGoal(
+        input([
+          goal('a', {
+            lesson: 20,
+            left: 20,
+            deadlines: [{ kind: 'exam', date: '2026-12-30', title: '' }],
+          }),
+          goal('b', {
+            lesson: 20,
+            left: 30,
+            weight: 3,
+            deadlines: [{ kind: 'exam', date: '2027-01-15', title: '' }],
+          }),
+        ]),
+      )?.key,
+    ).toBe('b');
+  });
+
+  it('R2-01: the week gives first what the deadlines cannot spare', () => {
+    const week = courseWeek(
+      input([
+        goal('a', {
+          lesson: 20,
+          left: 9,
+          deadlines: [{ kind: 'exam', date: '2026-12-21', title: '' }],
+        }),
+        goal('b', { weight: 3, left: 10 }),
+      ]),
+    );
+    // Wed to Fri before Monday's exam: 180 min, all owed to A; B shares only what is left.
+    expect(week.goals.map((one) => one.minutes)).toEqual([180 + 30, 90]);
+  });
+
+  it('R1-06: a goal with nothing that fits now is never chosen', () => {
+    const near = goal('anatomia', {
+      deadlines: [{ kind: 'exam', date: '2026-12-18', title: '' }],
+    });
+    const other = goal('bioquimica');
+    expect(
+      chooseGoal(input([near, other]), (one) => one.key !== 'anatomia')?.key,
+    ).toBe('bioquimica');
+    expect(chooseGoal(input([near, other]), () => false)).toBeNull();
+  });
 });

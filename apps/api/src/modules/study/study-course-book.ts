@@ -277,10 +277,7 @@ export class StudyCourseBook {
     }
     const input = { now: this.host.now(), blocks: course.blocks, goals };
     // Only a goal with something that fits the time and device now may be chosen (R1-06).
-    const chosen = chooseGoal({
-      ...input,
-      goals: goals.filter((goal) => activities.get(goal.key)),
-    });
+    const chosen = chooseGoal(input, (goal) => !!activities.get(goal.key));
     const activity = chosen ? activities.get(chosen.key) : null;
     const { available, goals: week } = courseWeek(input);
     return { activity: this.named(chosen, activity), available, goals: week };

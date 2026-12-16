@@ -1,3 +1,4 @@
+import type { StudyCoursePlan } from '@kb-chat/contracts';
 import { DatePipe } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import {
@@ -59,5 +60,12 @@ export class CoursePlan {
     return minutes === null
       ? $localize`:@@study.plan.free:Livre`
       : $localize`:@@study.plan.minutes:${minutes}:n: min`;
+  }
+
+  /** A goal with a collection the person sees: then an empty plan is about the time chosen. */
+  protected hasLinked(plan: StudyCoursePlan): boolean {
+    return plan.goals.some(
+      (goal) => goal.topic !== null && goal.access === 'ok',
+    );
   }
 }
