@@ -341,6 +341,112 @@ describe('review routes (KBC-203)', () => {
       ...(payload && { payload }),
     });
 
+  it('KBC-208 AC-2, AC-4, AC-5: answers given offline apply in order, a resent id once, a deleted card skipped', async () => {
+    const { app } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/close',
+      { summary: 'Tudo flui e reflui.' },
+    ]);
+    const cards = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
+      id: number;
+      reps: number;
+    }[];
+    expect(cards.length).toBeGreaterThanOrEqual(3);
+    const [first, second, gone] = cards as [
+      { id: number },
+      { id: number },
+      { id: number },
+    ];
+    await inject(app, HOST, ['DELETE', `/cards/${gone.id}`]);
+    const minute = (n: number) =>
+      new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    const answers = [
+      // Sent out of order: the server applies them by when they were given.
+      { id: crypto.randomUUID(), card: first.id, grade: 'good', at: minute(2) },
+      {
+        id: crypto.randomUUID(),
+        card: first.id,
+        grade: 'again',
+        at: minute(1),
+      },
+      {
+        id: crypto.randomUUID(),
+        card: second.id,
+        grade: 'easy',
+        at: minute(3),
+      },
+      { id: crypto.randomUUID(), card: gone.id, grade: 'good', at: minute(4) },
+    ];
+    const sent = await inject(app, HOST, [
+      'POST',
+      '/reviews/sync',
+      { answers },
+    ]);
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json()).toEqual({
+      applied: 3,
+      already: 0,
+      skipped: [{ id: answers[3]?.id, card: gone.id, reason: 'card_removed' }],
+    });
+    const after = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
+      id: number;
+      reps: number;
+    }[];
+    const reps = (id: number) => after.find((one) => one.id === id)?.reps;
+    expect([reps(first.id), reps(second.id)]).toEqual([2, 1]);
+    // The network fell mid-way: the same answers again change nothing.
+    const again = await inject(app, HOST, [
+      'POST',
+      '/reviews/sync',
+      { answers },
+    ]);
+    expect(again.json()).toEqual({ applied: 0, already: 4, skipped: [] });
+    const still = (await inject(app, HOST, ['GET', '/cards'])).json().cards as {
+      id: number;
+      reps: number;
+    }[];
+    expect(still.find((one) => one.id === first.id)?.reps).toBe(2);
+  });
+
+  it("KBC-208: a sync of another person's card or a bad body is refused", async () => {
+    const { app, member } = await start();
+    await call(app, 'PUT', ['/goal', GOAL]);
+    await call(app, 'POST', ['/lessons/lei-do-ritmo']);
+    await call(app, 'POST', [
+      '/lessons/lei-do-ritmo/close',
+      { summary: 'Tudo flui e reflui.' },
+    ]);
+    const mine = (await inject(app, HOST, ['GET', '/cards'])).json().cards;
+    const bia = await member(['hermetismo'], ['search', 'research']);
+    await as([app, bia], 'PUT', ['/goal', GOAL]);
+    const theirs = await inject(app, bia, [
+      'POST',
+      '/reviews/sync',
+      {
+        answers: [
+          {
+            id: crypto.randomUUID(),
+            card: mine[0].id,
+            grade: 'good',
+            at: new Date().toISOString(),
+          },
+        ],
+      },
+    ]);
+    expect(theirs.json()).toMatchObject({
+      applied: 0,
+      skipped: [{ reason: 'card_removed' }],
+    });
+    const bad = await inject(app, HOST, [
+      'POST',
+      '/reviews/sync',
+      { answers: [{ id: 'x', card: 1, grade: 'good', at: 'now' }] },
+    ]);
+    expect(bad.statusCode).toBe(400);
+  });
+
   it('a closed lesson gives cards; another person never reaches them by id', async () => {
     const { app, member } = await start();
     await call(app, 'PUT', ['/goal', GOAL]);

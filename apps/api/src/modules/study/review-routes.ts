@@ -7,6 +7,8 @@ import {
   studyGradeRequestSchema,
   studyReviewCardSchema,
   studyReviewSchema,
+  studySyncRequestSchema,
+  studySyncSchema,
 } from '@kb-chat/contracts';
 import { z } from 'zod';
 import { levelViewOf } from '../access-levels/index.js';
@@ -26,7 +28,32 @@ export function registerReview(typed: Typed, wiring: Wiring): void {
   registerPatch(typed, wiring);
   registerDelete(typed, wiring);
   registerGrade(typed, wiring);
+  registerSync(typed, wiring);
   registerCheck(typed, wiring);
+}
+
+/** KBC-208 D2: the answers a device kept while offline, applied once each, in order. */
+function registerSync(typed: Typed, wiring: Wiring): void {
+  typed.post(
+    '/api/v1/topics/:topic/study/reviews/sync',
+    {
+      config: { access: STUDY_ACCESS },
+      schema: {
+        params: topicParams,
+        body: studySyncRequestSchema,
+        response: { 200: studySyncSchema },
+      },
+    },
+    (request) => {
+      const { topic } = request.params;
+      wiring.refuseWhenHidden(request, topic);
+      return wiring.service.reviews.sync(
+        keyOf(request, topic),
+        levelViewOf(request, topic),
+        request.body.answers,
+      );
+    },
+  );
 }
 
 const cardParams = topicParams.extend({
